@@ -1,0 +1,438 @@
+export type DocumentCategory =
+  | 'Todo'
+  | 'Gacetas Oficiales'
+  | 'Prensa Histórica'
+  | 'Libros Zulianos'
+  | 'Manuscritos';
+
+export type FundId =
+  | 'archivo-historico'
+  | 'biblioteca-zuliana'
+  | 'hemeroteca-gacetas'
+  | 'preservacion-digitalizacion';
+
+export interface InstitutionalMetric {
+  id: string;
+  value: string;
+  label: string;
+  detail: string;
+}
+
+export interface InstitutionalBranch {
+  id: 'acervo-historico' | 'casa-capitulacion' | 'museo-urdaneta';
+  indexLabel: string;
+  roleLabel: string;
+  name: string;
+  description: string;
+  servicesHeading: string;
+  services: string[];
+  imageUrl: string;
+  imageAlt: string;
+  actionLabel: string;
+  targetSectionId: string;
+}
+
+export interface CollectionFund {
+  id: FundId;
+  title: string;
+  fundLabel: string;
+  chronology: string;
+  volumeEstimate: string;
+  description: string;
+  highlights: string[];
+  defaultCategory: DocumentCategory;
+  imageUrl: string;
+  imageAlt: string;
+}
+
+export interface ArchivalDocument {
+  id: string;
+  title: string;
+  category: Exclude<DocumentCategory, 'Todo'>;
+  fundId: FundId;
+  fundName: string;
+  date: string;
+  year: number;
+  authorOrIssuer: string;
+  referenceCode: string;
+  conservationState: 'Óptimo' | 'Estable — Consulta supervisada' | 'Digitalizado';
+  support: string;
+  extent: string;
+  summary: string;
+  transcriptExcerpt: string;
+  imageUrl?: string;
+}
+
+export interface FeaturedPiece {
+  id: string;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  date: string;
+  fundName: string;
+  referenceCode: string;
+  conservationState: string;
+  support: string;
+  dimensions: string;
+  provenance: string;
+  description: string;
+  curatorialNotes: string;
+  imageUrl: string;
+  imageAlt: string;
+  caption: string;
+}
+
+export interface ConsultationStep {
+  number: string;
+  title: string;
+  description: string;
+}
+
+export interface InstitutionInfo {
+  name: string;
+  subtitle: string;
+  city: string;
+  address: string;
+  hours: string;
+  email: string;
+  phone: string;
+  readingRoomCapacity: string;
+}
+
+export interface AppointmentFormValues {
+  fullName: string;
+  email: string;
+  affiliation: string;
+  preferredDate: string;
+  referenceCode: string;
+  researchTopic: string;
+  requestType: 'Consulta en sala' | 'Copia o reproducción certificada' | 'Orientación bibliotecológica';
+}
+
+export type BulletinItemType =
+  | 'Todo'
+  | 'Paleografía y Diplomática'
+  | 'Cartografía y Economía'
+  | 'Hemerografía'
+  | 'Conservación Científica'
+  | 'Historia Urbana';
+
+export interface BulletinAuthor {
+  name: string;
+  role: string;
+  affiliation: string;
+}
+
+export interface BulletinSourceReference {
+  id: string;
+  sourceType: 'Fuente primaria' | 'Hemerografía' | 'Bibliografía';
+  citation: string;
+  archiveCode?: string;
+}
+
+export interface BulletinSection {
+  heading: string;
+  paragraphs: string[];
+}
+
+export interface BulletinEntry {
+  id: string;
+  slug: string;
+  articleNumber: string;
+  type: Exclude<BulletinItemType, 'Todo'>;
+  edition: string;
+  date: string;
+  title: string;
+  subtitle: string;
+  author: BulletinAuthor;
+  authorOrVenue: string;
+  readingTimeOrSchedule: string;
+  tags: string[];
+  featuredImage: string;
+  featuredImageAlt: string;
+  featuredImageCaption: string;
+  summary: string;
+  pullQuote?: {
+    text: string;
+    attribution: string;
+  };
+  sections: BulletinSection[];
+  bodyParagraphs: string[];
+  sources: BulletinSourceReference[];
+  relatedReferenceCode?: string;
+  doiOrFolio: string;
+}
+
+export interface NewsletterSubscription {
+  fullName: string;
+  email: string;
+  interestArea:
+    | 'Boletín completo (artículos, noticias y eventos)'
+    | 'Artículos de investigación histórica'
+    | 'Noticias y nuevas catalogaciones'
+    | 'Agenda de eventos y coloquios';
+  acceptedTerms: boolean;
+}
+
+export type ReservationStatus =
+  | 'Pendiente'
+  | 'Confirmada'
+  | 'En sala'
+  | 'Completada'
+  | 'Cancelada';
+
+export interface ReservedItem {
+  id: string;
+  title: string;
+  referenceCode: string;
+  category: string;
+  fundName: string;
+}
+
+export type UserProfileType =
+  | 'Estudiante de primaria'
+  | 'Estudiante de secundaria'
+  | 'Estudiante universitario'
+  | 'Investigador'
+  | 'Historiador';
+
+export interface RegisteredUser {
+  id: string;
+  cedula: string;
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string;
+  municipality: string;
+  parish: string;
+  profile: UserProfileType;
+  createdAt: string;
+}
+
+export interface ReadingRoomReservation {
+  id: string;
+  reservationCode: string;
+  date: string;
+  timeSlot: string;
+  status: ReservationStatus;
+  visitorName: string;
+  visitorIdNumber: string;
+  visitorEmail: string;
+  visitorPhone: string;
+  affiliation: string;
+  municipality?: string;
+  parish?: string;
+  userProfile?: UserProfileType;
+  registrationType?: 'Usuario Registrado' | 'Usuario No Registrado';
+  researchTopic: string;
+  internalNotes?: string;
+  assignedArchivist?: string;
+  items: ReservedItem[];
+  createdAt: string;
+  sheetsSyncStatus: 'Pendiente' | 'Sincronizado' | 'No configurado' | 'Error';
+  sheetsSyncedAt?: string;
+}
+
+export type LoanItemConditionStatus =
+  | 'En preparación'
+  | 'Entregado en sala'
+  | 'Devuelto'
+  | 'Con observación';
+
+export interface LoanItemRecord {
+  id: string;
+  title: string;
+  referenceCode: string;
+  category: string;
+  fundName: string;
+  itemStatus: LoanItemConditionStatus;
+  conservationNote?: string;
+}
+
+export type LoanStatus =
+  | 'Por entregar'
+  | 'Activo en sala'
+  | 'Devolución parcial'
+  | 'Devuelto'
+  | 'Con incidencia';
+
+export interface ReadingRoomLoan {
+  id: string;
+  loanCode: string;
+  reservationId: string;
+  reservationCode: string;
+  date: string;
+  timeSlot: string;
+  tableNumber: string;
+  custodianName: string;
+  visitorName: string;
+  visitorIdNumber: string;
+  visitorEmail: string;
+  status: LoanStatus;
+  checkedOutAt?: string;
+  dueTime: string;
+  returnedAt?: string;
+  notes?: string;
+  items: LoanItemRecord[];
+  createdAt: string;
+}
+
+export interface TimeSlotConfig {
+  id: string;
+  time: string;
+  label: string;
+  enabled: boolean;
+  capacity: number;
+}
+
+export interface BlockedDateConfig {
+  date: string;
+  reason: string;
+}
+
+export interface AvailabilityConfig {
+  enabledWeekdays: number[];
+  maxItemsPerReservation: number;
+  advanceBookingDays: number;
+  timeSlots: TimeSlotConfig[];
+  blockedDates: BlockedDateConfig[];
+}
+
+export interface SystemGeneralConfig {
+  institutionName: string;
+  subtitle: string;
+  city: string;
+  address: string;
+  hours: string;
+  email: string;
+  phone: string;
+  readingRoomCapacity: string;
+  maxLoanHoursInRoom: number;
+  requireIdDocument: boolean;
+  pencilOnly: boolean;
+  noFlashPhotography: boolean;
+  glovesForPre1900: boolean;
+  autoCreateLoanOnCheckIn: boolean;
+  publicReservationsEnabled: boolean;
+}
+
+export interface SlotAvailability {
+  time: string;
+  label: string;
+  capacity: number;
+  booked: number;
+  remaining: number;
+  available: boolean;
+}
+
+export interface DayAvailability {
+  date: string;
+  isOpen: boolean;
+  reason?: string;
+  totalRemaining: number;
+  slots: SlotAvailability[];
+}
+
+export interface GoogleSheetsConfig {
+  webhookUrl: string;
+  autoSync: boolean;
+  lastSyncAt?: string;
+  lastSyncStatus?: string;
+}
+
+export type BulletinCategoryType = Exclude<BulletinItemType, 'Todo'>;
+export type BlogSectionRecord = BulletinSection;
+export type BlogSourceRecord = BulletinSourceReference;
+
+export type BlogPublishStatus = 'Publicado' | 'Borrador' | 'En revisión';
+
+export interface BlogArticleRecord extends BulletinEntry {
+  status: BlogPublishStatus;
+  isFeatured: boolean;
+  updatedAt: string;
+}
+
+export type InventoryClassType = 'Fondo Documental' | 'Colección';
+
+export interface InventoryRecord {
+  id: string;
+  registroId: string;
+  registrationDate: string;
+  analyst: string;
+  recordClass: InventoryClassType;
+  title: string;
+  subtitle: string;
+  edition: string;
+  collection: string;
+  tome: string;
+  volume: string;
+  copiesCount: number;
+  authors: string;
+  analyticalSummary: string;
+  contentTags: string[];
+  publisher: string;
+  publicationDate: string;
+  language: string;
+  topographicSignature: string;
+  isbn: string;
+  issn: string;
+  location: string;
+  imageUrl: string;
+  observations: string;
+  qrPayload?: string;
+  updatedAt: string;
+}
+
+export type PermissionModuleKey =
+  | 'dashboard'
+  | 'reservations'
+  | 'loans'
+  | 'inventory'
+  | 'reports'
+  | 'blog'
+  | 'users'
+  | 'config';
+
+export interface ModulePermissionSet {
+  view: boolean;
+  createEdit: boolean;
+  approveManage: boolean;
+  exportDelete: boolean;
+}
+
+export type RolePermissionsMatrix = Record<PermissionModuleKey, ModulePermissionSet>;
+
+export interface AdminRoleDefinition {
+  id: string;
+  name: string;
+  description: string;
+  isSystemDefault: boolean;
+  isProtected?: boolean;
+  permissions: RolePermissionsMatrix;
+}
+
+export interface StaffAccount {
+  id: string;
+  fullName: string;
+  cedula: string;
+  email: string;
+  department: string;
+  roleId: string;
+  status: 'Activo' | 'Suspendido';
+  isProtected?: boolean;
+  lastActiveAt: string;
+}
+
+export interface AuthenticatedStaffProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  department: string;
+  roleId: string;
+  roleName: string;
+  isProtected: boolean;
+  permissions: RolePermissionsMatrix;
+}
+
+
+

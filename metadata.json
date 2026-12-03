@@ -1,0 +1,6 @@
+{
+  "name": "Acervo Histórico del Estado Zulia",
+  "description": "Portal institucional del Acervo Histórico del Estado Zulia en Maracaibo, Venezuela. Consulta de fondos documentales, gacetas oficiales, prensa histórica y Biblioteca de Temas Zulianos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

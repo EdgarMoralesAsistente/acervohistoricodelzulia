@@ -1,0 +1,452 @@
+import { useMemo } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import type {
+  AvailabilityConfig,
+  BlogArticleRecord,
+  ReadingRoomLoan,
+  ReadingRoomReservation,
+  RegisteredUser,
+  ReservationStatus,
+  UserProfileType,
+} from '../../types/archive';
+
+interface AdminDashboardTabProps {
+  reservations: ReadingRoomReservation[];
+  loans: ReadingRoomLoan[];
+  registeredUsers: RegisteredUser[];
+  blogPosts: BlogArticleRecord[];
+  availability: AvailabilityConfig | null;
+  onNavigateTab: (tab: 'reservations' | 'loans' | 'blog' | 'users' | 'reports') => void;
+}
+
+function getStatusClasses(status: ReservationStatus): string {
+  switch (status) {
+    case 'Confirmada':
+      return 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]';
+    case 'En sala':
+      return 'text-[#0F2C59] bg-[#EFF6FF] border-[#BFDBFE]';
+    case 'Pendiente':
+      return 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]';
+    case 'Completada':
+      return 'text-[#334155] bg-[#F1F5F9] border-[#CBD5E1]';
+    case 'Cancelada':
+      return 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]';
+  }
+}
+
+const PROFILE_ORDER: UserProfileType[] = [
+  'Historiador',
+  'Investigador',
+  'Estudiante universitario',
+  'Estudiante de secundaria',
+  'Estudiante de primaria',
+];
+
+export function AdminDashboardTab({
+  reservations,
+  loans,
+  registeredUsers,
+  blogPosts,
+  availability,
+  onNavigateTab,
+}: AdminDashboardTabProps) {
+  const analytics = useMemo(() => {
+    const totalRes = reservations.length;
+    const pendingRes = reservations.filter((r) => r.status === 'Pendiente').length;
+    const confirmedOrInRoom = reservations.filter(
+      (r) => r.status === 'Confirmada' || r.status === 'En sala'
+    ).length;
+    const completedRes = reservations.filter((r) => r.status === 'Completada').length;
+    const cancelledRes = reservations.filter((r) => r.status === 'Cancelada').length;
+
+    const nonCancelled = totalRes - cancelledRes;
+    const fulfillmentRate =
+      nonCancelled > 0 ? Math.round((completedRes / nonCancelled) * 100) : 0;
+
+    const totalRequestedItems = reservations
+      .filter((r) => r.status !== 'Cancelada')
+      .reduce((sum, r) => sum + r.items.length, 0);
+    const avgItems =
+      nonCancelled > 0 ? (totalRequestedItems / nonCancelled).toFixed(1) : '0.0';
+
+    const activeLoans = loans.filter(
+      (l) => l.status === 'Activo en sala' || l.status === 'Devolución parcial'
+    );
+    const pendingDeliveryLoans = loans.filter((l) => l.status === 'Por entregar').length;
+    const returnedLoans = loans.filter((l) => l.status === 'Devuelto').length;
+    const itemsCurrentlyOut = activeLoans.reduce(
+      (sum, l) =>
+        sum +
+        l.items.filter(
+          (i) => i.itemStatus === 'Entregado en sala' || i.itemStatus === 'Con observación'
+        ).length,
+      0
+    );
+
+    const dailySlotCapacity =
+      availability?.timeSlots
+        .filter((s) => s.enabled)
+        .reduce((sum, s) => sum + s.capacity, 0) || 12;
+    const weeklyCapacity =
+      dailySlotCapacity * (availability?.enabledWeekdays.length || 5);
+    const occupancyPct =
+      weeklyCapacity > 0
+        ? Math.min(100, Math.round(((pendingRes + confirmedOrInRoom) / weeklyCapacity) * 100))
+        : 0;
+
+    const fundCounts = new Map<string, number>();
+    const categoryCounts = new Map<string, number>();
+    const itemCounts = new Map<
+      string,
+      { referenceCode: string; title: string; fundName: string; category: string; count: number }
+    >();
+
+    for (const res of reservations) {
+      if (res.status === 'Cancelada') continue;
+      for (const item of res.items) {
+        fundCounts.set(item.fundName, (fundCounts.get(item.fundName) ?? 0) + 1);
+        categoryCounts.set(item.category, (categoryCounts.get(item.category) ?? 0) + 1);
+        const existing = itemCounts.get(item.referenceCode);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          itemCounts.set(item.referenceCode, {
+            referenceCode: item.referenceCode,
+            title: item.title,
+            fundName: item.fundName,
+            category: item.category,
+            count: 1,
+          });
+        }
+      }
+    }
+
+    const fundBreakdown = Array.from(fundCounts.entries())
+      .map(([fundName, count]) => ({ fundName, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const categoryBreakdown = Array.from(categoryCounts.entries())
+      .map(([category, count]) => ({ category, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const topItems = Array.from(itemCounts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const profileBreakdown = PROFILE_ORDER.map((profile) => ({
+      profile,
+      count: registeredUsers.filter((u) => u.profile === profile).length,
+    }));
+
+    const statusCounts: Array<{ status: ReservationStatus; count: number }> = [
+      'Pendiente',
+      'Confirmada',
+      'En sala',
+      'Completada',
+      'Cancelada',
+    ].map((status) => ({
+      status: status as ReservationStatus,
+      count: reservations.filter((r) => r.status === status).length,
+    }));
+
+    const publishedBlogCount = blogPosts.filter((b) => b.status === 'Publicado').length;
+    const totalCitedSources = blogPosts.reduce((sum, b) => sum + b.sources.length, 0);
+
+    return {
+      totalRes,
+      pendingRes,
+      confirmedOrInRoom,
+      completedRes,
+      fulfillmentRate,
+      totalRequestedItems,
+      avgItems,
+      activeLoansCount: activeLoans.length,
+      pendingDeliveryLoans,
+      returnedLoans,
+      itemsCurrentlyOut,
+      occupancyPct,
+      fundBreakdown,
+      categoryBreakdown,
+      topItems,
+      profileBreakdown,
+      statusCounts,
+      publishedBlogCount,
+      totalCitedSources,
+    };
+  }, [reservations, loans, registeredUsers, blogPosts, availability]);
+
+  return (
+    <div className="space-y-6">
+      {/* Primary KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#4A5568]">Reservaciones en Sala</p>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('reservations')}
+              className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] inline-flex items-center gap-0.5 cursor-pointer"
+            >
+              <span>Ver CRM</span>
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <p className="mt-2 font-mono text-3xl font-semibold text-[#0F2C59] tabular-nums">
+            {analytics.totalRes}
+          </p>
+          <p className="mt-1.5 text-xs text-[#4A5568] tabular-nums">
+            {analytics.pendingRes} pendientes · {analytics.confirmedOrInRoom} activas ·{' '}
+            {analytics.fulfillmentRate}% cumplimiento
+          </p>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#4A5568]">Préstamos y Circulación</p>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('loans')}
+              className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] inline-flex items-center gap-0.5 cursor-pointer"
+            >
+              <span>Gestionar</span>
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <p className="mt-2 font-mono text-3xl font-semibold text-[#B48A3E] tabular-nums">
+            {analytics.activeLoansCount}
+          </p>
+          <p className="mt-1.5 text-xs text-[#4A5568] tabular-nums">
+            {analytics.itemsCurrentlyOut} piezas en mesa · {analytics.pendingDeliveryLoans} por entregar ·{' '}
+            {analytics.returnedLoans} devueltos
+          </p>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
+          <p className="text-xs font-medium text-[#4A5568]">Piezas Movilizadas</p>
+          <p className="mt-2 font-mono text-3xl font-semibold text-[#1A1A1A] tabular-nums">
+            {analytics.totalRequestedItems}
+          </p>
+          <p className="mt-1.5 text-xs text-[#4A5568] tabular-nums">
+            Promedio {analytics.avgItems} ítems/turno (límite{' '}
+            {availability?.maxItemsPerReservation ?? 5})
+          </p>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
+          <p className="text-xs font-medium text-[#4A5568]">Ocupación Semanal de Sala</p>
+          <p className="mt-2 font-mono text-3xl font-semibold text-[#0F2C59] tabular-nums">
+            {analytics.occupancyPct}%
+          </p>
+          <p className="mt-1.5 text-xs text-[#4A5568] tabular-nums">
+            {registeredUsers.length} usuarios registrados · {analytics.publishedBlogCount}{' '}
+            artículos en Boletín
+          </p>
+        </div>
+      </div>
+
+      {/* Row 2: Fund Demand & Researcher Profiles + Status Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg p-6">
+          <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+            Demanda por Fondo Documental y Categoría
+          </h2>
+          <p className="mt-1 text-xs text-[#4A5568]">
+            Indicador de consulta por fondos archivísticos y tipología de soporte.
+          </p>
+
+          <div className="mt-5 space-y-4">
+            {analytics.fundBreakdown.length === 0 ? (
+              <p className="text-sm text-[#4A5568]">
+                Aún no existen solicitudes activas registradas.
+              </p>
+            ) : (
+              analytics.fundBreakdown.map((item) => {
+                const maxVal = analytics.fundBreakdown[0]?.count || 1;
+                const widthPct = Math.round((item.count / maxVal) * 100);
+                return (
+                  <div key={item.fundName} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs sm:text-sm">
+                      <span className="font-medium text-[#1A1A1A]">{item.fundName}</span>
+                      <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
+                        {item.count} solicitudes
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full bg-[#F1F0EC] rounded overflow-hidden">
+                      <div
+                        className="h-full bg-[#0F2C59] rounded transition-all duration-300"
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {analytics.categoryBreakdown.length > 0 && (
+            <div className="mt-6 pt-5 border-t border-[#E2E8F0]">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568] mb-3">
+                Distribución por tipología documental
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {analytics.categoryBreakdown.map((cat) => (
+                  <div
+                    key={cat.category}
+                    className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3"
+                  >
+                    <p className="text-xs text-[#4A5568] truncate">{cat.category}</p>
+                    <p className="mt-1 font-mono text-lg font-semibold text-[#1A1A1A] tabular-nums">
+                      {cat.count}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 space-y-6">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-6">
+            <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+              Estado de Turnos en Sala
+            </h2>
+            <ul className="mt-4 divide-y divide-[#E2E8F0]">
+              {analytics.statusCounts.map((row) => (
+                <li
+                  key={row.status}
+                  className="py-2.5 flex items-center justify-between text-sm"
+                >
+                  <span
+                    className={`px-2.5 py-0.5 text-xs font-medium border rounded ${getStatusClasses(
+                      row.status
+                    )}`}
+                  >
+                    {row.status}
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-[#1A1A1A]">
+                    {row.count}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-6">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Perfiles de Investigadores
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('users')}
+                className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] cursor-pointer"
+              >
+                Directorio
+              </button>
+            </div>
+            <ul className="mt-3 divide-y divide-[#E2E8F0] text-xs sm:text-sm">
+              {analytics.profileBreakdown.map((item) => (
+                <li
+                  key={item.profile}
+                  className="py-2 flex items-center justify-between gap-2"
+                >
+                  <span className="text-[#4A5568]">{item.profile}</span>
+                  <span className="font-mono tabular-nums font-semibold text-[#1A1A1A]">
+                    {item.count}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: Top Requested Items & Boletín Editorial Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-8 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-4">
+            <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+              Piezas Documentales y Obras de Mayor Circulación
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('reports')}
+              className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Generar informe
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                  <th className="py-2.5 px-6">Signatura</th>
+                  <th className="py-2.5 px-4">Título</th>
+                  <th className="py-2.5 px-4">Fondo</th>
+                  <th className="py-2.5 px-6 text-right">Solicitudes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
+                {analytics.topItems.map((doc) => (
+                  <tr key={doc.referenceCode} className="hover:bg-[#F9F9F7]">
+                    <td className="py-2.5 px-6 font-mono text-xs text-[#0F2C59] whitespace-nowrap">
+                      {doc.referenceCode}
+                    </td>
+                    <td className="py-2.5 px-4 font-medium text-[#1A1A1A]">
+                      {doc.title}
+                    </td>
+                    <td className="py-2.5 px-4 text-xs text-[#4A5568]">
+                      {doc.fundName}
+                    </td>
+                    <td className="py-2.5 px-6 text-right font-mono tabular-nums font-semibold text-[#1A1A1A]">
+                      {doc.count}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-lg p-6 flex flex-col justify-between gap-5">
+          <div>
+            <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+              Divulgación Científica (Boletín)
+            </h2>
+            <p className="mt-1 text-xs text-[#4A5568]">
+              Producción editorial vinculada a signaturas del catálogo.
+            </p>
+            <dl className="mt-4 divide-y divide-[#E2E8F0] text-xs sm:text-sm">
+              <div className="py-2.5 flex justify-between">
+                <dt className="text-[#4A5568]">Artículos totales</dt>
+                <dd className="font-mono tabular-nums font-semibold text-[#1A1A1A]">
+                  {blogPosts.length}
+                </dd>
+              </div>
+              <div className="py-2.5 flex justify-between">
+                <dt className="text-[#4A5568]">Publicados</dt>
+                <dd className="font-mono tabular-nums font-semibold text-[#0F2C59]">
+                  {analytics.publishedBlogCount}
+                </dd>
+              </div>
+              <div className="py-2.5 flex justify-between">
+                <dt className="text-[#4A5568]">Fuentes citadas</dt>
+                <dd className="font-mono tabular-nums font-semibold text-[#1A1A1A]">
+                  {analytics.totalCitedSources}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('blog')}
+            className="w-full px-4 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
+          >
+            Administrar artículos del Boletín
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

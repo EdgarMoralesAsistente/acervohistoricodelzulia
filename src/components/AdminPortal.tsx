@@ -1,0 +1,1548 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Archive,
+  ArrowLeft,
+  BarChart3,
+  BookOpenCheck,
+  ClipboardList,
+  Download,
+  FileBarChart2,
+  Lock,
+  LogOut,
+  Newspaper,
+  RefreshCw,
+  Settings,
+  Users,
+} from 'lucide-react';
+import type {
+  AdminRoleDefinition,
+  AuthenticatedStaffProfile,
+  AvailabilityConfig,
+  BlogArticleRecord,
+  GoogleSheetsConfig,
+  InventoryRecord,
+  LoanItemRecord,
+  LoanStatus,
+  ReadingRoomLoan,
+  ReadingRoomReservation,
+  RegisteredUser,
+  ReservationStatus,
+  StaffAccount,
+  SystemGeneralConfig,
+  UserProfileType,
+} from '../types/archive';
+import type { InventoryImportRowPayload } from '../utils/inventorySheetCsv';
+import { AdminBlogTab } from './admin/AdminBlogTab';
+import { AdminDashboardTab } from './admin/AdminDashboardTab';
+import type { BulkImportSummary } from './admin/AdminInventoryBulkModal';
+import { AdminInventoryTab } from './admin/AdminInventoryTab';
+import { AdminLoansTab } from './admin/AdminLoansTab';
+import { AdminReportsTab } from './admin/AdminReportsTab';
+import { AdminReservationsCrmTab } from './admin/AdminReservationsCrmTab';
+import { AdminSystemConfigTab } from './admin/AdminSystemConfigTab';
+import { AdminUsersTab } from './admin/AdminUsersTab';
+
+interface AdminPortalProps {
+  onExitAdmin: () => void;
+}
+
+type AdminTab =
+  | 'dashboard'
+  | 'reservations'
+  | 'loans'
+  | 'inventory'
+  | 'reports'
+  | 'blog'
+  | 'users'
+  | 'config';
+
+const TAB_TITLES: Record<AdminTab, string> = {
+  dashboard: 'Dashboard e Indicadores de Archivo',
+  reservations: 'CRM de Reservaciones y Agenda',
+  loans: 'Préstamos y Circulación en Sala',
+  inventory: 'Base de Datos de Inventario',
+  reports: 'Reportes de Gestión Institucional',
+  blog: 'Gestión Editorial del Blog (Boletín)',
+  users: 'Usuarios, Perfiles y Matriz de Permisos',
+  config: 'Configuración General del Sistema',
+};
+
+const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
+  institutionName: 'Acervo Histórico del Estado Zulia',
+  subtitle: 'Patrimonio y Memoria Documental',
+  city: 'Maracaibo, Estado Zulia, Venezuela',
+  address: 'Av. El Milagro, Palacio de los Cóndores / Sede Hemerográfica, Maracaibo',
+  hours: 'Lunes a viernes · 8:30 a. m. – 3:30 p. m.',
+  email: 'consultas@acervozulia.gob.ve',
+  phone: '+58 (261) 722-4190',
+  readingRoomCapacity: '18 puestos de lectura · Máx. 5 documentos o libros por turno',
+  maxLoanHoursInRoom: 3,
+  requireIdDocument: true,
+  pencilOnly: true,
+  noFlashPhotography: true,
+  glovesForPre1900: true,
+  autoCreateLoanOnCheckIn: true,
+  publicReservationsEnabled: true,
+};
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadReservationsCsv(reservations: ReadingRoomReservation[]): void {
+  const headers = [
+    'ID_Reserva',
+    'Fecha_Cita',
+    'Hora_Cita',
+    'Estado',
+    'Nombre_Investigador',
+    'Cedula',
+    'Correo',
+    'Telefono',
+    'Municipio',
+    'Parroquia',
+    'Perfil_Usuario',
+    'Institucion',
+    'Tema_Consulta',
+    'Cantidad_Items',
+    'Signaturas_Solicitadas',
+    'Titulos_Solicitados',
+    'Fecha_Creacion',
+  ];
+
+  const lines = [headers.join(',')];
+  for (const r of reservations) {
+    lines.push(
+      [
+        r.reservationCode,
+        r.date,
+        r.timeSlot,
+        r.status,
+        r.visitorName,
+        r.visitorIdNumber,
+        r.visitorEmail,
+        r.visitorPhone || '',
+        r.municipality || '',
+        r.parish || '',
+        r.userProfile || '',
+        r.affiliation || '',
+        r.researchTopic,
+        r.items.length,
+        r.items.map((i) => i.referenceCode).join(' | '),
+        r.items.map((i) => i.title).join(' | '),
+        r.createdAt,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `reservaciones_acervo_zulia_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
+  // Authentication state kept strictly in component memory (never localStorage/sessionStorage)
+  const [authToken, setAuthToken] = useState<string>('');
+  const [currentUser, setCurrentUser] = useState<AuthenticatedStaffProfile | null>(null);
+  const [emailInput, setEmailInput] = useState<string>('');
+  const [passwordInput, setPasswordInput] = useState<string>('');
+  const [authError, setAuthError] = useState<string>('');
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+
+  // Store slices
+  const [reservations, setReservations] = useState<ReadingRoomReservation[]>([]);
+  const [loans, setLoans] = useState<ReadingRoomLoan[]>([]);
+  const [inventory, setInventory] = useState<InventoryRecord[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
+  const [availability, setAvailability] = useState<AvailabilityConfig | null>(null);
+  const [systemConfig, setSystemConfig] = useState<SystemGeneralConfig>(
+    DEFAULT_SYSTEM_CONFIG_FALLBACK
+  );
+  const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsConfig>({
+    webhookUrl: '',
+    autoSync: false,
+  });
+  const [blogPosts, setBlogPosts] = useState<BlogArticleRecord[]>([]);
+  const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+
+  // Cross-tab selections and async flags
+  const [selectedLoanId, setSelectedLoanId] = useState<string>('');
+  const [loadingData, setLoadingData] = useState<boolean>(false);
+  const [statusFeedback, setStatusFeedback] = useState<string>('');
+  const [statusError, setStatusError] = useState<string>('');
+
+  const [savingSystem, setSavingSystem] = useState<boolean>(false);
+  const [savingCalendar, setSavingCalendar] = useState<boolean>(false);
+  const [savingSheets, setSavingSheets] = useState<boolean>(false);
+  const [syncingSheets, setSyncingSheets] = useState<boolean>(false);
+  const [savingRoles, setSavingRoles] = useState<boolean>(false);
+
+  const loadOverview = useCallback(async (token: string) => {
+    setLoadingData(true);
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/overview', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return;
+      }
+      if (!res.ok) throw new Error('Error cargando datos');
+      const data = (await res.json()) as {
+        currentUser?: AuthenticatedStaffProfile | null;
+        reservations: ReadingRoomReservation[];
+        loans: ReadingRoomLoan[];
+        inventory?: InventoryRecord[];
+        registeredUsers: RegisteredUser[];
+        availability: AvailabilityConfig;
+        systemConfig: SystemGeneralConfig;
+        googleSheets: GoogleSheetsConfig;
+        blogPosts: BlogArticleRecord[];
+        roles: AdminRoleDefinition[];
+        staffAccounts: StaffAccount[];
+      };
+
+      if (data.currentUser) {
+        setCurrentUser(data.currentUser);
+      }
+      setReservations(data.reservations ?? []);
+      setLoans(data.loans ?? []);
+      setInventory(data.inventory ?? []);
+      setRegisteredUsers(data.registeredUsers ?? []);
+      setAvailability(data.availability ?? null);
+      if (data.systemConfig) setSystemConfig(data.systemConfig);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setBlogPosts(data.blogPosts ?? []);
+      setRoles(data.roles ?? []);
+      setStaffAccounts(data.staffAccounts ?? []);
+      if (data.loans && data.loans.length > 0) {
+        setSelectedLoanId((prev) => prev || data.loans[0].id);
+      }
+    } catch {
+      setStatusError('No se pudieron cargar los módulos administrativos.');
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authToken) {
+      void loadOverview(authToken);
+    }
+  }, [authToken, loadOverview]);
+
+  const handleAuthSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAuthError('');
+
+    const cleanEmail = emailInput.trim();
+    const cleanPassword = passwordInput.trim();
+    if (!cleanEmail || !cleanPassword) {
+      setAuthError('Ingrese su correo electrónico y contraseña.');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password: cleanPassword }),
+      });
+      const data = (await res.json()) as {
+        token?: string;
+        currentUser?: AuthenticatedStaffProfile;
+        error?: string;
+      };
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'No fue posible iniciar sesión.');
+        return;
+      }
+      setPasswordInput('');
+      setEmailInput('');
+      setCurrentUser(data.currentUser ?? null);
+      setAuthToken(data.token);
+    } catch {
+      setAuthError('Error de conexión con el servidor administrativo.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // --- Handlers: Reservations CRM ---
+  const handleUpdateReservation = async (
+    id: string,
+    payload: {
+      status?: ReservationStatus;
+      internalNotes?: string;
+      assignedArchivist?: string;
+    }
+  ) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/reservations/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        reservation?: ReadingRoomReservation;
+        loans?: ReadingRoomLoan[];
+        error?: string;
+      };
+      if (!res.ok || !data.reservation) {
+        setStatusError(data.error || 'No se pudo actualizar la reservación.');
+        return;
+      }
+      setReservations((prev) =>
+        prev.map((item) => (item.id === id ? data.reservation! : item))
+      );
+      if (Array.isArray(data.loans)) {
+        setLoans(data.loans);
+      }
+      setStatusFeedback(
+        `Reservación ${data.reservation.reservationCode} actualizada (${data.reservation.status}).`
+      );
+    } catch {
+      setStatusError('Error al actualizar la reservación.');
+    }
+  };
+
+  // --- Handlers: Loans ---
+  const handleCreateLoan = async (payload: {
+    reservationId?: string;
+    visitorName?: string;
+    visitorIdNumber?: string;
+    visitorEmail?: string;
+    items?: LoanItemRecord[];
+    tableNumber: string;
+    custodianName: string;
+    dueTime: string;
+    notes: string;
+    deliverImmediately: boolean;
+  }): Promise<boolean> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/loans', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return false;
+      }
+      const data = (await res.json()) as {
+        loan?: ReadingRoomLoan;
+        reservation?: ReadingRoomReservation;
+        error?: string;
+      };
+      if (!res.ok || !data.loan) {
+        setStatusError(data.error || 'No se pudo generar el préstamo en sala.');
+        return false;
+      }
+      setLoans((prev) => [data.loan!, ...prev]);
+      setSelectedLoanId(data.loan.id);
+      if (data.reservation) {
+        setReservations((prev) =>
+          prev.map((r) => (r.id === data.reservation!.id ? data.reservation! : r))
+        );
+      }
+      setStatusFeedback(
+        `Préstamo ${data.loan.loanCode} generado (${data.loan.reservationCode}).`
+      );
+      return true;
+    } catch {
+      setStatusError('Error de conexión al registrar el préstamo.');
+      return false;
+    }
+  };
+
+  const handleCreateLoanFromReservation = async (reservation: ReadingRoomReservation) => {
+    await handleCreateLoan({
+      reservationId: reservation.id,
+      tableNumber: 'Mesa 01 · Sala General',
+      custodianName: reservation.assignedArchivist || 'Archivólogo de guardia',
+      dueTime: '15:30',
+      notes: `Generado desde CRM para la consulta «${reservation.researchTopic}».`,
+      deliverImmediately: true,
+    });
+    setActiveTab('loans');
+  };
+
+  const handleUpdateLoan = async (
+    id: string,
+    payload: {
+      status?: LoanStatus;
+      tableNumber?: string;
+      custodianName?: string;
+      notes?: string;
+      items?: LoanItemRecord[];
+    }
+  ) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/loans/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        loan?: ReadingRoomLoan;
+        reservation?: ReadingRoomReservation;
+        error?: string;
+      };
+      if (!res.ok || !data.loan) {
+        setStatusError(data.error || 'No se pudo actualizar el préstamo.');
+        return;
+      }
+      setLoans((prev) => prev.map((l) => (l.id === id ? data.loan! : l)));
+      if (data.reservation) {
+        setReservations((prev) =>
+          prev.map((r) => (r.id === data.reservation!.id ? data.reservation! : r))
+        );
+      }
+      setStatusFeedback(
+        `Préstamo ${data.loan.loanCode} actualizado a «${data.loan.status}».`
+      );
+    } catch {
+      setStatusError('Error de conexión al actualizar el préstamo.');
+    }
+  };
+
+  // --- Handlers: Blog (Boletín) ---
+  const handleCreateBlogPost = async (payload: Partial<BlogArticleRecord>) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/blog', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        post?: BlogArticleRecord;
+        blogPosts?: BlogArticleRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.blogPosts) {
+        setStatusError(data.error || 'No se pudo crear el artículo del Boletín.');
+        return;
+      }
+      setBlogPosts(data.blogPosts);
+      setStatusFeedback(
+        `Artículo «${data.post?.title ?? 'Boletín'}» guardado en el Boletín institucional.`
+      );
+    } catch {
+      setStatusError('Error al publicar artículo en el Boletín.');
+    }
+  };
+
+  const handleUpdateBlogPost = async (id: string, payload: Partial<BlogArticleRecord>) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/blog/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        post?: BlogArticleRecord;
+        blogPosts?: BlogArticleRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.blogPosts) {
+        setStatusError(data.error || 'No se pudo actualizar el artículo.');
+        return;
+      }
+      setBlogPosts(data.blogPosts);
+      setStatusFeedback(`Artículo «${data.post?.title ?? ''}» actualizado correctamente.`);
+    } catch {
+      setStatusError('Error al guardar cambios del artículo.');
+    }
+  };
+
+  const handleDeleteBlogPost = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/blog/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        blogPosts?: BlogArticleRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.blogPosts) {
+        setStatusError(data.error || 'No se pudo eliminar el artículo.');
+        return;
+      }
+      setBlogPosts(data.blogPosts);
+      setStatusFeedback('Artículo eliminado del Boletín.');
+    } catch {
+      setStatusError('Error al eliminar el artículo.');
+    }
+  };
+
+  // --- Handlers: Inventory Database ---
+  const handleCreateInventoryItem = async (
+    payload: Omit<InventoryRecord, 'id' | 'updatedAt'>
+  ): Promise<InventoryRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/inventory', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return null;
+      }
+      const data = (await res.json()) as {
+        record?: InventoryRecord;
+        inventory?: InventoryRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.inventory) {
+        setStatusError(data.error || 'No se pudo registrar la pieza en el inventario.');
+        return null;
+      }
+      setInventory(data.inventory);
+      setStatusFeedback(
+        `Registro «${data.record?.registroId ?? ''} — ${data.record?.title ?? ''}» incorporado al inventario con código QR generado.`
+      );
+      return data.record ?? null;
+    } catch {
+      setStatusError('Error de conexión al crear el registro de inventario.');
+      return null;
+    }
+  };
+
+  const handleBulkImportInventory = async (
+    items: InventoryImportRowPayload[],
+    duplicateMode: 'skip' | 'update'
+  ): Promise<BulkImportSummary | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/inventory/bulk', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ items, duplicateMode }),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return null;
+      }
+      const data = (await res.json()) as {
+        createdCount?: number;
+        updatedCount?: number;
+        skippedCount?: number;
+        errors?: string[];
+        inventory?: InventoryRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.inventory) {
+        setStatusError(data.error || 'No se pudo completar la carga masiva.');
+        return null;
+      }
+      setInventory(data.inventory);
+      const summary: BulkImportSummary = {
+        createdCount: data.createdCount ?? 0,
+        updatedCount: data.updatedCount ?? 0,
+        skippedCount: data.skippedCount ?? 0,
+        errors: data.errors ?? [],
+      };
+      setStatusFeedback(
+        `Carga masiva completada: ${summary.createdCount} registros creados, ${summary.updatedCount} actualizados y ${summary.skippedCount} omitidos (con códigos QR generados).`
+      );
+      return summary;
+    } catch {
+      setStatusError('Error de conexión al procesar la carga masiva.');
+      return null;
+    }
+  };
+
+  const handleUpdateInventoryItem = async (
+    id: string,
+    payload: Omit<InventoryRecord, 'id' | 'updatedAt'>
+  ): Promise<boolean> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/inventory/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return false;
+      }
+      const data = (await res.json()) as {
+        record?: InventoryRecord;
+        inventory?: InventoryRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.inventory) {
+        setStatusError(data.error || 'No se pudo actualizar la ficha de inventario.');
+        return false;
+      }
+      setInventory(data.inventory);
+      setStatusFeedback(
+        `Ficha «${data.record?.registroId ?? ''}» actualizada en la base de datos.`
+      );
+      return true;
+    } catch {
+      setStatusError('Error de conexión al actualizar la ficha de inventario.');
+      return false;
+    }
+  };
+
+  const handleDeleteInventoryItem = async (id: string): Promise<boolean> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/inventory/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return false;
+      }
+      const data = (await res.json()) as {
+        inventory?: InventoryRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.inventory) {
+        setStatusError(data.error || 'No se pudo eliminar el registro del inventario.');
+        return false;
+      }
+      setInventory(data.inventory);
+      setStatusFeedback('Registro eliminado de la base de datos de inventario.');
+      return true;
+    } catch {
+      setStatusError('Error de conexión al eliminar el registro de inventario.');
+      return false;
+    }
+  };
+
+  // --- Handlers: Users, Staff & Permissions Matrix ---
+  const handleSaveRoles = async () => {
+    setSavingRoles(true);
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/roles', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ roles }),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        roles?: AdminRoleDefinition[];
+        error?: string;
+      };
+      if (!res.ok || !data.roles) {
+        setStatusError(data.error || 'No se pudo guardar la matriz de permisos.');
+        return;
+      }
+      setRoles(data.roles);
+      setStatusFeedback('Matriz de permisos por rol actualizada.');
+    } catch {
+      setStatusError('Error de conexión al guardar la matriz de permisos.');
+    } finally {
+      setSavingRoles(false);
+    }
+  };
+
+  const handleCreateStaff = async (payload: {
+    fullName: string;
+    cedula: string;
+    email: string;
+    department: string;
+    roleId: string;
+    password?: string;
+  }) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/staff', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        staffAccounts?: StaffAccount[];
+        error?: string;
+      };
+      if (!res.ok || !data.staffAccounts) {
+        setStatusError(data.error || 'No se pudo registrar al funcionario.');
+        return;
+      }
+      setStaffAccounts(data.staffAccounts);
+      setStatusFeedback(`Funcionario ${payload.fullName} incorporado a la nómina del sistema.`);
+    } catch {
+      setStatusError('Error al registrar funcionario.');
+    }
+  };
+
+  const handleUpdateStaff = async (
+    id: string,
+    payload: { roleId?: string; status?: 'Activo' | 'Suspendido' }
+  ) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/staff/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        staffAccounts?: StaffAccount[];
+        error?: string;
+      };
+      if (!res.ok || !data.staffAccounts) {
+        setStatusError(data.error || 'No se pudo actualizar la cuenta institucional.');
+        return;
+      }
+      setStaffAccounts(data.staffAccounts);
+      setStatusFeedback('Cuenta institucional actualizada.');
+    } catch {
+      setStatusError('Error al actualizar cuenta de personal.');
+    }
+  };
+
+  const handleDeleteStaff = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/staff/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        staffAccounts?: StaffAccount[];
+        error?: string;
+      };
+      if (!res.ok || !data.staffAccounts) {
+        setStatusError(data.error || 'No se pudo eliminar la cuenta institucional.');
+        return;
+      }
+      setStaffAccounts(data.staffAccounts);
+      setStatusFeedback('Cuenta de personal eliminada del directorio.');
+    } catch {
+      setStatusError('Error de conexión al eliminar la cuenta.');
+    }
+  };
+
+  const handleCreateVisitorUser = async (payload: {
+    cedula: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    email: string;
+    municipality: string;
+    parish: string;
+    profile: UserProfileType;
+  }) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        registeredUsers?: RegisteredUser[];
+        error?: string;
+      };
+      if (!res.ok || !data.registeredUsers) {
+        setStatusError(data.error || 'No se pudo registrar el perfil de investigador.');
+        return;
+      }
+      setRegisteredUsers(data.registeredUsers);
+      setStatusFeedback(
+        `Usuario ${payload.firstName} ${payload.lastName} (${payload.cedula}) registrado.`
+      );
+    } catch {
+      setStatusError('Error al registrar perfil de usuario.');
+    }
+  };
+
+  const handleUpdateVisitorUser = async (id: string, payload: Partial<RegisteredUser>) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        registeredUsers?: RegisteredUser[];
+        error?: string;
+      };
+      if (!res.ok || !data.registeredUsers) {
+        setStatusError(data.error || 'No se pudo actualizar el perfil del investigador.');
+        return;
+      }
+      setRegisteredUsers(data.registeredUsers);
+      setStatusFeedback('Perfil de investigador actualizado.');
+    } catch {
+      setStatusError('Error al actualizar perfil de investigador.');
+    }
+  };
+
+  // --- Handlers: System Config, Calendar Availability & Google Sheets ---
+  const handleSaveSystemConfig = async () => {
+    setSavingSystem(true);
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/system-config', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(systemConfig),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        systemConfig?: SystemGeneralConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.systemConfig) {
+        setStatusError(data.error || 'No se pudo guardar la configuración general.');
+        return;
+      }
+      setSystemConfig(data.systemConfig);
+      setStatusFeedback('Configuración general institucional guardada.');
+    } catch {
+      setStatusError('Error de conexión al guardar la configuración general.');
+    } finally {
+      setSavingSystem(false);
+    }
+  };
+
+  const handleSaveAvailability = async () => {
+    if (!availability) return;
+    setSavingCalendar(true);
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/availability', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(availability),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        availability?: AvailabilityConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.availability) {
+        setStatusError(data.error || 'No se pudo guardar la configuración del calendario.');
+        return;
+      }
+      setAvailability(data.availability);
+      setStatusFeedback('Disponibilidad de calendario y cupos actualizada correctamente.');
+    } catch {
+      setStatusError('Error de conexión al guardar disponibilidad.');
+    } finally {
+      setSavingCalendar(false);
+    }
+  };
+
+  const handleSaveSheetsConfig = async () => {
+    setSavingSheets(true);
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/sheets', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(sheetsConfig),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.googleSheets) {
+        setStatusError(data.error || 'No se pudo guardar la URL de Google Sheets.');
+        return;
+      }
+      setSheetsConfig(data.googleSheets);
+      setStatusFeedback('Configuración de Google Sheets guardada.');
+    } catch {
+      setStatusError('Error al guardar la configuración de Google Sheets.');
+    } finally {
+      setSavingSheets(false);
+    }
+  };
+
+  const handleSyncAllSheets = async () => {
+    setSyncingSheets(true);
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/sheets/sync', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        message?: string;
+        syncedCount?: number;
+        googleSheets?: GoogleSheetsConfig;
+        reservations?: ReadingRoomReservation[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusError(data.error || 'Fallo al sincronizar con Google Sheets.');
+        if (data.googleSheets) setSheetsConfig(data.googleSheets);
+        return;
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      if (data.reservations) setReservations(data.reservations);
+      setStatusFeedback(
+        `${data.message || 'Sincronización completada'} (${data.syncedCount ?? 0} registros).`
+      );
+    } catch {
+      setStatusError('No fue posible contactar el webhook de Google Sheets.');
+    } finally {
+      setSyncingSheets(false);
+    }
+  };
+
+  const navCounts = useMemo(
+    () => ({
+      pendingReservations: reservations.filter((r) => r.status === 'Pendiente').length,
+      activeLoans: loans.filter(
+        (l) => l.status === 'Activo en sala' || l.status === 'Por entregar' || l.status === 'Devolución parcial'
+      ).length,
+      inventoryTotal: inventory.length,
+    }),
+    [reservations, loans, inventory]
+  );
+
+  // Unauthenticated view
+  if (!authToken) {
+    return (
+      <div className="min-h-screen bg-[#F9F9F7] flex flex-col">
+        <header className="bg-white border-b border-[#E2E8F0] px-4 sm:px-8 h-16 flex items-center justify-between">
+          <span className="font-serif text-base sm:text-lg font-semibold text-[#0F2C59]">
+            Acervo Histórico del Estado Zulia · Administración
+          </span>
+          <button
+            type="button"
+            onClick={onExitAdmin}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-[#4A5568] hover:text-[#0F2C59] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <span>Volver al portal público</span>
+          </button>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-[#E2E8F0] rounded-lg p-6 sm:p-8">
+            <div className="flex items-center gap-2.5 text-xs font-medium uppercase tracking-[0.14em] text-[#B48A3E]">
+              <Lock className="w-4 h-4" aria-hidden="true" />
+              <span>Acceso Institucional</span>
+            </div>
+
+            <h1 className="mt-2 font-serif text-2xl font-semibold text-[#1A1A1A]">
+              Ingresar a la Consola de Administración
+            </h1>
+            <p className="mt-2 text-sm text-[#4A5568] leading-relaxed">
+              Ingrese su correo electrónico y contraseña institucional para acceder al panel de gestión del Acervo Histórico del Estado Zulia.
+            </p>
+
+            <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
+              {authError && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 text-xs text-[#9A3412] bg-[#FEF2F2] border border-[#FECACA] rounded-md"
+                >
+                  {authError}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="admin-email"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                >
+                  Email
+                </label>
+                <input
+                  id="admin-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="usuario@institucion.com"
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-password"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                >
+                  Contraseña
+                </label>
+                <input
+                  id="admin-password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full px-5 py-2.5 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
+              >
+                {authLoading ? 'Verificando...' : 'Ingresar al panel'}
+              </button>
+            </form>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const canViewModule = (mod: AdminTab): boolean => {
+    if (!currentUser || currentUser.isProtected || currentUser.roleId === 'role-superadmin') {
+      return true;
+    }
+    return Boolean(currentUser.permissions?.[mod]?.view);
+  };
+
+  const hasModulePermission = (
+    mod: AdminTab,
+    action: 'view' | 'createEdit' | 'approveManage' | 'exportDelete'
+  ): boolean => {
+    if (!currentUser || currentUser.isProtected || currentUser.roleId === 'role-superadmin') {
+      return true;
+    }
+    return Boolean(currentUser.permissions?.[mod]?.[action]);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F9F9F7] flex flex-col lg:flex-row">
+      {/* Sidebar (260px, hidden on print) */}
+      <aside className="lg:w-64 bg-[#0F2C59] text-[#F9F9F7] shrink-0 flex flex-col justify-between print:hidden">
+        <div className="p-5 space-y-6">
+          <div className="pb-4 border-b border-white/15">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#E6C98F]">
+              Consola de Administración
+            </p>
+            <h1 className="mt-1 font-serif text-lg font-semibold text-white">
+              Acervo Histórico del Zulia
+            </h1>
+            {currentUser && (
+              <div className="mt-3 pt-3 border-t border-white/10">
+                <p className="text-xs font-semibold text-white truncate">
+                  {currentUser.fullName}
+                </p>
+                <p className="text-[11px] text-[#E6C98F] truncate">
+                  {currentUser.roleName}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <nav aria-label="Navegación administrativa" className="space-y-1">
+            {canViewModule('dashboard') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'dashboard'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Dashboard</span>
+              </button>
+            )}
+
+            {canViewModule('reservations') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('reservations')}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'reservations'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Reservaciones (CRM)</span>
+                </span>
+                {navCounts.pendingReservations > 0 && (
+                  <span className="font-mono text-xs tabular-nums px-1.5 py-0.5 rounded bg-[#B48A3E] text-white">
+                    {navCounts.pendingReservations}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {canViewModule('loans') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('loans')}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'loans'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <BookOpenCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Préstamos en Sala</span>
+                </span>
+                {navCounts.activeLoans > 0 && (
+                  <span
+                    className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                      activeTab === 'loans'
+                        ? 'bg-[#0F2C59] text-white'
+                        : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {navCounts.activeLoans}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {canViewModule('inventory') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('inventory')}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'inventory'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Archive className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Inventario</span>
+                </span>
+                {navCounts.inventoryTotal > 0 && (
+                  <span
+                    className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                      activeTab === 'inventory'
+                        ? 'bg-[#0F2C59] text-white'
+                        : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {navCounts.inventoryTotal}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {canViewModule('reports') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('reports')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'reports'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <FileBarChart2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Reportes</span>
+              </button>
+            )}
+
+            {canViewModule('blog') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('blog')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'blog'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <Newspaper className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Blog (Boletín)</span>
+              </button>
+            )}
+
+            {canViewModule('users') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('users')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'users'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Usuarios y Permisos</span>
+              </button>
+            )}
+
+            {canViewModule('config') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('config')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'config'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Configuración General</span>
+              </button>
+            )}
+          </nav>
+        </div>
+
+        <div className="p-5 border-t border-white/15 space-y-2">
+          <button
+            type="button"
+            onClick={onExitAdmin}
+            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#E2E8F0] hover:text-white hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Ir al portal público</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthToken('');
+              setCurrentUser(null);
+            }}
+            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#E6C98F] hover:text-white hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Cerrar sesión</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar Contract: Breadcrumb left, 1-2 primary actions right */}
+        <header className="bg-white border-b border-[#E2E8F0] px-4 sm:px-8 h-16 flex items-center justify-between gap-4 print:hidden">
+          <div className="text-xs sm:text-sm text-[#4A5568] truncate">
+            <span>Administración</span>
+            <span className="mx-2" aria-hidden="true">
+              /
+            </span>
+            <span className="font-semibold text-[#1A1A1A]">{TAB_TITLES[activeTab]}</span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => downloadReservationsCsv(reservations)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Exportar CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadOverview(authToken)}
+              disabled={loadingData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Actualizar</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-8 space-y-6">
+          {statusFeedback && (
+            <div
+              role="status"
+              className="px-4 py-3 text-xs sm:text-sm text-[#166534] bg-[#F0FDF4] border border-[#BBF7D0] rounded-md print:hidden"
+            >
+              {statusFeedback}
+            </div>
+          )}
+          {statusError && (
+            <div
+              role="alert"
+              className="px-4 py-3 text-xs sm:text-sm text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-md print:hidden"
+            >
+              {statusError}
+            </div>
+          )}
+
+          {activeTab === 'dashboard' && (
+            <AdminDashboardTab
+              reservations={reservations}
+              loans={loans}
+              registeredUsers={registeredUsers}
+              blogPosts={blogPosts}
+              availability={availability}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {activeTab === 'reservations' && (
+            <AdminReservationsCrmTab
+              reservations={reservations}
+              loans={loans}
+              availability={availability}
+              staffAccounts={staffAccounts}
+              onUpdateReservation={handleUpdateReservation}
+              onCreateLoanFromReservation={handleCreateLoanFromReservation}
+              onOpenLoanById={(loanId) => {
+                setSelectedLoanId(loanId);
+                setActiveTab('loans');
+              }}
+            />
+          )}
+
+          {activeTab === 'loans' && (
+            <AdminLoansTab
+              loans={loans}
+              reservations={reservations}
+              inventory={inventory}
+              registeredUsers={registeredUsers}
+              staffAccounts={staffAccounts}
+              selectedLoanId={selectedLoanId}
+              onSelectLoanId={setSelectedLoanId}
+              onCreateLoan={handleCreateLoan}
+              onUpdateLoan={handleUpdateLoan}
+              onJumpToReservations={() => setActiveTab('reservations')}
+            />
+          )}
+
+          {activeTab === 'inventory' && (
+            <AdminInventoryTab
+              inventory={inventory}
+              currentStaffName={currentUser?.fullName}
+              canCreateEdit={hasModulePermission('inventory', 'createEdit')}
+              canDeleteExport={hasModulePermission('inventory', 'exportDelete')}
+              onCreateItem={handleCreateInventoryItem}
+              onBulkImportItems={handleBulkImportInventory}
+              onUpdateItem={handleUpdateInventoryItem}
+              onDeleteItem={handleDeleteInventoryItem}
+            />
+          )}
+
+          {activeTab === 'reports' && (
+            <AdminReportsTab
+              reservations={reservations}
+              loans={loans}
+              registeredUsers={registeredUsers}
+              blogPosts={blogPosts}
+              systemConfig={systemConfig}
+            />
+          )}
+
+          {activeTab === 'blog' && (
+            <AdminBlogTab
+              blogPosts={blogPosts}
+              onCreatePost={handleCreateBlogPost}
+              onUpdatePost={handleUpdateBlogPost}
+              onDeletePost={handleDeleteBlogPost}
+            />
+          )}
+
+          {activeTab === 'users' && (
+            <AdminUsersTab
+              roles={roles}
+              staffAccounts={staffAccounts}
+              registeredUsers={registeredUsers}
+              savingRoles={savingRoles}
+              onChangeRoles={setRoles}
+              onSaveRoles={handleSaveRoles}
+              onCreateStaff={handleCreateStaff}
+              onUpdateStaff={handleUpdateStaff}
+              onDeleteStaff={handleDeleteStaff}
+              onCreateVisitorUser={handleCreateVisitorUser}
+              onUpdateVisitorUser={handleUpdateVisitorUser}
+            />
+          )}
+
+          {activeTab === 'config' && availability && (
+            <AdminSystemConfigTab
+              systemConfig={systemConfig}
+              availability={availability}
+              sheetsConfig={sheetsConfig}
+              savingSystem={savingSystem}
+              savingCalendar={savingCalendar}
+              savingSheets={savingSheets}
+              syncingSheets={syncingSheets}
+              onChangeSystemConfig={setSystemConfig}
+              onChangeAvailability={setAvailability}
+              onChangeSheetsConfig={setSheetsConfig}
+              onSaveSystemConfig={handleSaveSystemConfig}
+              onSaveAvailability={handleSaveAvailability}
+              onSaveSheetsConfig={handleSaveSheetsConfig}
+              onSyncAllSheets={handleSyncAllSheets}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

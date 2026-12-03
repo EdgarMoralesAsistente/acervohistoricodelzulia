@@ -1,0 +1,356 @@
+import { useEffect, useState } from 'react';
+import {
+  BookOpenCheck,
+  CalendarCheck,
+  Check,
+  Copy,
+  UserRound,
+  X,
+} from 'lucide-react';
+import type { BulletinEntry } from '../types/archive';
+import { ArchivalImage } from './ArchivalImage';
+
+interface BulletinModalProps {
+  entry: BulletinEntry | null;
+  onClose: () => void;
+  onSelectTag: (tag: string) => void;
+  onRequestConsultation: (referenceCode: string) => void;
+}
+
+export function BulletinModal({
+  entry,
+  onClose,
+  onSelectTag,
+  onRequestConsultation,
+}: BulletinModalProps) {
+  const [copiedCitation, setCopiedCitation] = useState(false);
+
+  useEffect(() => {
+    setCopiedCitation(false);
+  }, [entry?.id]);
+
+  useEffect(() => {
+    if (!entry) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [entry, onClose]);
+
+  if (!entry) return null;
+
+  const formattedCitation = `${entry.author.name} (${entry.date}). «${entry.title}». Boletín del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`;
+
+  const handleCopyCitation = async () => {
+    try {
+      await navigator.clipboard.writeText(formattedCitation);
+      setCopiedCitation(true);
+      window.setTimeout(() => setCopiedCitation(false), 2400);
+    } catch {
+      setCopiedCitation(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1A1A1A]/65 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-boletin-titulo"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white border border-[#E2E8F0] rounded-lg w-full max-w-5xl max-h-[92vh] overflow-y-auto shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Sticky Scholarly Reader Header */}
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0] px-6 sm:px-8 py-4 flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs text-[#4A5568] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-[#B48A3E]">{entry.type}</span>
+              <span aria-hidden="true">·</span>
+              <span>{entry.edition}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{entry.date}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums text-[#0F2C59]">
+                {entry.doiOrFolio}
+              </span>
+            </p>
+            <h2
+              id="modal-boletin-titulo"
+              className="mt-1.5 font-serif text-xl sm:text-2xl lg:text-[1.75rem] font-semibold text-[#1A1A1A] leading-snug text-balance"
+            >
+              {entry.title}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar lectura del artículo"
+            className="p-2 text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7] rounded-md transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Asymmetric 2-Column Editorial Layout */}
+        <div className="p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Left 8 cols: Primary Reading Canvas */}
+          <article className="lg:col-span-8 space-y-7 max-w-prose">
+            <p className="text-base sm:text-lg font-medium text-[#0F2C59] leading-relaxed">
+              {entry.subtitle}
+            </p>
+
+            {/* Featured Figure */}
+            <figure>
+              <ArchivalImage
+                src={entry.featuredImage}
+                alt={entry.featuredImageAlt}
+                fallbackLabel={entry.title}
+                aspectClassName="aspect-[16/10]"
+                className="rounded-md border border-[#E2E8F0]"
+                priority
+              />
+              <figcaption className="mt-2.5 text-xs font-serif italic text-[#4A5568] leading-relaxed">
+                {entry.featuredImageCaption}
+              </figcaption>
+            </figure>
+
+            {/* Scientific Abstract */}
+            <section
+              aria-label="Resumen científico del artículo"
+              className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-5"
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                Resumen
+              </p>
+              <p className="mt-2 text-sm text-[#1A1A1A]/90 leading-relaxed">
+                {entry.summary}
+              </p>
+            </section>
+
+            {/* Numbered Sections */}
+            <div className="space-y-6">
+              {entry.sections.map((section, sectionIdx) => (
+                <section key={section.heading} className="space-y-3.5">
+                  <h3 className="font-serif text-lg sm:text-xl font-semibold text-[#1A1A1A] pt-2">
+                    {section.heading}
+                  </h3>
+                  {section.paragraphs.map((paragraph, pIdx) => (
+                    <p
+                      key={paragraph.slice(0, 28)}
+                      className={`text-sm sm:text-base text-[#1A1A1A]/90 leading-[1.78] ${
+                        sectionIdx === 0 && pIdx === 0
+                          ? 'first-letter:text-4xl first-letter:font-serif first-letter:font-semibold first-letter:text-[#0F2C59] first-letter:float-left first-letter:mr-2.5 first-letter:leading-none'
+                          : ''
+                      }`}
+                    >
+                      {paragraph}
+                    </p>
+                  ))}
+                </section>
+              ))}
+            </div>
+
+            {/* Editorial Pull Quote (top/bottom hairline rules, no left thick bar) */}
+            {entry.pullQuote && (
+              <blockquote className="py-6 border-y border-[#E2E8F0] space-y-2">
+                <p className="font-serif italic text-lg sm:text-xl text-[#1A1A1A] leading-relaxed">
+                  «{entry.pullQuote.text}»
+                </p>
+                <footer className="text-xs text-[#4A5568]">
+                  — {entry.pullQuote.attribution}
+                </footer>
+              </blockquote>
+            )}
+
+            {/* Archival & Bibliographic Sources */}
+            <section
+              aria-labelledby="fuentes-articulo-heading"
+              className="pt-4 border-t border-[#E2E8F0] space-y-4"
+            >
+              <div className="flex items-center gap-2">
+                <BookOpenCheck
+                  className="w-4 h-4 text-[#B48A3E]"
+                  aria-hidden="true"
+                />
+                <h3
+                  id="fuentes-articulo-heading"
+                  className="font-serif text-lg font-semibold text-[#1A1A1A]"
+                >
+                  Fuentes documentales y bibliografía citada
+                </h3>
+              </div>
+
+              <ol className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7]">
+                {entry.sources.map((source, idx) => (
+                  <li key={source.id} className="p-4 space-y-1.5 text-xs sm:text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[#0F2C59]">
+                        <span className="font-mono tabular-nums mr-1.5 text-[#B48A3E]">
+                          [{idx + 1}]
+                        </span>
+                        {source.sourceType}
+                      </span>
+                      {source.archiveCode && (
+                        <span className="font-mono tabular-nums text-xs text-[#4A5568]">
+                          Signatura: {source.archiveCode}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[#1A1A1A]/90 leading-relaxed">
+                      {source.citation}
+                    </p>
+                    {source.archiveCode && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onRequestConsultation(source.archiveCode!)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 cursor-pointer"
+                        >
+                          <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Solicitar consulta en sala ({source.archiveCode})</span>
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </article>
+
+          {/* Right 4 cols: Margin Rail (Author, Metadata, Tags, Citation & Reservation) */}
+          <aside className="lg:col-span-4 space-y-6 lg:sticky lg:top-24">
+            {/* Author Card */}
+            <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-5 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                Autoría
+              </p>
+              <div className="flex items-start gap-2.5 pt-1">
+                <UserRound
+                  className="w-4 h-4 text-[#0F2C59] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="text-sm font-semibold text-[#1A1A1A]">
+                    {entry.author.name}
+                  </p>
+                  <p className="text-xs text-[#4A5568] mt-0.5">{entry.author.role}</p>
+                  <p className="text-xs text-[#4A5568] mt-0.5">
+                    {entry.author.affiliation}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Technical Metadata Grid */}
+            <div className="border border-[#E2E8F0] rounded-md p-5 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                Ficha Editorial
+              </p>
+              <dl className="divide-y divide-[#E2E8F0] text-xs">
+                <div className="py-2 flex justify-between gap-3">
+                  <dt className="text-[#4A5568]">Edición</dt>
+                  <dd className="font-medium text-[#1A1A1A] text-right">
+                    {entry.edition}
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-3">
+                  <dt className="text-[#4A5568]">Publicación</dt>
+                  <dd className="font-mono tabular-nums text-[#1A1A1A] text-right">
+                    {entry.date}
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-3">
+                  <dt className="text-[#4A5568]">Extensión</dt>
+                  <dd className="text-[#1A1A1A] text-right">
+                    {entry.readingTimeOrSchedule}
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-3">
+                  <dt className="text-[#4A5568]">Referencia</dt>
+                  <dd className="font-mono tabular-nums text-[#0F2C59] font-medium text-right">
+                    {entry.doiOrFolio}
+                  </dd>
+                </div>
+                <div className="py-2 flex justify-between gap-3">
+                  <dt className="text-[#4A5568]">Aparato crítico</dt>
+                  <dd className="font-mono tabular-nums text-[#1A1A1A] text-right">
+                    {entry.sources.length} fuentes citadas
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* Tags */}
+            <div className="border border-[#E2E8F0] rounded-md p-5 space-y-2.5">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                Etiquetas temáticas
+              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-[#4A5568]">
+                {entry.tags.map((tag, index) => (
+                  <span key={tag} className="inline-flex items-center gap-2">
+                    {index > 0 && (
+                      <span aria-hidden="true" className="text-[#CBD5E1]">
+                        ·
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectTag(tag)}
+                      className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      #{tag}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Citation & Consultation Actions */}
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void handleCopyCitation();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
+              >
+                {copiedCitation ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#0F2C59]" aria-hidden="true" />
+                    <span>Cita bibliográfica copiada</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                    <span>Copiar cita bibliográfica</span>
+                  </>
+                )}
+              </button>
+
+              {entry.relatedReferenceCode && (
+                <button
+                  type="button"
+                  onClick={() => onRequestConsultation(entry.relatedReferenceCode!)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
+                >
+                  <CalendarCheck
+                    className="w-3.5 h-3.5 text-[#B48A3E]"
+                    aria-hidden="true"
+                  />
+                  <span>Solicitar fuente principal ({entry.relatedReferenceCode})</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}

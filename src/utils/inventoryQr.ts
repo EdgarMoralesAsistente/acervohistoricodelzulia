@@ -1,0 +1,151 @@
+import type { InventoryRecord } from '../types/archive';
+
+export interface ParsedInventoryQrPayload {
+  t: 'AHEZ-INV';
+  id: string;
+  reg: string;
+  sig: string;
+  tit: string;
+  aut: string;
+  cls: string;
+  col: string;
+  ubi: string;
+}
+
+export interface ScannedInventoryBookResult {
+  matchedRecord: InventoryRecord | null;
+  id: string;
+  registroId: string;
+  topographicSignature: string;
+  title: string;
+  authors: string;
+  recordClass: string;
+  collection: string;
+  location: string;
+  observations: string;
+  copiesCount?: number;
+}
+
+export function buildInventoryQrPayload(
+  item: Pick<
+    InventoryRecord,
+    | 'id'
+    | 'registroId'
+    | 'topographicSignature'
+    | 'title'
+    | 'authors'
+    | 'recordClass'
+    | 'collection'
+    | 'location'
+  >
+): string {
+  const payload: ParsedInventoryQrPayload = {
+    t: 'AHEZ-INV',
+    id: item.id,
+    reg: item.registroId,
+    sig: item.topographicSignature,
+    tit: item.title.slice(0, 120),
+    aut: item.authors.slice(0, 80),
+    cls: item.recordClass,
+    col: item.collection.slice(0, 80),
+    ubi: item.location.slice(0, 80),
+  };
+  return JSON.stringify(payload);
+}
+
+export function getCanonicalInventoryQrString(item: InventoryRecord): string {
+  return item.qrPayload && item.qrPayload.trim().startsWith('{')
+    ? item.qrPayload
+    : buildInventoryQrPayload(item);
+}
+
+export function parseInventoryQrScan(
+  rawText: string,
+  inventory: InventoryRecord[]
+): ScannedInventoryBookResult | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  // 1. Try JSON payload produced by AHEZ inventory QR generator
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<ParsedInventoryQrPayload>;
+      const byId = parsed.id
+        ? inventory.find((item) => item.id === parsed.id)
+        : undefined;
+      const byReg = parsed.reg
+        ? inventory.find(
+            (item) =>
+              item.registroId.toLowerCase() === String(parsed.reg).toLowerCase()
+          )
+        : undefined;
+      const bySig = parsed.sig
+        ? inventory.find(
+            (item) =>
+              item.topographicSignature.toLowerCase() ===
+              String(parsed.sig).toLowerCase()
+          )
+        : undefined;
+
+      const matched = byId ?? byReg ?? bySig ?? null;
+
+      if (matched) {
+        return {
+          matchedRecord: matched,
+          id: matched.id,
+          registroId: matched.registroId,
+          topographicSignature: matched.topographicSignature,
+          title: matched.title,
+          authors: matched.authors,
+          recordClass: matched.recordClass,
+          collection: matched.collection,
+          location: matched.location,
+          observations: matched.observations,
+          copiesCount: matched.copiesCount,
+        };
+      }
+
+      if (parsed.tit && (parsed.sig || parsed.reg)) {
+        return {
+          matchedRecord: null,
+          id: String(parsed.id || `qr-${Date.now()}`),
+          registroId: String(parsed.reg || 'S/R'),
+          topographicSignature: String(parsed.sig || parsed.reg || ''),
+          title: String(parsed.tit),
+          authors: String(parsed.aut || ''),
+          recordClass: String(parsed.cls || 'Colección'),
+          collection: String(parsed.col || 'Inventario General'),
+          location: String(parsed.ubi || ''),
+          observations: '',
+        };
+      }
+    } catch {
+      // Fall through to plain-text code lookup
+    }
+  }
+
+  // 2. Fallback: match plain registroId, topographicSignature, or internal id
+  const lower = trimmed.toLowerCase();
+  const matched = inventory.find(
+    (item) =>
+      item.registroId.toLowerCase() === lower ||
+      item.topographicSignature.toLowerCase() === lower ||
+      item.id.toLowerCase() === lower
+  );
+
+  if (!matched) return null;
+
+  return {
+    matchedRecord: matched,
+    id: matched.id,
+    registroId: matched.registroId,
+    topographicSignature: matched.topographicSignature,
+    title: matched.title,
+    authors: matched.authors,
+    recordClass: matched.recordClass,
+    collection: matched.collection,
+    location: matched.location,
+    observations: matched.observations,
+    copiesCount: matched.copiesCount,
+  };
+}

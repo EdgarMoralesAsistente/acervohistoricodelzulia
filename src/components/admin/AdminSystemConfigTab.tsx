@@ -1,0 +1,832 @@
+import { useState } from 'react';
+import { Check, Copy, Plus, Trash2 } from 'lucide-react';
+import type {
+  AvailabilityConfig,
+  GoogleSheetsConfig,
+  SystemGeneralConfig,
+} from '../../types/archive';
+
+interface AdminSystemConfigTabProps {
+  systemConfig: SystemGeneralConfig;
+  availability: AvailabilityConfig;
+  sheetsConfig: GoogleSheetsConfig;
+  savingSystem: boolean;
+  savingCalendar: boolean;
+  savingSheets: boolean;
+  syncingSheets: boolean;
+  onChangeSystemConfig: (next: SystemGeneralConfig) => void;
+  onChangeAvailability: (next: AvailabilityConfig) => void;
+  onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
+  onSaveSystemConfig: () => Promise<void>;
+  onSaveAvailability: () => Promise<void>;
+  onSaveSheetsConfig: () => Promise<void>;
+  onSyncAllSheets: () => Promise<void>;
+}
+
+const WEEKDAYS = [
+  { id: 1, label: 'Lunes' },
+  { id: 2, label: 'Martes' },
+  { id: 3, label: 'Miércoles' },
+  { id: 4, label: 'Jueves' },
+  { id: 5, label: 'Viernes' },
+  { id: 6, label: 'Sábado' },
+  { id: 0, label: 'Domingo' },
+];
+
+const APPS_SCRIPT_TEMPLATE = `function doGet() {
+  return ContentService
+    .createTextOutput(JSON.stringify({
+      ok: true,
+      service: 'Webhook Acervo Histórico del Estado Zulia activo'
+    }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  if (!e || !e.postData || !e.postData.contents) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: 'Sin datos POST' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Reservaciones') || ss.insertSheet('Reservaciones');
+  var payload = JSON.parse(e.postData.contents || '{}');
+  var rows = payload.rows || [];
+
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow([
+      'ID_Reserva', 'Fecha_Cita', 'Hora_Cita', 'Estado',
+      'Nombre_Investigador', 'Cedula', 'Correo', 'Telefono',
+      'Municipio', 'Parroquia', 'Perfil_Usuario',
+      'Institucion', 'Tema_Consulta', 'Cantidad_Items',
+      'Signaturas_Solicitadas', 'Titulos_Solicitados', 'Fecha_Creacion'
+    ]);
+    sheet.getRange(1, 1, 1, 17).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+
+  var existingIds = {};
+  var data = sheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    existingIds[data[i][0]] = i + 1;
+  }
+
+  rows.forEach(function(r) {
+    var values = [
+      String(r.ID_Reserva || ''),
+      String(r.Fecha_Cita || ''),
+      String(r.Hora_Cita || ''),
+      String(r.Estado || ''),
+      String(r.Nombre_Investigador || ''),
+      String(r.Cedula || ''),
+      String(r.Correo || ''),
+      String(r.Telefono || ''),
+      String(r.Municipio || ''),
+      String(r.Parroquia || ''),
+      String(r.Perfil_Usuario || ''),
+      String(r.Institucion || ''),
+      String(r.Tema_Consulta || ''),
+      Number(r.Cantidad_Items || 0),
+      String(r.Signaturas_Solicitadas || ''),
+      String(r.Titulos_Solicitados || ''),
+      String(r.Fecha_Creacion || '')
+    ];
+    if (existingIds[r.ID_Reserva]) {
+      sheet.getRange(existingIds[r.ID_Reserva], 1, 1, values.length).setValues([values]);
+    } else {
+      sheet.appendRow(values);
+    }
+  });
+
+  return ContentService
+    .createTextOutput(JSON.stringify({ ok: true, count: rows.length }))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+type ConfigSection = 'general' | 'calendar' | 'sheets';
+
+export function AdminSystemConfigTab({
+  systemConfig,
+  availability,
+  sheetsConfig,
+  savingSystem,
+  savingCalendar,
+  savingSheets,
+  syncingSheets,
+  onChangeSystemConfig,
+  onChangeAvailability,
+  onChangeSheetsConfig,
+  onSaveSystemConfig,
+  onSaveAvailability,
+  onSaveSheetsConfig,
+  onSyncAllSheets,
+}: AdminSystemConfigTabProps) {
+  const [subTab, setSubTab] = useState<ConfigSection>('general');
+  const [newSlotTime, setNewSlotTime] = useState<string>('15:00');
+  const [newSlotLabel, setNewSlotLabel] = useState<string>('03:00 p. m.');
+  const [newSlotCapacity, setNewSlotCapacity] = useState<number>(3);
+  const [newBlockedDate, setNewBlockedDate] = useState<string>('');
+  const [newBlockedReason, setNewBlockedReason] = useState<string>('');
+  const [copiedScript, setCopiedScript] = useState<boolean>(false);
+
+  return (
+    <div className="space-y-6">
+      {/* Segmented Config Sub-navigation */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-2 inline-flex flex-wrap gap-1">
+        <button
+          type="button"
+          onClick={() => setSubTab('general')}
+          className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            subTab === 'general'
+              ? 'bg-[#0F2C59] text-white'
+              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+          }`}
+        >
+          Datos Institucionales y Sala
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('calendar')}
+          className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            subTab === 'calendar'
+              ? 'bg-[#0F2C59] text-white'
+              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+          }`}
+        >
+          Agenda y Horarios (Calendly)
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('sheets')}
+          className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            subTab === 'sheets'
+              ? 'bg-[#0F2C59] text-white'
+              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+          }`}
+        >
+          Integración Google Sheets
+        </button>
+      </div>
+
+      {/* SUB-TAB 1: GENERAL SYSTEM SETTINGS */}
+      {subTab === 'general' && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onSaveSystemConfig();
+          }}
+          className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
+            <div>
+              <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
+                Configuración General del Sistema
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-[#4A5568]">
+                Parámetros institucionales, reglas operativas de la Sala de Lectura y flujos automáticos con préstamos y reservaciones.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={savingSystem}
+              className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {savingSystem ? 'Guardando...' : 'Guardar configuración'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="cfg-inst-name"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Nombre de la institución
+              </label>
+              <input
+                id="cfg-inst-name"
+                type="text"
+                value={systemConfig.institutionName}
+                onChange={(e) =>
+                  onChangeSystemConfig({ ...systemConfig, institutionName: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-inst-sub"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Lema / Subtítulo institucional
+              </label>
+              <input
+                id="cfg-inst-sub"
+                type="text"
+                value={systemConfig.subtitle}
+                onChange={(e) =>
+                  onChangeSystemConfig({ ...systemConfig, subtitle: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-inst-email"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Correo oficial de atención
+              </label>
+              <input
+                id="cfg-inst-email"
+                type="email"
+                value={systemConfig.email}
+                onChange={(e) =>
+                  onChangeSystemConfig({ ...systemConfig, email: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-inst-phone"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Teléfono institucional
+              </label>
+              <input
+                id="cfg-inst-phone"
+                type="text"
+                value={systemConfig.phone}
+                onChange={(e) =>
+                  onChangeSystemConfig({ ...systemConfig, phone: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label
+                htmlFor="cfg-inst-address"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Dirección de la sede
+              </label>
+              <input
+                id="cfg-inst-address"
+                type="text"
+                value={systemConfig.address}
+                onChange={(e) =>
+                  onChangeSystemConfig({ ...systemConfig, address: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-inst-hours"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Horario visible en portal
+              </label>
+              <input
+                id="cfg-inst-hours"
+                type="text"
+                value={systemConfig.hours}
+                onChange={(e) =>
+                  onChangeSystemConfig({ ...systemConfig, hours: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cfg-max-hours"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+              >
+                Duración máxima de préstamo en sala (horas)
+              </label>
+              <input
+                id="cfg-max-hours"
+                type="number"
+                min={1}
+                max={8}
+                value={systemConfig.maxLoanHoursInRoom}
+                onChange={(e) =>
+                  onChangeSystemConfig({
+                    ...systemConfig,
+                    maxLoanHoursInRoom: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
+                  })
+                }
+                className="w-32 px-3.5 py-2 text-sm font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+              />
+            </div>
+          </div>
+
+          {/* Operational & Preservation Toggles */}
+          <div className="pt-5 border-t border-[#E2E8F0] space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+              Políticas de Circulación y Preservación en Sala
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                {
+                  key: 'publicReservationsEnabled' as const,
+                  label: 'Permitir nuevas reservaciones desde el portal público',
+                },
+                {
+                  key: 'autoCreateLoanOnCheckIn' as const,
+                  label: 'Crear préstamo automático al pasar una reserva a «En sala»',
+                },
+                {
+                  key: 'requireIdDocument' as const,
+                  label: 'Exigir documento de identidad vigente al ingresar',
+                },
+                {
+                  key: 'pencilOnly' as const,
+                  label: 'Uso exclusivo de lápiz de grafito en mesa de consulta',
+                },
+                {
+                  key: 'noFlashPhotography' as const,
+                  label: 'Prohibir fotografía con flash o escáneres de contacto',
+                },
+                {
+                  key: 'glovesForPre1900' as const,
+                  label: 'Exigir guantes y atril en documentos anteriores a 1900',
+                },
+              ].map((rule) => (
+                <label
+                  key={rule.key}
+                  className="flex items-start gap-3 p-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={systemConfig[rule.key]}
+                    onChange={(e) =>
+                      onChangeSystemConfig({
+                        ...systemConfig,
+                        [rule.key]: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                  />
+                  <span className="text-xs sm:text-sm text-[#1A1A1A] leading-snug">
+                    {rule.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* SUB-TAB 2: CALENDLY-STYLE AGENDA */}
+      {subTab === 'calendar' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
+            <div>
+              <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
+                Agenda de Sala de Lectura y Cupos
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-[#4A5568]">
+                Configure días laborables, límite de ítems por turno (máx. 10), bloques horarios y feriados bloqueados.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savingCalendar}
+              onClick={() => void onSaveAvailability()}
+              className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer shrink-0"
+            >
+              {savingCalendar ? 'Guardando...' : 'Guardar disponibilidad'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-8 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Días laborables habilitados
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAYS.map((wd) => {
+                  const enabled = availability.enabledWeekdays.includes(wd.id);
+                  return (
+                    <button
+                      key={wd.id}
+                      type="button"
+                      onClick={() => {
+                        const next = enabled
+                          ? availability.enabledWeekdays.filter((d) => d !== wd.id)
+                          : [...availability.enabledWeekdays, wd.id];
+                        onChangeAvailability({ ...availability, enabledWeekdays: next });
+                      }}
+                      className={`px-3.5 py-2 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                        enabled
+                          ? 'bg-[#0F2C59] text-white border-[#0F2C59]'
+                          : 'bg-[#F9F9F7] text-[#4A5568] border-[#E2E8F0]'
+                      }`}
+                    >
+                      {wd.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lg:col-span-4 space-y-2">
+              <label
+                htmlFor="admin-max-items"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#4A5568]"
+              >
+                Límite de piezas por turno
+              </label>
+              <input
+                id="admin-max-items"
+                type="number"
+                min={1}
+                max={10}
+                value={availability.maxItemsPerReservation}
+                onChange={(e) =>
+                  onChangeAvailability({
+                    ...availability,
+                    maxItemsPerReservation: Math.max(
+                      1,
+                      Math.min(10, Number(e.target.value) || 5)
+                    ),
+                  })
+                }
+                className="w-28 px-3 py-2 text-sm font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+              />
+            </div>
+          </div>
+
+          <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+              Bloques horarios y cupo máximo de investigadores
+            </h3>
+
+            <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md">
+              {availability.timeSlots.map((slot) => (
+                <div
+                  key={slot.id}
+                  className="p-3.5 flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={slot.enabled}
+                      aria-label={`Habilitar bloque ${slot.label}`}
+                      onChange={(e) =>
+                        onChangeAvailability({
+                          ...availability,
+                          timeSlots: availability.timeSlots.map((s) =>
+                            s.id === slot.id ? { ...s, enabled: e.target.checked } : s
+                          ),
+                        })
+                      }
+                      className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                    />
+                    <span className="font-mono text-sm font-medium text-[#1A1A1A] tabular-nums">
+                      {slot.time}
+                    </span>
+                    <span className="text-xs sm:text-sm text-[#4A5568]">
+                      ({slot.label})
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <label className="text-xs text-[#4A5568] flex items-center gap-2">
+                      <span>Cupos:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={slot.capacity}
+                        onChange={(e) =>
+                          onChangeAvailability({
+                            ...availability,
+                            timeSlots: availability.timeSlots.map((s) =>
+                              s.id === slot.id
+                                ? {
+                                    ...s,
+                                    capacity: Math.max(
+                                      1,
+                                      Math.min(30, Number(e.target.value) || 1)
+                                    ),
+                                  }
+                                : s
+                            ),
+                          })
+                        }
+                        className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      aria-label={`Eliminar bloque ${slot.label}`}
+                      onClick={() =>
+                        onChangeAvailability({
+                          ...availability,
+                          timeSlots: availability.timeSlots.filter(
+                            (s) => s.id !== slot.id
+                          ),
+                        })
+                      }
+                      className="p-1.5 text-[#4A5568] hover:text-[#991B1B] rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-end gap-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+              <div>
+                <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                  Hora (24h)
+                </label>
+                <input
+                  type="time"
+                  value={newSlotTime}
+                  onChange={(e) => setNewSlotTime(e.target.value)}
+                  className="px-3 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                  Etiqueta visible
+                </label>
+                <input
+                  type="text"
+                  value={newSlotLabel}
+                  onChange={(e) => setNewSlotLabel(e.target.value)}
+                  placeholder="03:00 p. m."
+                  className="px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                  Cupos
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={newSlotCapacity}
+                  onChange={(e) => setNewSlotCapacity(Number(e.target.value) || 3)}
+                  className="w-20 px-3 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!/^\d{2}:\d{2}$/.test(newSlotTime)) return;
+                  onChangeAvailability({
+                    ...availability,
+                    timeSlots: [
+                      ...availability.timeSlots,
+                      {
+                        id: `slot-${Date.now()}`,
+                        time: newSlotTime,
+                        label: newSlotLabel.trim() || newSlotTime,
+                        enabled: true,
+                        capacity: newSlotCapacity,
+                      },
+                    ].sort((a, b) => a.time.localeCompare(b.time)),
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Agregar bloque</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+              Fechas cerradas o bloqueadas
+            </h3>
+
+            <div className="flex flex-wrap items-end gap-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+              <div>
+                <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                  Fecha
+                </label>
+                <input
+                  type="date"
+                  value={newBlockedDate}
+                  onChange={(e) => setNewBlockedDate(e.target.value)}
+                  className="px-3 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <div className="flex-1 min-w-[200px]">
+                <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                  Motivo institucional
+                </label>
+                <input
+                  type="text"
+                  value={newBlockedReason}
+                  onChange={(e) => setNewBlockedReason(e.target.value)}
+                  placeholder="Ej. Jornada de conservación preventiva"
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!/^\d{4}-\d{2}-\d{2}$/.test(newBlockedDate)) return;
+                  const filtered = availability.blockedDates.filter(
+                    (b) => b.date !== newBlockedDate
+                  );
+                  onChangeAvailability({
+                    ...availability,
+                    blockedDates: [
+                      ...filtered,
+                      {
+                        date: newBlockedDate,
+                        reason:
+                          newBlockedReason.trim() || 'Fecha bloqueada por administración',
+                      },
+                    ].sort((a, b) => a.date.localeCompare(b.date)),
+                  });
+                  setNewBlockedDate('');
+                  setNewBlockedReason('');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Bloquear fecha</span>
+              </button>
+            </div>
+
+            {availability.blockedDates.length > 0 && (
+              <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md">
+                {availability.blockedDates.map((b) => (
+                  <li
+                    key={b.date}
+                    className="px-4 py-2.5 flex items-center justify-between gap-4 text-xs sm:text-sm"
+                  >
+                    <div>
+                      <span className="font-mono tabular-nums font-medium text-[#0F2C59]">
+                        {b.date}
+                      </span>
+                      <span className="mx-2 text-[#CBD5E1]">·</span>
+                      <span className="text-[#4A5568]">{b.reason}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeAvailability({
+                          ...availability,
+                          blockedDates: availability.blockedDates.filter(
+                            (item) => item.date !== b.date
+                          ),
+                        })
+                      }
+                      className="text-xs text-[#991B1B] hover:underline cursor-pointer"
+                    >
+                      Habilitar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: GOOGLE SHEETS */}
+      {subTab === 'sheets' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
+            <div>
+              <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
+                Conexión con Google Sheets
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
+                Conecte una hoja de cálculo mediante Google Apps Script para respaldar automáticamente cada reservación.
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onSaveSheetsConfig();
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor="sheets-webhook-url"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                >
+                  URL del Web App de Google Apps Script (HTTPS)
+                </label>
+                <input
+                  id="sheets-webhook-url"
+                  type="url"
+                  value={sheetsConfig.webhookUrl}
+                  onChange={(e) =>
+                    onChangeSheetsConfig({ ...sheetsConfig, webhookUrl: e.target.value })
+                  }
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  className="w-full px-3.5 py-2 text-xs sm:text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <input
+                  id="sheets-auto-sync"
+                  type="checkbox"
+                  checked={sheetsConfig.autoSync}
+                  onChange={(e) =>
+                    onChangeSheetsConfig({ ...sheetsConfig, autoSync: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                />
+                <label
+                  htmlFor="sheets-auto-sync"
+                  className="text-xs sm:text-sm text-[#1A1A1A] cursor-pointer"
+                >
+                  Sincronizar automáticamente cada nueva reservación o cambio de estado
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={savingSheets}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
+                >
+                  {savingSheets ? 'Guardando...' : 'Guardar conexión'}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingSheets || !sheetsConfig.webhookUrl}
+                  onClick={() => void onSyncAllSheets()}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {syncingSheets
+                    ? 'Sincronizando...'
+                    : 'Sincronizar todas las reservaciones'}
+                </button>
+              </div>
+
+              {sheetsConfig.lastSyncStatus && (
+                <p className="text-xs text-[#4A5568] pt-2 border-t border-[#E2E8F0]">
+                  Último estado: <span className="font-medium text-[#1A1A1A]">{sheetsConfig.lastSyncStatus}</span>
+                </p>
+              )}
+            </form>
+          </div>
+
+          <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Código Google Apps Script (doGet / doPost)
+              </h3>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE);
+                    setCopiedScript(true);
+                    window.setTimeout(() => setCopiedScript(false), 2000);
+                  } catch {
+                    setCopiedScript(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] rounded hover:border-[#0F2C59] cursor-pointer"
+              >
+                {copiedScript ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#166534]" aria-hidden="true" />
+                    <span>Copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Copiar script</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <pre className="p-3.5 text-[11px] leading-relaxed font-mono bg-[#0F172A] text-[#E2E8F0] rounded-md overflow-x-auto max-h-80">
+              {APPS_SCRIPT_TEMPLATE}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
