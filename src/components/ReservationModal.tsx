@@ -12,7 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { ARCHIVAL_DOCUMENTS } from '../data/collections';
+import { notifySyncChange, subscribeSyncChange } from '../utils/syncChannel';
 import type {
+  ArchivalDocument,
   DayAvailability,
   ReadingRoomReservation,
   RegisteredUser,
@@ -23,11 +25,14 @@ import type {
 
 interface ReservationModalProps {
   isOpen: boolean;
+  catalogDocuments?: ArchivalDocument[];
+  publicReservationsEnabled?: boolean;
   basketItems: ReservedItem[];
   maxItems: number;
   onRemoveItem: (id: string) => void;
   onAddItem: (item: ReservedItem) => void;
   onClearBasket: () => void;
+  onReservationCreated?: () => void;
   onClose: () => void;
 }
 
@@ -133,11 +138,14 @@ function formatSlot12h(hhmm: string): string {
 
 export function ReservationModal({
   isOpen,
+  catalogDocuments = ARCHIVAL_DOCUMENTS,
+  publicReservationsEnabled = true,
   basketItems,
   maxItems,
   onRemoveItem,
   onAddItem,
   onClearBasket,
+  onReservationCreated,
   onClose,
 }: ReservationModalProps) {
   const today = useMemo(() => new Date(), []);
@@ -149,6 +157,7 @@ export function ReservationModal({
     timeSlots: TimeSlotConfig[];
   } | null>(null);
   const [loadingMonth, setLoadingMonth] = useState<boolean>(false);
+  const [availabilitySyncTick, setAvailabilitySyncTick] = useState<number>(0);
 
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedTime, setSelectedTime] = useState<string>('');
@@ -258,7 +267,16 @@ export function ReservationModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, viewYear, viewMonth, todayIso]);
+  }, [isOpen, viewYear, viewMonth, todayIso, availabilitySyncTick]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return subscribeSyncChange((message) => {
+      if (message.source === 'admin') {
+        setAvailabilitySyncTick((t) => t + 1);
+      }
+    });
+  }, [isOpen]);
 
   const selectedDayData = useMemo(
     () => monthDays.find((d) => d.date === selectedDate) ?? null,
@@ -342,13 +360,13 @@ export function ReservationModal({
   // Convert Sunday=0..Saturday=6 into Monday-first offset 0..6
   const leadingEmptyCells = firstDayOfMonth === 0 ? 6 : firstDayOfMonth - 1;
 
-  const availableToQuickAdd = ARCHIVAL_DOCUMENTS.filter(
+  const availableToQuickAdd = catalogDocuments.filter(
     (doc) => !basketItems.some((item) => item.id === doc.id)
   );
 
   const handleQuickAdd = (docId: string) => {
     setQuickAddId('');
-    const found = ARCHIVAL_DOCUMENTS.find((d) => d.id === docId);
+    const found = catalogDocuments.find((d) => d.id === docId);
     if (!found) return;
     onAddItem({
       id: found.id,
@@ -379,6 +397,13 @@ export function ReservationModal({
 
   const handleSubmitReservation = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (!publicReservationsEnabled) {
+      setErrorMsg(
+        'Las reservaciones en línea están temporalmente deshabilitadas por mantenimiento administrativo.'
+      );
+      return;
+    }
 
     if (basketItems.length === 0) {
       setErrorMsg('Debe seleccionar al menos un documento o libro para reservar su turno.');
@@ -466,6 +491,8 @@ export function ReservationModal({
 
       setConfirmedReservation(data.reservation);
       onClearBasket();
+      notifySyncChange('public');
+      onReservationCreated?.();
     } catch {
       setErrorMsg('Error de conexión al enviar la reservación.');
     } finally {
@@ -684,6 +711,15 @@ export function ReservationModal({
               className="lg:col-span-7 p-6 space-y-6"
               noValidate
             >
+              {!publicReservationsEnabled && (
+                <div
+                  role="status"
+                  className="px-4 py-3 text-xs sm:text-sm text-[#9A3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-md"
+                >
+                  Las reservaciones en línea están temporalmente deshabilitadas desde la Consola de Administración.
+                </div>
+              )}
+
               {errorMsg && (
                 <div
                   role="alert"

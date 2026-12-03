@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { BulletinModal } from './components/BulletinModal';
@@ -12,15 +12,22 @@ import { HeroSection } from './components/HeroSection';
 import { HistoricalBulletinSection } from './components/HistoricalBulletinSection';
 import { InstitutionalMetrics } from './components/InstitutionalMetrics';
 import { ReservationModal } from './components/ReservationModal';
-import { ARCHIVAL_DOCUMENTS, BULLETIN_ENTRIES, FEATURED_PIECE } from './data/collections';
+import {
+  ARCHIVAL_DOCUMENTS,
+  BULLETIN_ENTRIES,
+  FEATURED_PIECE,
+  INSTITUTION_INFO,
+} from './data/collections';
 import type {
   ArchivalDocument,
   BulletinEntry,
   CollectionFund,
   DocumentCategory,
   FundId,
+  InstitutionInfo,
   ReservedItem,
 } from './types/archive';
+import { subscribeSyncChange } from './utils/syncChannel';
 
 function normalizeText(value: string): string {
   return value
@@ -51,6 +58,11 @@ export default function App() {
   const [selectedBlogTag, setSelectedBlogTag] = useState<string | null>(null);
   const [publishedBlogPosts, setPublishedBlogPosts] =
     useState<BulletinEntry[]>(BULLETIN_ENTRIES);
+  const [catalogDocuments, setCatalogDocuments] =
+    useState<ArchivalDocument[]>(ARCHIVAL_DOCUMENTS);
+  const [institutionInfo, setInstitutionInfo] = useState<
+    InstitutionInfo & { publicReservationsEnabled?: boolean }
+  >(INSTITUTION_INFO);
 
   const [basketItems, setBasketItems] = useState<ReservedItem[]>([]);
   const [maxBasketItems, setMaxBasketItems] = useState<number>(5);
@@ -67,47 +79,80 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
+  const loadPublicState = useCallback(async () => {
+    try {
+      const ts = Date.now();
+      const [availRes, contentRes] = await Promise.all([
+        fetch(`/api/availability?_t=${ts}`, { cache: 'no-store' }),
+        fetch(`/api/public/content?_t=${ts}`, { cache: 'no-store' }),
+      ]);
+      if (availRes.ok) {
+        const availData = (await availRes.json()) as {
+          config?: { maxItemsPerReservation?: number };
+        };
+        if (availData.config?.maxItemsPerReservation) {
+          setMaxBasketItems(availData.config.maxItemsPerReservation);
+        }
+      }
+      if (contentRes.ok) {
+        const contentData = (await contentRes.json()) as {
+          blogPosts?: BulletinEntry[];
+          catalogDocuments?: ArchivalDocument[];
+          institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
+        };
+        if (Array.isArray(contentData.blogPosts)) {
+          setPublishedBlogPosts(contentData.blogPosts);
+        }
+        if (Array.isArray(contentData.catalogDocuments)) {
+          setCatalogDocuments(contentData.catalogDocuments);
+        }
+        if (contentData.institution) {
+          setInstitutionInfo(contentData.institution);
+        }
+      }
+    } catch {
+      // Keep current/seeded fallback data
+    }
+  }, []);
+
   useEffect(() => {
-    let cancelled = false;
-    const loadPublicState = async () => {
-      try {
-        const ts = Date.now();
-        const [availRes, contentRes] = await Promise.all([
-          fetch(`/api/availability?_t=${ts}`, { cache: 'no-store' }),
-          fetch(`/api/public/content?_t=${ts}`, { cache: 'no-store' }),
-        ]);
-        if (availRes.ok) {
-          const availData = (await availRes.json()) as {
-            config?: { maxItemsPerReservation?: number };
-          };
-          if (!cancelled && availData.config?.maxItemsPerReservation) {
-            setMaxBasketItems(availData.config.maxItemsPerReservation);
-          }
-        }
-        if (contentRes.ok) {
-          const contentData = (await contentRes.json()) as {
-            blogPosts?: BulletinEntry[];
-          };
-          if (!cancelled && Array.isArray(contentData.blogPosts)) {
-            setPublishedBlogPosts(contentData.blogPosts);
-          }
-        }
-      } catch {
-        // Keep seeded fallback data
+    if (viewMode !== 'public') return;
+
+    void loadPublicState();
+
+    const unsubscribe = subscribeSyncChange((message) => {
+      if (message.source === 'admin') {
+        void loadPublicState();
+      }
+    });
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadPublicState();
       }
     };
-    if (viewMode === 'public') {
-      void loadPublicState();
-    }
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadPublicState();
+      }
+    }, 20_000);
+
     return () => {
-      cancelled = true;
+      unsubscribe();
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      window.clearInterval(intervalId);
     };
-  }, [viewMode, reservationOpen]);
+  }, [viewMode, reservationOpen, loadPublicState]);
 
   const filteredDocuments = useMemo(() => {
     const query = normalizeText(searchQuery.trim());
 
-    return ARCHIVAL_DOCUMENTS.filter((doc) => {
+    return catalogDocuments.filter((doc) => {
       if (selectedCategory !== 'Todo' && doc.category !== selectedCategory) {
         return false;
       }
@@ -131,7 +176,7 @@ export default function App() {
       );
       return searchable.includes(query);
     });
-  }, [searchQuery, selectedCategory, selectedFundId]);
+  }, [catalogDocuments, searchQuery, selectedCategory, selectedFundId]);
 
   const handleOpenCatalog = () => {
     const catalogElement = document.getElementById('catalogo');
@@ -208,7 +253,7 @@ export default function App() {
   };
 
   const handleRequestConsultationFromBulletin = (referenceCode: string) => {
-    const matchedDoc = ARCHIVAL_DOCUMENTS.find(
+    const matchedDoc = catalogDocuments.find(
       (doc) => doc.referenceCode === referenceCode
     );
     if (matchedDoc) {
@@ -269,7 +314,7 @@ export default function App() {
           selectedFundId={selectedFundId}
           onClearFundFilter={() => setSelectedFundId(null)}
           filteredDocuments={filteredDocuments}
-          totalCount={ARCHIVAL_DOCUMENTS.length}
+          totalCount={catalogDocuments.length}
           onSelectDocument={(doc) => setInspectableRecord({ kind: 'document', data: doc })}
           basketItems={basketItems}
           maxBasketItems={maxBasketItems}
@@ -300,11 +345,13 @@ export default function App() {
         />
 
         <ConsultationSection
+          institution={institutionInfo}
           onOpenAppointment={() => setReservationOpen(true)}
         />
       </main>
 
       <Footer
+        institution={institutionInfo}
         onOpenCatalog={handleOpenCatalog}
         onOpenAppointment={() => setReservationOpen(true)}
         onOpenAdmin={handleOpenAdmin}
@@ -371,6 +418,8 @@ export default function App() {
 
       <ReservationModal
         isOpen={reservationOpen}
+        catalogDocuments={catalogDocuments}
+        publicReservationsEnabled={institutionInfo.publicReservationsEnabled ?? true}
         basketItems={basketItems}
         maxItems={maxBasketItems}
         onRemoveItem={(id) => {
@@ -379,6 +428,7 @@ export default function App() {
         }}
         onAddItem={(item) => addItemToBasket(item)}
         onClearBasket={() => setBasketItems([])}
+        onReservationCreated={() => void loadPublicState()}
         onClose={() => setReservationOpen(false)}
       />
     </div>

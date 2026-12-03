@@ -1,11 +1,18 @@
 import { CalendarCheck, Clock, Mail, MapPin, Phone } from 'lucide-react';
 import { CONSULTATION_STEPS, INSTITUTION_INFO } from '../data/collections';
+import type { InstitutionInfo } from '../types/archive';
 
 interface ConsultationSectionProps {
+  institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
   onOpenAppointment: () => void;
 }
 
-export function ConsultationSection({ onOpenAppointment }: ConsultationSectionProps) {
+export function ConsultationSection({
+  institution = INSTITUTION_INFO,
+  onOpenAppointment,
+}: ConsultationSectionProps) {
+  const reservationsEnabled = institution.publicReservationsEnabled ?? true;
+
   return (
     <section
       id="consulta"
@@ -57,14 +64,14 @@ export function ConsultationSection({ onOpenAppointment }: ConsultationSectionPr
               <h3 className="mt-2 font-serif text-2xl font-semibold text-[#1A1A1A]">
                 Sala de Investigadores
               </h3>
-              <p className="mt-1 text-sm text-[#4A5568]">{INSTITUTION_INFO.city}</p>
+              <p className="mt-1 text-sm text-[#4A5568]">{institution.city}</p>
 
               <dl className="mt-6 border-t border-[#E2E8F0] divide-y divide-[#E2E8F0]">
                 <div className="py-4 flex items-start gap-3">
                   <MapPin className="w-4 h-4 text-[#0F2C59] shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <dt className="text-xs font-medium text-[#4A5568]">Ubicación</dt>
-                    <dd className="mt-0.5 text-sm text-[#1A1A1A]">{INSTITUTION_INFO.address}</dd>
+                    <dd className="mt-0.5 text-sm text-[#1A1A1A]">{institution.address}</dd>
                   </div>
                 </div>
 
@@ -73,10 +80,10 @@ export function ConsultationSection({ onOpenAppointment }: ConsultationSectionPr
                   <div>
                     <dt className="text-xs font-medium text-[#4A5568]">Horario de atención</dt>
                     <dd className="mt-0.5 text-sm text-[#1A1A1A] font-medium">
-                      {INSTITUTION_INFO.hours}
+                      {institution.hours}
                     </dd>
                     <dd className="mt-0.5 text-xs text-[#4A5568]">
-                      {INSTITUTION_INFO.readingRoomCapacity}
+                      {institution.readingRoomCapacity}
                     </dd>
                   </div>
                 </div>
@@ -87,10 +94,10 @@ export function ConsultationSection({ onOpenAppointment }: ConsultationSectionPr
                     <dt className="text-xs font-medium text-[#4A5568]">Correo institucional</dt>
                     <dd className="mt-0.5 text-sm text-[#0F2C59]">
                       <a
-                        href={`mailto:${INSTITUTION_INFO.email}`}
+                        href={`mailto:${institution.email}`}
                         className="underline underline-offset-4 hover:text-[#B48A3E] break-all"
                       >
-                        {INSTITUTION_INFO.email}
+                        {institution.email}
                       </a>
                     </dd>
                   </div>
@@ -101,7 +108,7 @@ export function ConsultationSection({ onOpenAppointment }: ConsultationSectionPr
                   <div>
                     <dt className="text-xs font-medium text-[#4A5568]">Teléfono de referencia</dt>
                     <dd className="mt-0.5 text-sm font-mono tabular-nums text-[#1A1A1A]">
-                      {INSTITUTION_INFO.phone}
+                      {institution.phone}
                     </dd>
                   </div>
                 </div>
@@ -114,7 +121,11 @@ export function ConsultationSection({ onOpenAppointment }: ConsultationSectionPr
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
                 >
                   <CalendarCheck className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
-                  <span>Solicitar turno o consulta previa</span>
+                  <span>
+                    {reservationsEnabled
+                      ? 'Solicitar turno o consulta previa'
+                      : 'Reservaciones temporalmente cerradas'}
+                  </span>
                 </button>
               </div>
             </div>

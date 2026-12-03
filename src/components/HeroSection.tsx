@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import { ArrowUpRight, CalendarCheck, Check, Plus, Search, X } from 'lucide-react';
 import { ARCHIVE_CATEGORIES, COLLECTION_FUNDS, HERO_MEDIA } from '../data/collections';
 import type {
@@ -44,12 +44,19 @@ export function HeroSection({
   onOpenReservationModal,
   searchInputRef,
 }: HeroSectionProps) {
+  const [showAllResults, setShowAllResults] = useState(false);
+
   const activeFund = selectedFundId
     ? COLLECTION_FUNDS.find((f) => f.id === selectedFundId)
     : undefined;
 
   const hasActiveFilter =
     searchQuery.trim().length > 0 || selectedCategory !== 'Todo' || selectedFundId !== null;
+
+  const visibleDocuments =
+    showAllResults || hasActiveFilter
+      ? filteredDocuments
+      : filteredDocuments.slice(0, 24);
 
   return (
     <section id="inicio" className="pt-10 pb-14 lg:pt-14 lg:pb-16">
@@ -161,7 +168,7 @@ export function HeroSection({
                 ·
               </span>
               <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
-                {filteredDocuments.length} de {totalCount} muestras disponibles
+                {filteredDocuments.length} de {totalCount} registros disponibles
               </span>
               {activeFund && (
                 <>
@@ -234,8 +241,9 @@ export function HeroSection({
               </p>
             </div>
           ) : (
+            <>
             <ul className="divide-y divide-[#E2E8F0]">
-              {filteredDocuments.map((doc) => {
+              {visibleDocuments.map((doc) => {
                 const isSelected = basketItems.some((item) => item.id === doc.id);
                 const limitReached = !isSelected && basketItems.length >= maxBasketItems;
 
@@ -313,6 +321,23 @@ export function HeroSection({
                 );
               })}
             </ul>
+            {!hasActiveFilter && filteredDocuments.length > 24 && (
+              <div className="px-4 sm:px-6 py-3 bg-[#F9F9F7] border-t border-[#E2E8F0] flex items-center justify-between gap-3">
+                <span className="text-xs text-[#4A5568]">
+                  Mostrando {visibleDocuments.length} de {filteredDocuments.length} registros en el catálogo público.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAllResults((prev) => !prev)}
+                  className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 cursor-pointer"
+                >
+                  {showAllResults
+                    ? 'Mostrar menos'
+                    : `Ver todos (${filteredDocuments.length})`}
+                </button>
+              </div>
+            )}
+            </>
           )}
         </div>
       </div>

@@ -32,6 +32,7 @@ import type {
   UserProfileType,
 } from '../types/archive';
 import type { InventoryImportRowPayload } from '../utils/inventorySheetCsv';
+import { notifySyncChange, subscribeSyncChange } from '../utils/syncChannel';
 import { AdminBlogTab } from './admin/AdminBlogTab';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import type { BulkImportSummary } from './admin/AdminInventoryBulkModal';
@@ -192,8 +193,20 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [savingCalendar, setSavingCalendar] = useState<boolean>(false);
   const [savingSheets, setSavingSheets] = useState<boolean>(false);
   const [syncingSheets, setSyncingSheets] = useState<boolean>(false);
+  const [pullingSheets, setPullingSheets] = useState<boolean>(false);
   const [savingRoles, setSavingRoles] = useState<boolean>(false);
   const availabilitySaveTimerRef = useRef<number | null>(null);
+  const activeTabRef = useRef<AdminTab>(activeTab);
+  const editingConfigGuardRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    editingConfigGuardRef.current =
+      savingSystem || savingCalendar || availabilitySaveTimerRef.current !== null;
+  }, [savingSystem, savingCalendar]);
 
   useEffect(() => {
     return () => {
@@ -203,60 +216,116 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     };
   }, []);
 
-  const loadOverview = useCallback(async (token: string) => {
-    setLoadingData(true);
-    setStatusError('');
-    try {
-      const res = await fetch('/api/admin/overview', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.status === 401) {
-        setAuthToken('');
-        setCurrentUser(null);
-        return;
+  const loadOverview = useCallback(
+    async (
+      token: string,
+      options?: { silent?: boolean; forceSheets?: boolean }
+    ) => {
+      const silent = Boolean(options?.silent);
+      const forceSheets = Boolean(options?.forceSheets);
+      if (!silent) {
+        setLoadingData(true);
+        setStatusError('');
       }
-      if (!res.ok) throw new Error('Error cargando datos');
-      const data = (await res.json()) as {
-        currentUser?: AuthenticatedStaffProfile | null;
-        reservations: ReadingRoomReservation[];
-        loans: ReadingRoomLoan[];
-        inventory?: InventoryRecord[];
-        registeredUsers: RegisteredUser[];
-        availability: AvailabilityConfig;
-        systemConfig: SystemGeneralConfig;
-        googleSheets: GoogleSheetsConfig;
-        blogPosts: BlogArticleRecord[];
-        roles: AdminRoleDefinition[];
-        staffAccounts: StaffAccount[];
-      };
+      try {
+        const query = forceSheets
+          ? `forceSheets=1&_t=${Date.now()}`
+          : `_t=${Date.now()}`;
+        const res = await fetch(`/api/admin/overview?${query}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        if (res.status === 401) {
+          setAuthToken('');
+          setCurrentUser(null);
+          return;
+        }
+        if (!res.ok) throw new Error('Error cargando datos');
+        const data = (await res.json()) as {
+          currentUser?: AuthenticatedStaffProfile | null;
+          reservations: ReadingRoomReservation[];
+          loans: ReadingRoomLoan[];
+          inventory?: InventoryRecord[];
+          registeredUsers: RegisteredUser[];
+          availability: AvailabilityConfig;
+          systemConfig: SystemGeneralConfig;
+          googleSheets: GoogleSheetsConfig;
+          blogPosts: BlogArticleRecord[];
+          roles: AdminRoleDefinition[];
+          staffAccounts: StaffAccount[];
+        };
 
-      if (data.currentUser) {
-        setCurrentUser(data.currentUser);
+        if (data.currentUser) {
+          setCurrentUser(data.currentUser);
+        }
+        setReservations(data.reservations ?? []);
+        setLoans(data.loans ?? []);
+        setInventory(data.inventory ?? []);
+        setRegisteredUsers(data.registeredUsers ?? []);
+
+        const skipConfigOverwrite =
+          silent &&
+          (activeTabRef.current === 'config' ||
+            editingConfigGuardRef.current ||
+            availabilitySaveTimerRef.current !== null);
+
+        if (!skipConfigOverwrite) {
+          setAvailability(data.availability ?? null);
+          if (data.systemConfig) setSystemConfig(data.systemConfig);
+          if (data.googleSheets) setSheetsConfig(data.googleSheets);
+        }
+
+        setBlogPosts(data.blogPosts ?? []);
+        setRoles(data.roles ?? []);
+        setStaffAccounts(data.staffAccounts ?? []);
+        if (data.loans && data.loans.length > 0) {
+          setSelectedLoanId((prev) => prev || data.loans[0].id);
+        }
+      } catch {
+        if (!silent) {
+          setStatusError('No se pudieron cargar los módulos administrativos.');
+        }
+      } finally {
+        if (!silent) {
+          setLoadingData(false);
+        }
       }
-      setReservations(data.reservations ?? []);
-      setLoans(data.loans ?? []);
-      setInventory(data.inventory ?? []);
-      setRegisteredUsers(data.registeredUsers ?? []);
-      setAvailability(data.availability ?? null);
-      if (data.systemConfig) setSystemConfig(data.systemConfig);
-      if (data.googleSheets) setSheetsConfig(data.googleSheets);
-      setBlogPosts(data.blogPosts ?? []);
-      setRoles(data.roles ?? []);
-      setStaffAccounts(data.staffAccounts ?? []);
-      if (data.loans && data.loans.length > 0) {
-        setSelectedLoanId((prev) => prev || data.loans[0].id);
-      }
-    } catch {
-      setStatusError('No se pudieron cargar los módulos administrativos.');
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
-    if (authToken) {
-      void loadOverview(authToken);
-    }
+    if (!authToken) return;
+
+    void loadOverview(authToken);
+
+    const unsubscribe = subscribeSyncChange((message) => {
+      if (message.source === 'public') {
+        void loadOverview(authToken, { silent: true, forceSheets: true });
+      }
+    });
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadOverview(authToken, { silent: true, forceSheets: true });
+      }
+    };
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadOverview(authToken, { silent: true });
+      }
+    }, 15_000);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      window.clearInterval(intervalId);
+    };
   }, [authToken, loadOverview]);
 
   const handleAuthSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -339,6 +408,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Reservación ${data.reservation.reservationCode} actualizada (${data.reservation.status}).`
       );
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al actualizar la reservación.');
     }
@@ -391,6 +461,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Préstamo ${data.loan.loanCode} generado (${data.loan.reservationCode}).`
       );
+      notifySyncChange('admin');
       return true;
     } catch {
       setStatusError('Error de conexión al registrar el préstamo.');
@@ -453,6 +524,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Préstamo ${data.loan.loanCode} actualizado a «${data.loan.status}».`
       );
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error de conexión al actualizar el préstamo.');
     }
@@ -488,6 +560,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Artículo «${data.post?.title ?? 'Boletín'}» guardado en el Boletín institucional.`
       );
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al publicar artículo en el Boletín.');
     }
@@ -520,6 +593,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setBlogPosts(data.blogPosts);
       setStatusFeedback(`Artículo «${data.post?.title ?? ''}» actualizado correctamente.`);
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al guardar cambios del artículo.');
     }
@@ -547,6 +621,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setBlogPosts(data.blogPosts);
       setStatusFeedback('Artículo eliminado del Boletín.');
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al eliminar el artículo.');
     }
@@ -593,6 +668,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Registro «${data.record?.registroId ?? ''} — ${data.record?.title ?? ''}» incorporado al inventario con código QR generado${sheetNote}`
       );
+      notifySyncChange('admin');
       return data.record ?? null;
     } catch {
       setStatusError('Error de conexión al crear el registro de inventario.');
@@ -650,6 +726,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Carga masiva completada: ${summary.createdCount} registros creados, ${summary.updatedCount} actualizados y ${summary.skippedCount} omitidos (con códigos QR generados${sheetNote}).`
       );
+      notifySyncChange('admin');
       return summary;
     } catch {
       setStatusError('Error de conexión al procesar la carga masiva.');
@@ -696,6 +773,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Ficha «${data.record?.registroId ?? ''}» actualizada en la base de datos${sheetNote}`
       );
+      notifySyncChange('admin');
       return true;
     } catch {
       setStatusError('Error de conexión al actualizar la ficha de inventario.');
@@ -726,6 +804,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setInventory(data.inventory);
       setStatusFeedback('Registro eliminado de la base de datos de inventario.');
+      notifySyncChange('admin');
       return true;
     } catch {
       setStatusError('Error de conexión al eliminar el registro de inventario.');
@@ -761,6 +840,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setRoles(data.roles);
       setStatusFeedback('Matriz de permisos por rol actualizada.');
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error de conexión al guardar la matriz de permisos.');
     } finally {
@@ -802,6 +882,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setStaffAccounts(data.staffAccounts);
       setStatusFeedback(`Funcionario ${payload.fullName} incorporado a la nómina del sistema.`);
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al registrar funcionario.');
     }
@@ -837,6 +918,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setStaffAccounts(data.staffAccounts);
       setStatusFeedback('Cuenta institucional actualizada.');
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al actualizar cuenta de personal.');
     }
@@ -867,6 +949,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setStaffAccounts(data.staffAccounts);
       setStatusFeedback('Cuenta de personal eliminada del directorio.');
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error de conexión al eliminar la cuenta.');
     }
@@ -909,6 +992,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `Usuario ${payload.firstName} ${payload.lastName} (${payload.cedula}) registrado.`
       );
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al registrar perfil de usuario.');
     }
@@ -940,6 +1024,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setRegisteredUsers(data.registeredUsers);
       setStatusFeedback('Perfil de investigador actualizado.');
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error al actualizar perfil de investigador.');
     }
@@ -973,6 +1058,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setSystemConfig(data.systemConfig);
       setStatusFeedback('Configuración general institucional guardada.');
+      notifySyncChange('admin');
     } catch {
       setStatusError('Error de conexión al guardar la configuración general.');
     } finally {
@@ -1014,6 +1100,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         setStatusFeedback(
           'Disponibilidad de calendario y horarios actualizada y sincronizada con el portal público.'
         );
+        notifySyncChange('admin');
       } catch {
         setStatusError('Error de conexión al guardar disponibilidad.');
       } finally {
@@ -1116,10 +1203,65 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         `${data.message || 'Sincronización completada'} (${data.syncedCount ?? 0} filas totales).`
       );
+      notifySyncChange('admin');
     } catch {
       setStatusError('No fue posible contactar el webhook de Google Sheets.');
     } finally {
       setSyncingSheets(false);
+    }
+  };
+
+  const handlePullSheetsData = async () => {
+    setPullingSheets(true);
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/sheets/pull', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        message?: string;
+        inventory?: InventoryRecord[];
+        reservations?: ReadingRoomReservation[];
+        loans?: ReadingRoomLoan[];
+        registeredUsers?: RegisteredUser[];
+        availability?: AvailabilityConfig;
+        systemConfig?: SystemGeneralConfig;
+        blogPosts?: BlogArticleRecord[];
+        roles?: AdminRoleDefinition[];
+        staffAccounts?: StaffAccount[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusError(
+          data.error || 'No se pudieron recuperar los datos desde Google Sheets.'
+        );
+        return;
+      }
+      if (Array.isArray(data.inventory)) setInventory(data.inventory);
+      if (Array.isArray(data.reservations)) setReservations(data.reservations);
+      if (Array.isArray(data.loans)) setLoans(data.loans);
+      if (Array.isArray(data.registeredUsers)) setRegisteredUsers(data.registeredUsers);
+      if (data.availability) setAvailability(data.availability);
+      if (data.systemConfig) setSystemConfig(data.systemConfig);
+      if (Array.isArray(data.blogPosts)) setBlogPosts(data.blogPosts);
+      if (Array.isArray(data.roles)) setRoles(data.roles);
+      if (Array.isArray(data.staffAccounts)) setStaffAccounts(data.staffAccounts);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        data.message || 'Registros recuperados desde Google Sheets correctamente.'
+      );
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al leer los datos desde Google Sheets.');
+    } finally {
+      setPullingSheets(false);
     }
   };
 
@@ -1471,7 +1613,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             </button>
             <button
               type="button"
-              onClick={() => void loadOverview(authToken)}
+              onClick={() => void loadOverview(authToken, { forceSheets: true })}
               disabled={loadingData}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -1601,6 +1743,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               savingCalendar={savingCalendar}
               savingSheets={savingSheets}
               syncingSheets={syncingSheets}
+              pullingSheets={pullingSheets}
               onChangeSystemConfig={setSystemConfig}
               onChangeAvailability={handleAvailabilityChange}
               onChangeSheetsConfig={setSheetsConfig}
@@ -1608,6 +1751,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               onSaveAvailability={handleSaveAvailability}
               onSaveSheetsConfig={handleSaveSheetsConfig}
               onSyncAllSheets={handleSyncAllSheets}
+              onPullAllSheets={handlePullSheetsData}
             />
           )}
         </main>

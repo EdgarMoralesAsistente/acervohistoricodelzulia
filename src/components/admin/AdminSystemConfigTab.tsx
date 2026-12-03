@@ -14,6 +14,7 @@ interface AdminSystemConfigTabProps {
   savingCalendar: boolean;
   savingSheets: boolean;
   syncingSheets: boolean;
+  pullingSheets?: boolean;
   onChangeSystemConfig: (next: SystemGeneralConfig) => void;
   onChangeAvailability: (next: AvailabilityConfig, immediate?: boolean) => void;
   onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
@@ -21,6 +22,7 @@ interface AdminSystemConfigTabProps {
   onSaveAvailability: () => Promise<void>;
   onSaveSheetsConfig: () => Promise<void>;
   onSyncAllSheets: () => Promise<void>;
+  onPullAllSheets?: () => Promise<void>;
 }
 
 const WEEKDAYS = [
@@ -44,10 +46,62 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Configuracion'
 ];
 
-function doGet() {
+function readSheetRows_(ss, sheetName) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  var values = sheet.getDataRange().getDisplayValues();
+  if (!values || values.length <= 1) return [];
+  var headers = values[0];
+  var rows = [];
+  for (var r = 1; r < values.length; r++) {
+    var rowArr = values[r];
+    var hasValue = false;
+    var obj = {};
+    for (var c = 0; c < headers.length; c++) {
+      var h = String(headers[c] || '').trim();
+      if (!h) continue;
+      var val = String(rowArr[c] || '');
+      if (val !== '') hasValue = true;
+      obj[h] = val;
+    }
+    if (hasValue) rows.push(obj);
+  }
+  return rows;
+}
+
+function doGet(e) {
+  var action = e && e.parameter ? e.parameter.action : '';
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  if (action === 'read_all') {
+    var data = {};
+    ALL_SHEETS.forEach(function(name) {
+      data[name] = readSheetRows_(ss, name);
+    });
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        readSupported: true,
+        data: data
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (action === 'read_sheet' && e.parameter.sheetName) {
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        readSupported: true,
+        sheetName: e.parameter.sheetName,
+        rows: readSheetRows_(ss, e.parameter.sheetName)
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
   return ContentService
     .createTextOutput(JSON.stringify({
       ok: true,
+      readSupported: true,
       service: 'Webhook Acervo Histórico del Estado Zulia activo',
       sheets: ALL_SHEETS
     }))
@@ -159,6 +213,16 @@ function doPost(e) {
   var payload = JSON.parse(e.postData.contents || '{}');
   var action = payload.action || 'upsert_reservations';
 
+  if (action === 'read_all') {
+    var dataMap = {};
+    ALL_SHEETS.forEach(function(name) {
+      dataMap[name] = readSheetRows_(ss, name);
+    });
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, readSupported: true, data: dataMap }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
   if (action === 'sync_all' && payload.sheets && payload.sheets.length) {
     var totalRows = 0;
     payload.sheets.forEach(function(sheetCfg) {
@@ -243,6 +307,7 @@ export function AdminSystemConfigTab({
   savingCalendar,
   savingSheets,
   syncingSheets,
+  pullingSheets = false,
   onChangeSystemConfig,
   onChangeAvailability,
   onChangeSheetsConfig,
@@ -250,6 +315,7 @@ export function AdminSystemConfigTab({
   onSaveAvailability,
   onSaveSheetsConfig,
   onSyncAllSheets,
+  onPullAllSheets,
 }: AdminSystemConfigTabProps) {
   const [subTab, setSubTab] = useState<ConfigSection>('general');
   const [newSlotTime, setNewSlotTime] = useState<string>('15:00');
@@ -1087,8 +1153,20 @@ export function AdminSystemConfigTab({
                 >
                   {syncingSheets
                     ? 'Sincronizando todas las hojas...'
-                    : 'Sincronizar todas las tablas (8 hojas)'}
+                    : 'Enviar todo a Sheets (8 hojas)'}
                 </button>
+                {onPullAllSheets && (
+                  <button
+                    type="button"
+                    disabled={pullingSheets || !sheetsConfig.webhookUrl}
+                    onClick={() => void onPullAllSheets()}
+                    className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {pullingSheets
+                      ? 'Recuperando desde Sheets...'
+                      : 'Recuperar desde Google Sheets'}
+                  </button>
+                )}
               </div>
 
               {sheetsConfig.lastSyncStatus && (

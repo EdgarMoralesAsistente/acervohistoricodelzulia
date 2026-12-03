@@ -25,7 +25,9 @@ import {
 import {
   buildInventoryQrPayload,
   computeDayAvailability,
+  ensureStoreHydratedFromSheets,
   findRegisteredUserByCedula,
+  markStoreHydratedNow,
   normalizeCedula,
   readStore,
   writeStore,
@@ -151,6 +153,102 @@ function sanitizeImageUrl(value: unknown, fallback: string): string {
   return fallback;
 }
 
+type PublicDocumentCategory =
+  | 'Gacetas Oficiales'
+  | 'Prensa Histórica'
+  | 'Libros Zulianos'
+  | 'Manuscritos';
+
+type PublicFundId =
+  | 'archivo-historico'
+  | 'biblioteca-zuliana'
+  | 'hemeroteca-gacetas'
+  | 'preservacion-digitalizacion';
+
+function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
+  const haystack = `${item.collection} ${item.title} ${item.topographicSignature} ${item.recordClass}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  let category: PublicDocumentCategory = 'Libros Zulianos';
+  if (haystack.includes('gaceta') || haystack.includes('-goz-')) {
+    category = 'Gacetas Oficiales';
+  } else if (
+    haystack.includes('prensa') ||
+    haystack.includes('diario') ||
+    haystack.includes('fonografo') ||
+    haystack.includes('panorama') ||
+    haystack.includes('posta') ||
+    haystack.includes('-hem-')
+  ) {
+    category = 'Prensa Histórica';
+  } else if (
+    item.recordClass === 'Fondo Documental' ||
+    haystack.includes('archivo historico') ||
+    haystack.includes('manuscrito') ||
+    haystack.includes('acta') ||
+    haystack.includes('expediente') ||
+    haystack.includes('-ah-')
+  ) {
+    category = 'Manuscritos';
+  }
+
+  let fundId: PublicFundId = 'biblioteca-zuliana';
+  if (haystack.includes('hemeroteca') || haystack.includes('gaceta')) {
+    fundId = 'hemeroteca-gacetas';
+  } else if (
+    haystack.includes('preservacion') ||
+    haystack.includes('digitalizacion') ||
+    haystack.includes('cartografia') ||
+    haystack.includes('mapoteca')
+  ) {
+    fundId = 'preservacion-digitalizacion';
+  } else if (
+    item.recordClass === 'Fondo Documental' ||
+    haystack.includes('archivo historico')
+  ) {
+    fundId = 'archivo-historico';
+  }
+
+  const dateText = (item.publicationDate || item.registrationDate || '').trim();
+  const yearMatch = dateText.match(/\b(1[5-9]\d{2}|20\d{2})\b/);
+  const parsedYear = yearMatch
+    ? Number.parseInt(yearMatch[1], 10)
+    : new Date().getFullYear();
+
+  return {
+    id: item.id,
+    title: item.subtitle ? `${item.title} — ${item.subtitle}` : item.title,
+    category,
+    fundId,
+    fundName: item.collection || 'Acervo Histórico del Estado Zulia',
+    date: dateText || item.registrationDate,
+    year: parsedYear,
+    authorOrIssuer:
+      item.authors || item.publisher || 'Acervo Histórico del Estado Zulia',
+    referenceCode: item.topographicSignature || item.registroId,
+    conservationState:
+      item.observations || `Disponible para consulta (${item.copiesCount || 1} ej.)`,
+    support:
+      [item.edition, item.tome, item.volume, item.language]
+        .filter(Boolean)
+        .join(' · ') || item.recordClass,
+    extent: `${item.copiesCount || 1} ${
+      (item.copiesCount || 1) === 1 ? 'ejemplar' : 'ejemplares'
+    }${item.location ? ` · ${item.location}` : ''}`,
+    summary:
+      item.analyticalSummary ||
+      item.subtitle ||
+      `${item.recordClass} perteneciente a ${item.collection || 'la institución'} (Registro ${item.registroId}).`,
+    transcriptExcerpt:
+      item.contentTags.length > 0
+        ? `Descriptores: ${item.contentTags.join(', ')}`
+        : undefined,
+    imageUrl: item.imageUrl || undefined,
+  };
+}
+
 const SESSION_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
@@ -242,7 +340,11 @@ function safeCompareStrings(a: string, b: string): boolean {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+async function requireAdminAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Acceso restringido. Inicie sesión administrativa.' });
@@ -255,7 +357,7 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction): void
     return;
   }
 
-  const store = readStore();
+  const { store } = await ensureStoreHydratedFromSheets();
   const staff = store.staffAccounts.find(
     (s) => s.id === payload.staffId && s.email.toLowerCase() === payload.email.toLowerCase()
   );
@@ -372,15 +474,16 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, service: 'acervo-historico-zulia' });
   });
 
-  // Public: Published blog posts and public institution config
-  app.get('/api/public/content', (_req, res) => {
-    const store = readStore();
+  // Public: Published blog posts, live catalog inventory, and public institution config
+  app.get('/api/public/content', async (_req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
     const publishedPosts = store.blogPosts
       .filter((post) => post.status === 'Publicado')
       .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
 
     res.json({
       blogPosts: publishedPosts,
+      catalogDocuments: store.inventory.map(mapInventoryRecordToPublicDocument),
       institution: {
         name: store.systemConfig.institutionName,
         subtitle: store.systemConfig.subtitle,
@@ -396,8 +499,8 @@ export function createApiApp(): express.Express {
   });
 
   // Public: Calendar availability for a specific month or single date
-  app.get('/api/availability', (req, res) => {
-    const store = readStore();
+  app.get('/api/availability', async (req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
     const dateParam = typeof req.query.date === 'string' ? req.query.date.trim() : '';
     const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : '';
 
@@ -445,8 +548,8 @@ export function createApiApp(): express.Express {
   });
 
   // Public: Real-time exact cédula lookup in registered users database
-  app.get('/api/users/lookup', (req, res) => {
-    const store = readStore();
+  app.get('/api/users/lookup', async (req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
     const cedula = sanitizeText(req.query.cedula, 40);
     if (!cedula) {
       res.status(400).json({ found: false, error: 'Ingrese un número de cédula.' });
@@ -478,7 +581,7 @@ export function createApiApp(): express.Express {
 
   // Public: Create reading room reservation (supports registered lookup and new user registration)
   app.post('/api/reservations', async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     if (!store.systemConfig.publicReservationsEnabled) {
       res.status(403).json({
         error:
@@ -702,6 +805,7 @@ export function createApiApp(): express.Express {
 
     store.reservations = [newReservation, ...store.reservations];
     writeStore(store);
+    markStoreHydratedNow();
 
     res.status(201).json({
       reservation: newReservation,
@@ -717,8 +821,8 @@ export function createApiApp(): express.Express {
   });
 
   // Admin login with Email + Password
-  app.post('/api/admin/login', (req, res) => {
-    const store = readStore();
+  app.post('/api/admin/login', async (req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
     const body = (req.body ?? {}) as Record<string, unknown>;
     const email = sanitizeText(body.email, 140).toLowerCase();
     const password = typeof body.password === 'string' ? body.password.trim() : '';
@@ -760,8 +864,9 @@ export function createApiApp(): express.Express {
   });
 
   // Admin: Fetch full dashboard overview across all management modules
-  app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
-    const store = readStore();
+  app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
+    const forceSheets = req.query.forceSheets === '1';
+    const { store } = await ensureStoreHydratedFromSheets(forceSheets);
     const authReq = req as AuthenticatedRequest;
     res.json({
       currentUser: authReq.adminStaff
@@ -786,7 +891,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('reservations', 'approveManage'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
 
@@ -877,6 +982,7 @@ export function createApiApp(): express.Express {
     }
 
     writeStore(store);
+    markStoreHydratedNow();
     res.json({
       reservation: target,
       loans: store.loans,
@@ -890,7 +996,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('loans', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const body = req.body as Record<string, unknown>;
     const reservationId = sanitizeText(body.reservationId, 100);
     const tableNumber = sanitizeText(body.tableNumber, 60) || 'Mesa 01 · Sala General';
@@ -995,6 +1101,7 @@ export function createApiApp(): express.Express {
 
       store.loans = [loan, ...store.loans];
       writeStore(store);
+      markStoreHydratedNow();
 
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
         buildLoansSheet([loan]),
@@ -1051,6 +1158,7 @@ export function createApiApp(): express.Express {
 
     store.loans = [loan, ...store.loans];
     writeStore(store);
+    markStoreHydratedNow();
 
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [buildLoansSheet([loan])]);
 
@@ -1063,7 +1171,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('loans', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
 
@@ -1144,6 +1252,7 @@ export function createApiApp(): express.Express {
     }
 
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsToSync: GoogleSheetSyncPayload[] = [buildLoansSheet([loan])];
     if (linkedReservation) {
       sheetsToSync.push(buildReservationsSheet([linkedReservation]));
@@ -1164,7 +1273,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('config', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const body = req.body as Partial<AvailabilityConfig>;
 
     const enabledWeekdays = Array.isArray(body.enabledWeekdays)
@@ -1217,6 +1326,7 @@ export function createApiApp(): express.Express {
     };
 
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
       buildConfigSheet(store.systemConfig, store.availability),
     ]);
@@ -1261,7 +1371,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('config', 'approveManage'),
     async (_req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     if (!store.googleSheets.webhookUrl) {
       res.status(400).json({
         error: 'Configure primero la URL del Web App de Google Apps Script.',
@@ -1287,6 +1397,7 @@ export function createApiApp(): express.Express {
     }));
 
     writeStore(store);
+    markStoreHydratedNow();
 
     if (!result.ok) {
       res.status(502).json({ error: result.message, googleSheets: store.googleSheets });
@@ -1302,13 +1413,54 @@ export function createApiApp(): express.Express {
     });
   });
 
+  // Admin: Pull/recover data from Google Sheets into backend store
+  app.post(
+    '/api/admin/sheets/pull',
+    requireAdminAuth,
+    requirePermission('config', 'approveManage'),
+    async (_req, res) => {
+      const store = readStore();
+      if (!store.googleSheets.webhookUrl) {
+        res.status(400).json({
+          error: 'Configure primero la URL del Web App de Google Apps Script.',
+        });
+        return;
+      }
+
+      const result = await ensureStoreHydratedFromSheets(true);
+      if (!result.readSupported) {
+        res.status(422).json({
+          error: result.message,
+          readSupported: false,
+        });
+        return;
+      }
+
+      res.json({
+        message: result.message,
+        syncedFromSheets: result.syncedFromSheets,
+        readSupported: true,
+        inventory: result.store.inventory,
+        reservations: result.store.reservations,
+        loans: result.store.loans,
+        registeredUsers: result.store.registeredUsers,
+        availability: result.store.availability,
+        systemConfig: result.store.systemConfig,
+        blogPosts: result.store.blogPosts,
+        roles: result.store.roles,
+        staffAccounts: result.store.staffAccounts.map(sanitizeStaffForClient),
+        googleSheets: result.store.googleSheets,
+      });
+    }
+  );
+
   // Admin: Update General System Configuration
   app.put(
     '/api/admin/system-config',
     requireAdminAuth,
     requirePermission('config', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const body = req.body as Partial<SystemGeneralConfig>;
 
     const nextConfig: SystemGeneralConfig = {
@@ -1355,6 +1507,7 @@ export function createApiApp(): express.Express {
 
     store.systemConfig = nextConfig;
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
       buildConfigSheet(store.systemConfig, store.availability),
     ]);
@@ -1371,7 +1524,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('blog', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const body = req.body as Record<string, unknown>;
 
     const title = sanitizeText(body.title, 220);
@@ -1518,6 +1671,7 @@ export function createApiApp(): express.Express {
 
     store.blogPosts = [newPost, ...store.blogPosts];
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
       buildBlogSheet(isFeatured ? store.blogPosts : [newPost], isFeatured),
     ]);
@@ -1534,7 +1688,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('blog', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
     const idx = store.blogPosts.findIndex((p) => p.id === id);
@@ -1648,6 +1802,7 @@ export function createApiApp(): express.Express {
 
     store.blogPosts[idx] = updated;
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
       buildBlogSheet(isFeatured ? store.blogPosts : [updated], isFeatured),
     ]);
@@ -1664,7 +1819,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('blog', 'exportDelete'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
     const next = store.blogPosts.filter((p) => p.id !== id);
     if (next.length === store.blogPosts.length) {
@@ -1673,6 +1828,7 @@ export function createApiApp(): express.Express {
     }
     store.blogPosts = next;
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await deleteSheetRowsIfAutoEnabled(
       store,
       'Boletin',
@@ -1692,7 +1848,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('inventory', 'createEdit'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
       const body = (req.body ?? {}) as {
         items?: unknown[];
@@ -1773,7 +1929,7 @@ export function createApiApp(): express.Express {
 
         const existingIndex = existingByRegId.get(registroId.toLowerCase());
         if (existingIndex !== undefined) {
-          if (duplicateMode === 'skip') {
+          if (duplicateMode === 'skip' || existingIndex < 0) {
             skippedCount += 1;
             rowErrors.push(
               `${rowLabel} (${registroId}): ID ya existente (omitido).`
@@ -1869,6 +2025,7 @@ export function createApiApp(): express.Express {
 
       store.inventory = [...createdRecords.reverse(), ...nextInventory];
       writeStore(store);
+      markStoreHydratedNow();
 
       const changedRecords = [...createdRecords, ...updatedRecords];
       const sheetsSync =
@@ -1896,7 +2053,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('inventory', 'createEdit'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
       const body = (req.body ?? {}) as Record<string, unknown>;
 
@@ -1991,6 +2148,7 @@ export function createApiApp(): express.Express {
 
       store.inventory = [newRecord, ...store.inventory];
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
         buildInventorySheet([newRecord]),
       ]);
@@ -2008,7 +2166,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('inventory', 'createEdit'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const id = sanitizeText(req.params.id, 100);
       const body = (req.body ?? {}) as Record<string, unknown>;
       const idx = store.inventory.findIndex((item) => item.id === id);
@@ -2142,6 +2300,7 @@ export function createApiApp(): express.Express {
 
       store.inventory[idx] = updated;
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
         buildInventorySheet([updated]),
       ]);
@@ -2159,7 +2318,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('inventory', 'exportDelete'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const id = sanitizeText(req.params.id, 100);
       const target = store.inventory.find((item) => item.id === id);
       if (!target) {
@@ -2168,6 +2327,7 @@ export function createApiApp(): express.Express {
       }
       store.inventory = store.inventory.filter((item) => item.id !== id);
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await deleteSheetRowsIfAutoEnabled(
         store,
         'Inventario',
@@ -2188,7 +2348,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('users', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const body = req.body as Record<string, unknown>;
     const cedula = sanitizeText(body.cedula, 40);
     const firstName = sanitizeText(body.firstName, 80);
@@ -2228,6 +2388,7 @@ export function createApiApp(): express.Express {
 
     store.registeredUsers = [newUser, ...store.registeredUsers];
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
       buildUsersSheet([newUser]),
     ]);
@@ -2244,7 +2405,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('users', 'createEdit'),
     async (req, res) => {
-    const store = readStore();
+    const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
     const user = store.registeredUsers.find((u) => u.id === id);
@@ -2287,6 +2448,7 @@ export function createApiApp(): express.Express {
     }
 
     writeStore(store);
+    markStoreHydratedNow();
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
       buildUsersSheet([user]),
     ]);
@@ -2304,7 +2466,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('users', 'approveManage'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const body = req.body as { roles?: unknown[] };
       if (!Array.isArray(body.roles) || body.roles.length === 0) {
         res.status(400).json({ error: 'Lista de roles y permisos inválida.' });
@@ -2353,6 +2515,7 @@ export function createApiApp(): express.Express {
 
       store.roles = sanitizedRoles;
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
         buildRolesSheet(store.roles, true),
         buildStaffSheet(store.staffAccounts, store.roles, true),
@@ -2371,7 +2534,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('users', 'createEdit'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const body = req.body as Record<string, unknown>;
       const fullName = sanitizeText(body.fullName, 120);
       const cedula = sanitizeText(body.cedula, 40);
@@ -2423,6 +2586,7 @@ export function createApiApp(): express.Express {
 
       store.staffAccounts = [...store.staffAccounts, staff];
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
         buildStaffSheet([staff], store.roles),
       ]);
@@ -2440,7 +2604,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('users', 'approveManage'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const id = sanitizeText(req.params.id, 100);
       const body = req.body as Record<string, unknown>;
       const target = store.staffAccounts.find((s) => s.id === id);
@@ -2485,6 +2649,7 @@ export function createApiApp(): express.Express {
       }
 
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
         buildStaffSheet([target], store.roles),
       ]);
@@ -2502,7 +2667,7 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('users', 'exportDelete'),
     async (req, res) => {
-      const store = readStore();
+      const { store } = await ensureStoreHydratedFromSheets();
       const id = sanitizeText(req.params.id, 100);
       const target = store.staffAccounts.find((s) => s.id === id);
 
@@ -2528,6 +2693,7 @@ export function createApiApp(): express.Express {
 
       store.staffAccounts = store.staffAccounts.filter((s) => s.id !== id);
       writeStore(store);
+      markStoreHydratedNow();
       const sheetsSync = await deleteSheetRowsIfAutoEnabled(
         store,
         'Personal',

@@ -323,6 +323,9 @@ export function AdminInventoryTab({
       } else {
         const created = await onCreateItem(payload);
         if (created) {
+          setSearchQuery('');
+          setClassFilter('Todas');
+          setCollectionFilter('Todas');
           setShowForm(false);
           setEditingId(null);
           setSelectedId(created.id);
@@ -1371,7 +1374,16 @@ export function AdminInventoryTab({
         existingInventory={inventory}
         analystName={currentStaffName}
         onClose={() => setShowBulkModal(false)}
-        onBulkImport={onBulkImportItems}
+        onBulkImport={async (items, duplicateMode) => {
+          const summary = await onBulkImportItems(items, duplicateMode);
+          if (summary && (summary.createdCount > 0 || summary.updatedCount > 0)) {
+            setSearchQuery('');
+            setClassFilter('Todas');
+            setCollectionFilter('Todas');
+            setSelectedId('');
+          }
+          return summary;
+        }}
       />
     </div>
   );

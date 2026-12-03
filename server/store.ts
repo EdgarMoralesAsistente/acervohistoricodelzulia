@@ -1,6 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateGoogleSheetsWebhookUrl } from './googleSheets.ts';
+import {
+  parseAvailabilityFromConfigRows,
+  parseBlogSheetRows,
+  parseInventorySheetRows,
+  parseLoansSheetRows,
+  parseReservationsSheetRows,
+  parseRolesSheetRows,
+  parseStaffSheetRows,
+  parseSystemConfigFromConfigRows,
+  parseUsersSheetRows,
+  readAllSheetsFromGoogleSheets,
+  validateGoogleSheetsWebhookUrl,
+} from './googleSheets.ts';
 import {
   createEdgarSuperAdminAccount,
   createFullAccessPermissions,
@@ -15,8 +27,10 @@ import {
 import type {
   ArchiveStoreState,
   AvailabilityConfig,
+  BlogArticleRecord,
   DayAvailability,
   InventoryRecord,
+  ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
   SlotAvailability,
@@ -520,6 +534,261 @@ export function writeStore(nextState: ArchiveStoreState): void {
   } catch {
     // Graceful fallback to in-memory state on read-only environments
   }
+}
+
+let lastSheetsHydrationAt = 0;
+let hydrationInFlight: Promise<{
+  store: ArchiveStoreState;
+  syncedFromSheets: boolean;
+  readSupported: boolean;
+  message: string;
+}> | null = null;
+
+const HYDRATION_TTL_MS = 2_500;
+
+export function markStoreHydratedNow(): void {
+  lastSheetsHydrationAt = Date.now();
+}
+
+export async function ensureStoreHydratedFromSheets(
+  force = false
+): Promise<{
+  store: ArchiveStoreState;
+  syncedFromSheets: boolean;
+  readSupported: boolean;
+  message: string;
+}> {
+  const store = readStore();
+  const webhookUrl =
+    store.googleSheets.webhookUrl?.trim() ||
+    process.env.GOOGLE_SHEETS_WEBHOOK_URL?.trim() ||
+    '';
+
+  if (!webhookUrl) {
+    return {
+      store,
+      syncedFromSheets: false,
+      readSupported: false,
+      message: 'Google Sheets no configurado.',
+    };
+  }
+
+  const now = Date.now();
+  const isVercel = process.env.VERCEL === '1';
+  const shouldRefresh =
+    force ||
+    lastSheetsHydrationAt === 0 ||
+    (isVercel && now - lastSheetsHydrationAt > HYDRATION_TTL_MS);
+
+  if (!shouldRefresh) {
+    return {
+      store,
+      syncedFromSheets: false,
+      readSupported: true,
+      message: 'Caché reciente activa.',
+    };
+  }
+
+  if (hydrationInFlight) {
+    return hydrationInFlight;
+  }
+
+  hydrationInFlight = (async () => {
+    try {
+      const readRes = await readAllSheetsFromGoogleSheets(webhookUrl);
+      if (!readRes.ok || !readRes.readSupported || !readRes.sheets) {
+        if (readRes.ok && !readRes.readSupported) {
+          lastSheetsHydrationAt = Date.now();
+        }
+        return {
+          store,
+          syncedFromSheets: false,
+          readSupported: readRes.readSupported,
+          message: readRes.message,
+        };
+      }
+
+      const sheets = readRes.sheets;
+      let changed = false;
+
+      if (Array.isArray(sheets.Inventario) && sheets.Inventario.length > 0) {
+        const parsedInventory = parseInventorySheetRows(
+          sheets.Inventario,
+          buildInventoryQrPayload
+        );
+        if (parsedInventory.length > 0) {
+          if (force || isVercel) {
+            store.inventory = parsedInventory;
+          } else {
+            const byReg = new Map<string, InventoryRecord>();
+            for (const item of store.inventory) {
+              byReg.set(item.registroId.toLowerCase(), item);
+            }
+            for (const sheetItem of parsedInventory) {
+              const key = sheetItem.registroId.toLowerCase();
+              const existing = byReg.get(key);
+              if (!existing || (sheetItem.updatedAt || '') >= (existing.updatedAt || '')) {
+                byReg.set(key, sheetItem);
+              }
+            }
+            store.inventory = Array.from(byReg.values()).sort((a, b) =>
+              (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Usuarios) && sheets.Usuarios.length > 0) {
+        const parsedUsers = parseUsersSheetRows(sheets.Usuarios, normalizeCedula);
+        if (parsedUsers.length > 0) {
+          if (force || isVercel) {
+            store.registeredUsers = parsedUsers;
+          } else {
+            const byCed = new Map<string, RegisteredUser>();
+            for (const u of store.registeredUsers) byCed.set(u.normalizedCedula, u);
+            for (const su of parsedUsers) {
+              if (!byCed.has(su.normalizedCedula)) {
+                byCed.set(su.normalizedCedula, su);
+              }
+            }
+            store.registeredUsers = Array.from(byCed.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Reservaciones) && sheets.Reservaciones.length > 0) {
+        const existingIdByCode = new Map(
+          store.reservations.map((r) => [r.reservationCode, r.id])
+        );
+        const parsedReservations = parseReservationsSheetRows(
+          sheets.Reservaciones,
+          store.inventory
+        ).map((sr) => ({
+          ...sr,
+          id: existingIdByCode.get(sr.reservationCode) || sr.id,
+        }));
+        if (parsedReservations.length > 0) {
+          if (force || isVercel) {
+            store.reservations = parsedReservations;
+          } else {
+            const byCode = new Map<string, ReadingRoomReservation>();
+            for (const r of store.reservations) byCode.set(r.reservationCode, r);
+            for (const sr of parsedReservations) {
+              if (!byCode.has(sr.reservationCode)) {
+                byCode.set(sr.reservationCode, sr);
+              }
+            }
+            store.reservations = Array.from(byCode.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Prestamos) && sheets.Prestamos.length > 0) {
+        const parsedLoans = parseLoansSheetRows(
+          sheets.Prestamos,
+          store.reservations,
+          store.inventory
+        );
+        if (parsedLoans.length > 0) {
+          if (force || isVercel) {
+            store.loans = parsedLoans;
+          } else {
+            const byLoanCode = new Map<string, ReadingRoomLoan>();
+            for (const l of store.loans) byLoanCode.set(l.loanCode, l);
+            for (const sl of parsedLoans) {
+              if (!byLoanCode.has(sl.loanCode)) {
+                byLoanCode.set(sl.loanCode, sl);
+              }
+            }
+            store.loans = Array.from(byLoanCode.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Boletin) && sheets.Boletin.length > 0) {
+        const parsedPosts = parseBlogSheetRows(sheets.Boletin, store.blogPosts);
+        if (parsedPosts.length > 0) {
+          if (force || isVercel) {
+            store.blogPosts = parsedPosts;
+          } else {
+            const byId = new Map<string, BlogArticleRecord>();
+            for (const p of store.blogPosts) byId.set(p.id, p);
+            for (const sp of parsedPosts) {
+              const existing = byId.get(sp.id);
+              if (!existing || (sp.updatedAt || '') >= (existing.updatedAt || '')) {
+                byId.set(sp.id, sp);
+              }
+            }
+            store.blogPosts = Array.from(byId.values()).sort((a, b) =>
+              (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Roles) && sheets.Roles.length > 0) {
+        if (force || isVercel) {
+          store.roles = parseRolesSheetRows(sheets.Roles, store.roles);
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Personal) && sheets.Personal.length > 0) {
+        if (force || isVercel) {
+          store.staffAccounts = parseStaffSheetRows(
+            sheets.Personal,
+            store.staffAccounts,
+            store.roles
+          );
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Configuracion) && sheets.Configuracion.length > 0) {
+        if (force || isVercel) {
+          store.availability = parseAvailabilityFromConfigRows(
+            sheets.Configuracion,
+            store.availability
+          );
+          store.systemConfig = parseSystemConfigFromConfigRows(
+            sheets.Configuracion,
+            store.systemConfig
+          );
+          changed = true;
+        }
+      }
+
+      ensureProtectedSuperAdmin(store);
+      lastSheetsHydrationAt = Date.now();
+      if (changed) {
+        writeStore(store);
+      }
+
+      return {
+        store,
+        syncedFromSheets: changed,
+        readSupported: true,
+        message: changed
+          ? `Datos sincronizados desde Google Sheets (${store.inventory.length} registros en inventario, ${store.reservations.length} reservaciones, ${store.loans.length} préstamos).`
+          : 'Google Sheets consultado sin diferencias pendientes.',
+      };
+    } finally {
+      hydrationInFlight = null;
+    }
+  })();
+
+  return hydrationInFlight;
 }
 
 export function parseIsoDateWeekday(dateStr: string): number {

@@ -98,11 +98,14 @@ export interface GoogleSheetRowPayload {
   Municipio: string;
   Parroquia: string;
   Perfil_Usuario: string;
+  Tipo_Registro: string;
   Institucion: string;
   Tema_Consulta: string;
   Cantidad_Items: number;
   Signaturas_Solicitadas: string;
   Titulos_Solicitados: string;
+  Archivologo_Asignado: string;
+  Notas_Internas: string;
   Fecha_Creacion: string;
 }
 
@@ -118,11 +121,14 @@ export const RESERVATIONS_HEADERS: string[] = [
   'Municipio',
   'Parroquia',
   'Perfil_Usuario',
+  'Tipo_Registro',
   'Institucion',
   'Tema_Consulta',
   'Cantidad_Items',
   'Signaturas_Solicitadas',
   'Titulos_Solicitados',
+  'Archivologo_Asignado',
+  'Notas_Internas',
   'Fecha_Creacion',
 ];
 
@@ -141,6 +147,9 @@ export function mapReservationToSheetRow(
     Municipio: sanitizeSheetCell(reservation.municipality || 'No especificado'),
     Parroquia: sanitizeSheetCell(reservation.parish || 'No especificada'),
     Perfil_Usuario: sanitizeSheetCell(reservation.userProfile || 'Investigador'),
+    Tipo_Registro: sanitizeSheetCell(
+      reservation.registrationType || 'Usuario No Registrado'
+    ),
     Institucion: sanitizeSheetCell(reservation.affiliation || 'Investigador independiente'),
     Tema_Consulta: sanitizeSheetCell(reservation.researchTopic),
     Cantidad_Items: reservation.items.length,
@@ -150,6 +159,8 @@ export function mapReservationToSheetRow(
     Titulos_Solicitados: sanitizeSheetCell(
       reservation.items.map((item) => item.title).join(' | ')
     ),
+    Archivologo_Asignado: sanitizeSheetCell(reservation.assignedArchivist || ''),
+    Notas_Internas: sanitizeSheetCell(reservation.internalNotes || ''),
     Fecha_Creacion: sanitizeSheetCell(reservation.createdAt),
   };
 }
@@ -260,6 +271,7 @@ export const LOANS_HEADERS: string[] = [
   'ID_Interno',
   'Codigo_Prestamo',
   'Codigo_Reserva',
+  'ID_Reserva_Interno',
   'Fecha',
   'Hora_Turno',
   'Mesa_Sala',
@@ -272,6 +284,7 @@ export const LOANS_HEADERS: string[] = [
   'Hora_Limite',
   'Hora_Devolucion',
   'Materiales_Detalle',
+  'Items_JSON',
   'Notas',
   'Fecha_Creacion',
 ];
@@ -288,6 +301,7 @@ export function buildLoansSheet(
       ID_Interno: sanitizeSheetCell(loan.id),
       Codigo_Prestamo: sanitizeSheetCell(loan.loanCode),
       Codigo_Reserva: sanitizeSheetCell(loan.reservationCode || 'SALA-DIRECTO'),
+      ID_Reserva_Interno: sanitizeSheetCell(loan.reservationId || ''),
       Fecha: sanitizeSheetCell(loan.date),
       Hora_Turno: sanitizeSheetCell(loan.timeSlot),
       Mesa_Sala: sanitizeSheetCell(loan.tableNumber),
@@ -304,6 +318,7 @@ export function buildLoansSheet(
           .map((it) => `${it.referenceCode} - ${it.title} (${it.itemStatus})`)
           .join(' | ')
       ),
+      Items_JSON: sanitizeSheetCell(JSON.stringify(loan.items || [])),
       Notas: sanitizeSheetCell(loan.notes || ''),
       Fecha_Creacion: sanitizeSheetCell(loan.createdAt),
     })),
@@ -350,6 +365,7 @@ export function buildUsersSheet(
 
 export const BLOG_HEADERS: string[] = [
   'ID_Articulo',
+  'Slug',
   'Numero_Articulo',
   'Titulo',
   'Subtitulo',
@@ -358,6 +374,17 @@ export const BLOG_HEADERS: string[] = [
   'Fecha',
   'DOI_Folio',
   'Autor',
+  'Autor_Rol',
+  'Autor_Institucion',
+  'Tiempo_Lectura',
+  'Etiquetas',
+  'Imagen_URL',
+  'Imagen_Alt',
+  'Imagen_Pie',
+  'Signatura_Relacionada',
+  'Resumen',
+  'Secciones_JSON',
+  'Fuentes_JSON',
   'Estado',
   'Destacado',
   'Actualizado_En',
@@ -373,6 +400,7 @@ export function buildBlogSheet(
     headers: BLOG_HEADERS,
     rows: posts.map((post) => ({
       ID_Articulo: sanitizeSheetCell(post.id),
+      Slug: sanitizeSheetCell(post.slug),
       Numero_Articulo: sanitizeSheetCell(post.articleNumber),
       Titulo: sanitizeSheetCell(post.title),
       Subtitulo: sanitizeSheetCell(post.subtitle),
@@ -381,6 +409,19 @@ export function buildBlogSheet(
       Fecha: sanitizeSheetCell(post.date),
       DOI_Folio: sanitizeSheetCell(post.doiOrFolio),
       Autor: sanitizeSheetCell(post.author?.name || post.authorOrVenue),
+      Autor_Rol: sanitizeSheetCell(post.author?.role || ''),
+      Autor_Institucion: sanitizeSheetCell(post.author?.affiliation || ''),
+      Tiempo_Lectura: sanitizeSheetCell(post.readingTimeOrSchedule || ''),
+      Etiquetas: sanitizeSheetCell(
+        Array.isArray(post.tags) ? post.tags.join(' | ') : ''
+      ),
+      Imagen_URL: sanitizeSheetCell(post.featuredImage || ''),
+      Imagen_Alt: sanitizeSheetCell(post.featuredImageAlt || ''),
+      Imagen_Pie: sanitizeSheetCell(post.featuredImageCaption || ''),
+      Signatura_Relacionada: sanitizeSheetCell(post.relatedReferenceCode || ''),
+      Resumen: sanitizeSheetCell(post.summary || ''),
+      Secciones_JSON: sanitizeSheetCell(JSON.stringify(post.sections || [])),
+      Fuentes_JSON: sanitizeSheetCell(JSON.stringify(post.sources || [])),
       Estado: sanitizeSheetCell(post.status),
       Destacado: post.isFeatured ? 'Sí' : 'No',
       Actualizado_En: sanitizeSheetCell(post.updatedAt),
@@ -430,6 +471,7 @@ export const ROLES_HEADERS: string[] = [
   'Descripcion',
   'Es_Sistema',
   'Permisos_Resumen',
+  'Permisos_JSON',
 ];
 
 export function buildRolesSheet(
@@ -461,6 +503,7 @@ export function buildRolesSheet(
         Descripcion: sanitizeSheetCell(role.description),
         Es_Sistema: role.isSystemDefault ? 'Sí' : 'No',
         Permisos_Resumen: sanitizeSheetCell(enabledModules),
+        Permisos_JSON: sanitizeSheetCell(JSON.stringify(role.permissions || {})),
       };
     }),
     replaceAll,
@@ -754,3 +797,843 @@ export async function postToGoogleSheetsWebhook(
     },
   });
 }
+
+function unescapeSheetCell(raw: unknown): string {
+  const str = String(raw ?? '').trim();
+  if (str.startsWith("'") && /^[=@\t\r+-]/.test(str.slice(1))) {
+    return str.slice(1);
+  }
+  return str;
+}
+
+export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise<{
+  ok: boolean;
+  readSupported: boolean;
+  sheets?: Partial<Record<GoogleSheetTableName, Array<Record<string, string>>>>;
+  message: string;
+}> {
+  const validation = validateGoogleSheetsWebhookUrl(webhookUrl);
+  if (!validation.valid || !validation.normalizedUrl) {
+    return {
+      ok: false,
+      readSupported: false,
+      message: validation.error || 'Webhook de Google Sheets no configurado.',
+    };
+  }
+
+  try {
+    const readUrl = new URL(validation.normalizedUrl);
+    readUrl.searchParams.set('action', 'read_all');
+
+    let response = await fetch(readUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20000),
+    });
+
+    let hopCount = 0;
+    while (response.status >= 300 && response.status < 400 && hopCount < 4) {
+      const location = response.headers.get('location');
+      if (!location) break;
+      const redirectCheck = validateGoogleSheetsWebhookUrl(location);
+      if (!redirectCheck.valid || !redirectCheck.normalizedUrl) {
+        return {
+          ok: false,
+          readSupported: false,
+          message: 'Redirección bloqueada fuera de dominios permitidos de Google.',
+        };
+      }
+      response = await fetch(redirectCheck.normalizedUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20000),
+      });
+      hopCount += 1;
+    }
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        readSupported: false,
+        message: `Google Apps Script respondió HTTP ${response.status} al leer datos.`,
+      };
+    }
+
+    if (/^<!doctype\s+html|^<html/i.test(rawText.trim())) {
+      return {
+        ok: false,
+        readSupported: false,
+        message:
+          'Google Apps Script devolvió HTML en lugar de JSON. Verifique permiso "Cualquier persona".',
+      };
+    }
+
+    const parsed = JSON.parse(rawText) as {
+      ok?: boolean;
+      readSupported?: boolean;
+      data?: Partial<Record<GoogleSheetTableName, Array<Record<string, string>>>>;
+      message?: string;
+      error?: string;
+    };
+
+    if (parsed.ok === false) {
+      return {
+        ok: false,
+        readSupported: Boolean(parsed.readSupported),
+        message: parsed.error || parsed.message || 'No se pudieron leer las hojas.',
+      };
+    }
+
+    if (!parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
+      return {
+        ok: true,
+        readSupported: false,
+        message:
+          'El script actual de Google Sheets es de solo escritura. Actualice el código de Google Apps Script para habilitar lectura automática bidireccional.',
+      };
+    }
+
+    return {
+      ok: true,
+      readSupported: true,
+      sheets: parsed.data,
+      message: parsed.message || 'Datos recuperados desde Google Sheets.',
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Error de conexión';
+    return {
+      ok: false,
+      readSupported: false,
+      message: `No se pudo leer desde Google Sheets: ${message}`,
+    };
+  }
+}
+
+function getRowCell(
+  row: Record<string, string>,
+  ...keys: string[]
+): string {
+  for (const key of keys) {
+    if (row[key] !== undefined && String(row[key]).trim() !== '') {
+      return unescapeSheetCell(row[key]);
+    }
+  }
+  const normalizedEntries = new Map<string, string>();
+  for (const [k, v] of Object.entries(row)) {
+    normalizedEntries.set(
+      k
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_'),
+      unescapeSheetCell(v)
+    );
+  }
+  for (const key of keys) {
+    const norm = key
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_');
+    const found = normalizedEntries.get(norm);
+    if (found) return found;
+  }
+  return '';
+}
+
+export function parseInventorySheetRows(
+  rows: Array<Record<string, string>>,
+  buildQrPayload: (record: InventoryRecord) => string
+): InventoryRecord[] {
+  const result: InventoryRecord[] = [];
+  const seenRegIds = new Set<string>();
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const title = getRowCell(row, 'Titulo', 'Título', 'title');
+    const topographicSignature = getRowCell(
+      row,
+      'Signatura_Topografica',
+      'Signatura Topográfica',
+      'Signatura'
+    );
+    const registroId =
+      getRowCell(row, 'ID_Registro', 'ID o Registro', 'ID') ||
+      `INV-GS-${String(i + 1).padStart(4, '0')}`;
+
+    if (!title || (!topographicSignature && !registroId)) {
+      continue;
+    }
+
+    const regKey = registroId.toLowerCase();
+    if (seenRegIds.has(regKey)) continue;
+    seenRegIds.add(regKey);
+
+    const rawClass = getRowCell(row, 'Clase', 'recordClass')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const recordClass = rawClass.includes('fondo') ? 'Fondo Documental' : 'Colección';
+
+    const rawDate = getRowCell(row, 'Fecha_Registro', 'Fecha de registro');
+    const registrationDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+      ? rawDate
+      : new Date().toISOString().slice(0, 10);
+
+    const rawTags = getRowCell(row, 'Palabras_Clave', 'Etiquetas de contenido');
+    const contentTags = rawTags
+      ? rawTags
+          .split(/[|,]/)
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : [];
+
+    const copiesParsed = Number.parseInt(
+      getRowCell(row, 'Numero_Ejemplares', 'Cantidad de ejemplares') || '1',
+      10
+    );
+    const copiesCount =
+      Number.isFinite(copiesParsed) && copiesParsed > 0 ? copiesParsed : 1;
+
+    const record: InventoryRecord = {
+      id: getRowCell(row, 'ID_Interno') || `inv-gs-${registroId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      registroId,
+      registrationDate,
+      analyst: getRowCell(row, 'Analista') || 'Analista de Catalogación',
+      recordClass,
+      title,
+      subtitle: getRowCell(row, 'Subtitulo', 'Sub-Título'),
+      edition: getRowCell(row, 'Edicion', 'Edición'),
+      collection:
+        getRowCell(row, 'Coleccion_Fondo', 'Colección') ||
+        (recordClass === 'Fondo Documental'
+          ? 'Archivo Histórico'
+          : 'Biblioteca de Temas Zulianos'),
+      tome: getRowCell(row, 'Tomo'),
+      volume: getRowCell(row, 'Volumen', 'Volúmen'),
+      copiesCount,
+      authors: getRowCell(row, 'Autores', 'Autor(es)'),
+      analyticalSummary: getRowCell(row, 'Resumen_Analitico', 'Resumen Analítico'),
+      contentTags,
+      publisher: getRowCell(row, 'Editorial'),
+      publicationDate: getRowCell(row, 'Fecha_Publicacion', 'Fecha de publicación'),
+      language: getRowCell(row, 'Idioma') || 'Español',
+      topographicSignature: topographicSignature || registroId,
+      isbn: getRowCell(row, 'ISBN'),
+      issn: getRowCell(row, 'ISSN'),
+      location: getRowCell(row, 'Ubicacion_Fisica', 'Ubicación'),
+      imageUrl: getRowCell(row, 'URL_Imagen', 'Imagen (URL)'),
+      observations: getRowCell(row, 'Observaciones'),
+      qrPayload: getRowCell(row, 'QR_Payload'),
+      updatedAt: getRowCell(row, 'Actualizado_En') || `${registrationDate}T10:00:00.000Z`,
+    };
+
+    if (!record.qrPayload) {
+      record.qrPayload = buildQrPayload(record);
+    }
+
+    result.push(record);
+  }
+
+  // Keep newest created/updated records at the top of the table & public catalog
+  return result.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+export function parseUsersSheetRows(
+  rows: Array<Record<string, string>>,
+  normalizeCedulaFn: (raw: string) => string
+): RegisteredUser[] {
+  const users: RegisteredUser[] = [];
+  const seen = new Set<string>();
+  const allowedProfiles = new Set([
+    'Estudiante de primaria',
+    'Estudiante de secundaria',
+    'Estudiante universitario',
+    'Investigador',
+    'Historiador',
+  ]);
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const cedula = getRowCell(row, 'Cedula', 'Cédula');
+    const firstName = getRowCell(row, 'Nombres');
+    const lastName = getRowCell(row, 'Apellidos');
+    if (!cedula || (!firstName && !lastName)) continue;
+
+    const norm = normalizeCedulaFn(cedula);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+
+    const rawProfile = getRowCell(row, 'Perfil');
+    const profile = (allowedProfiles.has(rawProfile)
+      ? rawProfile
+      : 'Investigador') as RegisteredUser['profile'];
+
+    users.push({
+      id: getRowCell(row, 'ID_Usuario') || `usr-gs-${norm}`,
+      cedula,
+      normalizedCedula: norm,
+      firstName,
+      lastName,
+      phone: getRowCell(row, 'Telefono', 'Teléfono'),
+      email: getRowCell(row, 'Correo'),
+      municipality: getRowCell(row, 'Municipio') || 'Maracaibo',
+      parish: getRowCell(row, 'Parroquia') || 'Bolívar',
+      profile,
+      createdAt: getRowCell(row, 'Fecha_Registro') || new Date().toISOString(),
+    });
+  }
+
+  return users.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export function parseReservationsSheetRows(
+  rows: Array<Record<string, string>>,
+  inventory: InventoryRecord[]
+): ReadingRoomReservation[] {
+  const reservations: ReadingRoomReservation[] = [];
+  const seenCodes = new Set<string>();
+  const validStatuses = new Set([
+    'Pendiente',
+    'Confirmada',
+    'En sala',
+    'Completada',
+    'Cancelada',
+  ]);
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const reservationCode = getRowCell(row, 'ID_Reserva');
+    const date = getRowCell(row, 'Fecha_Cita');
+    const visitorName = getRowCell(row, 'Nombre_Investigador');
+    if (!reservationCode || !date || !visitorName) continue;
+    if (seenCodes.has(reservationCode)) continue;
+    seenCodes.add(reservationCode);
+
+    const rawStatus = getRowCell(row, 'Estado');
+    const status = (validStatuses.has(rawStatus)
+      ? rawStatus
+      : 'Pendiente') as ReadingRoomReservation['status'];
+
+    const sigs = getRowCell(row, 'Signaturas_Solicitadas')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const titles = getRowCell(row, 'Titulos_Solicitados')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const maxItemsLen = Math.max(sigs.length, titles.length);
+    const items = [];
+    for (let idx = 0; idx < maxItemsLen; idx += 1) {
+      const refCode = sigs[idx] || titles[idx] || `ITEM-${idx + 1}`;
+      const matched = inventory.find(
+        (inv) =>
+          inv.topographicSignature.toLowerCase() === refCode.toLowerCase() ||
+          inv.registroId.toLowerCase() === refCode.toLowerCase()
+      );
+      items.push({
+        id: matched?.id || `item-gs-${reservationCode}-${idx}`,
+        title: titles[idx] || matched?.title || refCode,
+        referenceCode: refCode,
+        category: matched?.recordClass || 'Documento',
+        fundName: matched?.collection || 'Acervo Histórico del Estado Zulia',
+      });
+    }
+
+    const rawRegType = getRowCell(row, 'Tipo_Registro');
+    const registrationType =
+      rawRegType === 'Usuario Registrado' || rawRegType === 'Usuario No Registrado'
+        ? rawRegType
+        : undefined;
+
+    reservations.push({
+      id: `res-gs-${reservationCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      reservationCode,
+      date,
+      timeSlot: getRowCell(row, 'Hora_Cita') || '08:30',
+      status,
+      visitorName,
+      visitorIdNumber: getRowCell(row, 'Cedula'),
+      visitorEmail: getRowCell(row, 'Correo'),
+      visitorPhone: getRowCell(row, 'Telefono'),
+      affiliation: getRowCell(row, 'Institucion') || 'Investigador independiente',
+      municipality: getRowCell(row, 'Municipio') || undefined,
+      parish: getRowCell(row, 'Parroquia') || undefined,
+      userProfile: (getRowCell(row, 'Perfil_Usuario') || undefined) as ReadingRoomReservation['userProfile'],
+      registrationType,
+      assignedArchivist: getRowCell(row, 'Archivologo_Asignado') || undefined,
+      internalNotes: getRowCell(row, 'Notas_Internas') || undefined,
+      researchTopic: getRowCell(row, 'Tema_Consulta') || 'Consulta histórica en sala',
+      items,
+      createdAt: getRowCell(row, 'Fecha_Creacion') || new Date().toISOString(),
+      sheetsSyncStatus: 'Sincronizado',
+      sheetsSyncedAt: new Date().toISOString(),
+    });
+  }
+
+  return reservations.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export function parseLoansSheetRows(
+  rows: Array<Record<string, string>>,
+  reservations: ReadingRoomReservation[],
+  inventory: InventoryRecord[]
+): ReadingRoomLoan[] {
+  const loans: ReadingRoomLoan[] = [];
+  const seen = new Set<string>();
+  const validStatuses = new Set([
+    'Por entregar',
+    'Activo en sala',
+    'Devolución parcial',
+    'Devuelto',
+    'Con incidencia',
+  ]);
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const loanCode = getRowCell(row, 'Codigo_Prestamo');
+    const date = getRowCell(row, 'Fecha');
+    const visitorName = getRowCell(row, 'Nombre_Investigador');
+    if (!loanCode || !date || !visitorName) continue;
+    if (seen.has(loanCode)) continue;
+    seen.add(loanCode);
+
+    const reservationCode = getRowCell(row, 'Codigo_Reserva') || 'SALA-DIRECTO';
+    const matchedRes = reservations.find((r) => r.reservationCode === reservationCode);
+    const reservationId =
+      getRowCell(row, 'ID_Reserva_Interno') || matchedRes?.id || '';
+
+    const rawStatus = getRowCell(row, 'Estado');
+    const status = (validStatuses.has(rawStatus)
+      ? rawStatus
+      : 'Por entregar') as ReadingRoomLoan['status'];
+
+    let items: ReadingRoomLoan['items'] = [];
+    const itemsJsonRaw = getRowCell(row, 'Items_JSON');
+    if (itemsJsonRaw) {
+      try {
+        const parsed = JSON.parse(itemsJsonRaw);
+        if (Array.isArray(parsed)) {
+          items = parsed;
+        }
+      } catch {
+        // Fallback to Materiales_Detalle parsing
+      }
+    }
+
+    if (items.length === 0) {
+      const detailParts = getRowCell(row, 'Materiales_Detalle')
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      items = detailParts.map((part, idx) => {
+        const match = part.match(/^(.+?)\s+-\s+(.+?)\s+\(([^)]+)\)$/);
+        const refCode = match?.[1]?.trim() || `ITEM-${idx + 1}`;
+        const title = match?.[2]?.trim() || part;
+        const itemStatusRaw = match?.[3]?.trim() || 'Entregado en sala';
+        const invMatch = inventory.find(
+          (inv) => inv.topographicSignature.toLowerCase() === refCode.toLowerCase()
+        );
+        return {
+          id: invMatch?.id || `loan-item-gs-${loanCode}-${idx}`,
+          title,
+          referenceCode: refCode,
+          category: invMatch?.recordClass || 'Colección',
+          fundName: invMatch?.collection || 'Inventario General',
+          itemStatus: (itemStatusRaw as ReadingRoomLoan['items'][number]['itemStatus']),
+        };
+      });
+    }
+
+    loans.push({
+      id: getRowCell(row, 'ID_Interno') || `loan-gs-${loanCode.toLowerCase()}`,
+      loanCode,
+      reservationId,
+      reservationCode,
+      date,
+      timeSlot: getRowCell(row, 'Hora_Turno') || '08:30',
+      tableNumber: getRowCell(row, 'Mesa_Sala') || 'Mesa 01 · Sala General',
+      custodianName: getRowCell(row, 'Custodio') || 'Archivólogo de guardia',
+      visitorName,
+      visitorIdNumber: getRowCell(row, 'Cedula'),
+      visitorEmail: getRowCell(row, 'Correo'),
+      status,
+      checkedOutAt: getRowCell(row, 'Hora_Entrega') || undefined,
+      dueTime: getRowCell(row, 'Hora_Limite') || '15:30',
+      returnedAt: getRowCell(row, 'Hora_Devolucion') || undefined,
+      notes: getRowCell(row, 'Notas') || undefined,
+      items,
+      createdAt: getRowCell(row, 'Fecha_Creacion') || new Date().toISOString(),
+    });
+  }
+
+  return loans.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export function parseBlogSheetRows(
+  rows: Array<Record<string, string>>,
+  existingPosts: BlogArticleRecord[]
+): BlogArticleRecord[] {
+  const posts: BlogArticleRecord[] = [];
+  const seenIds = new Set<string>();
+  const existingById = new Map(existingPosts.map((p) => [p.id, p]));
+  const allowedCats = new Set([
+    'Paleografía y Diplomática',
+    'Cartografía y Economía',
+    'Hemerografía',
+    'Conservación Científica',
+    'Historia Urbana',
+  ]);
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const id = getRowCell(row, 'ID_Articulo');
+    const title = getRowCell(row, 'Titulo', 'Título');
+    if (!id || !title || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const existing = existingById.get(id);
+    const rawCat = getRowCell(row, 'Categoria');
+    const type = (allowedCats.has(rawCat)
+      ? rawCat
+      : existing?.type || 'Paleografía y Diplomática') as BlogArticleRecord['type'];
+
+    const authorName =
+      getRowCell(row, 'Autor') || existing?.author?.name || 'Equipo Editorial AHEZ';
+    const authorRole =
+      getRowCell(row, 'Autor_Rol') || existing?.author?.role || 'Investigador';
+    const authorAffil =
+      getRowCell(row, 'Autor_Institucion') ||
+      existing?.author?.affiliation ||
+      'Acervo Histórico del Estado Zulia';
+
+    let sections = existing?.sections || [];
+    const sectionsJson = getRowCell(row, 'Secciones_JSON');
+    if (sectionsJson) {
+      try {
+        const parsed = JSON.parse(sectionsJson);
+        if (Array.isArray(parsed) && parsed.length > 0) sections = parsed;
+      } catch {
+        // Keep existing fallback
+      }
+    }
+
+    let sources = existing?.sources || [];
+    const sourcesJson = getRowCell(row, 'Fuentes_JSON');
+    if (sourcesJson) {
+      try {
+        const parsed = JSON.parse(sourcesJson);
+        if (Array.isArray(parsed)) sources = parsed;
+      } catch {
+        // Keep existing fallback
+      }
+    }
+
+    const summary = getRowCell(row, 'Resumen') || existing?.summary || title;
+    const rawTags = getRowCell(row, 'Etiquetas');
+    const tags = rawTags
+      ? rawTags
+          .split('|')
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : existing?.tags || [type];
+    const statusRaw = getRowCell(row, 'Estado');
+    const status = (statusRaw === 'Borrador' || statusRaw === 'Publicado' || statusRaw === 'Archivado'
+      ? statusRaw
+      : existing?.status || 'Publicado') as BlogArticleRecord['status'];
+    const featuredRaw = getRowCell(row, 'Destacado').toLowerCase();
+    const isFeatured = featuredRaw === 'sí' || featuredRaw === 'si' || featuredRaw === 'true';
+
+    posts.push({
+      id,
+      slug:
+        getRowCell(row, 'Slug') ||
+        existing?.slug ||
+        title
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '-'),
+      articleNumber:
+        getRowCell(row, 'Numero_Articulo') || existing?.articleNumber || 'Artículo',
+      type,
+      edition: getRowCell(row, 'Edicion') || existing?.edition || 'Vol. VII',
+      date: getRowCell(row, 'Fecha') || existing?.date || '',
+      doiOrFolio: getRowCell(row, 'DOI_Folio') || existing?.doiOrFolio || 'AHEZ-BOL',
+      title,
+      subtitle: getRowCell(row, 'Subtitulo') || existing?.subtitle || '',
+      author: {
+        name: authorName,
+        role: authorRole,
+        affiliation: authorAffil,
+      },
+      authorOrVenue: `${authorName} · ${authorRole}`,
+      readingTimeOrSchedule:
+        getRowCell(row, 'Tiempo_Lectura') ||
+        existing?.readingTimeOrSchedule ||
+        '5 min de lectura',
+      tags,
+      featuredImage:
+        getRowCell(row, 'Imagen_URL') ||
+        existing?.featuredImage ||
+        '/src/assets/images/blog_actas_diputacion_1796151145677.jpg',
+      featuredImageAlt:
+        getRowCell(row, 'Imagen_Alt') || existing?.featuredImageAlt || title,
+      featuredImageCaption:
+        getRowCell(row, 'Imagen_Pie') || existing?.featuredImageCaption || '',
+      relatedReferenceCode:
+        getRowCell(row, 'Signatura_Relacionada') || existing?.relatedReferenceCode,
+      summary,
+      pullQuote: existing?.pullQuote,
+      sections:
+        sections.length > 0
+          ? sections
+          : [{ heading: 'Contenido', paragraphs: [summary] }],
+      bodyParagraphs: existing?.bodyParagraphs || [summary],
+      sources,
+      status,
+      isFeatured,
+      updatedAt: getRowCell(row, 'Actualizado_En') || new Date().toISOString(),
+    });
+  }
+
+  return posts.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+export function parseSystemConfigFromConfigRows(
+  rows: Array<Record<string, string>>,
+  current: SystemGeneralConfig
+): SystemGeneralConfig {
+  const byKey = new Map<string, string>();
+  for (const row of rows) {
+    const k = getRowCell(row, 'Clave');
+    const v = getRowCell(row, 'Valor');
+    if (k) byKey.set(k, v);
+  }
+
+  const parseBool = (key: string, fallback: boolean): boolean => {
+    const raw = byKey.get(key);
+    if (!raw) return fallback;
+    const norm = raw.toLowerCase().trim();
+    if (norm === 'sí' || norm === 'si' || norm === 'true' || norm === '1') return true;
+    if (norm === 'no' || norm === 'false' || norm === '0') return false;
+    return fallback;
+  };
+
+  const maxHoursRaw = Number.parseInt(byKey.get('Maximo_Horas_Prestamo') || '', 10);
+
+  return {
+    institutionName: byKey.get('Institucion_Nombre') || current.institutionName,
+    subtitle: byKey.get('Subtitulo') || current.subtitle,
+    city: byKey.get('Ciudad') || current.city,
+    address: byKey.get('Direccion') || current.address,
+    hours: byKey.get('Horario_Atencion') || current.hours,
+    email: byKey.get('Correo_Institucional') || current.email,
+    phone: byKey.get('Telefono_Institucional') || current.phone,
+    readingRoomCapacity: byKey.get('Capacidad_Sala') || current.readingRoomCapacity,
+    maxLoanHoursInRoom:
+      Number.isFinite(maxHoursRaw) && maxHoursRaw >= 1 && maxHoursRaw <= 8
+        ? maxHoursRaw
+        : current.maxLoanHoursInRoom,
+    requireIdDocument: parseBool('Requiere_Cedula', current.requireIdDocument),
+    pencilOnly: parseBool('Solo_Lapiz', current.pencilOnly),
+    noFlashPhotography: parseBool('Sin_Flash', current.noFlashPhotography),
+    glovesForPre1900: parseBool('Guantes_Pre1900', current.glovesForPre1900),
+    autoCreateLoanOnCheckIn: parseBool(
+      'Auto_Prestamo_CheckIn',
+      current.autoCreateLoanOnCheckIn
+    ),
+    publicReservationsEnabled: parseBool(
+      'Reservas_Publicas_Habilitadas',
+      current.publicReservationsEnabled
+    ),
+  };
+}
+
+export function parseRolesSheetRows(
+  rows: Array<Record<string, string>>,
+  currentRoles: AdminRoleDefinition[]
+): AdminRoleDefinition[] {
+  const parsed: AdminRoleDefinition[] = [];
+  const currentById = new Map(currentRoles.map((r) => [r.id, r]));
+  const seen = new Set<string>();
+
+  for (const row of rows) {
+    const id = getRowCell(row, 'ID_Rol');
+    const name = getRowCell(row, 'Nombre');
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+
+    const existing = currentById.get(id);
+    let permissions = existing?.permissions;
+    const permJson = getRowCell(row, 'Permisos_JSON');
+    if (permJson) {
+      try {
+        const obj = JSON.parse(permJson);
+        if (obj && typeof obj === 'object') {
+          permissions = obj as AdminRoleDefinition['permissions'];
+        }
+      } catch {
+        // Keep existing permissions
+      }
+    }
+    if (!permissions) continue;
+
+    parsed.push({
+      id,
+      name,
+      description: getRowCell(row, 'Descripcion') || existing?.description || '',
+      isSystemDefault:
+        getRowCell(row, 'Es_Sistema').toLowerCase() === 'sí' ||
+        Boolean(existing?.isSystemDefault),
+      isProtected: existing?.isProtected,
+      permissions,
+    });
+  }
+
+  return parsed.length > 0 ? parsed : currentRoles;
+}
+
+export function parseStaffSheetRows(
+  rows: Array<Record<string, string>>,
+  existingStaff: StaffAccount[],
+  roles: AdminRoleDefinition[]
+): StaffAccount[] {
+  const byId = new Map(existingStaff.map((s) => [s.id, s]));
+  const byEmail = new Map(existingStaff.map((s) => [s.email.toLowerCase(), s]));
+  const roleIdByName = new Map(roles.map((r) => [r.name.toLowerCase(), r.id]));
+  const validRoleIds = new Set(roles.map((r) => r.id));
+
+  const next: StaffAccount[] = [];
+  const seenIds = new Set<string>();
+
+  for (const row of rows) {
+    const id = getRowCell(row, 'ID_Personal');
+    const fullName = getRowCell(row, 'Nombre_Completo');
+    const email = getRowCell(row, 'Correo').toLowerCase();
+    if (!id || !fullName || !email || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const existing = byId.get(id) ?? byEmail.get(email);
+    const rolRaw = getRowCell(row, 'Rol');
+    const resolvedRoleId =
+      (validRoleIds.has(rolRaw) ? rolRaw : roleIdByName.get(rolRaw.toLowerCase())) ||
+      existing?.roleId ||
+      'role-archivologo-jefe';
+
+    const statusRaw = getRowCell(row, 'Estado');
+    const status = statusRaw === 'Suspendido' ? 'Suspendido' : 'Activo';
+
+    next.push({
+      id,
+      fullName,
+      cedula: getRowCell(row, 'Cedula') || existing?.cedula || '',
+      email,
+      department: getRowCell(row, 'Departamento') || existing?.department || 'Archivo General',
+      roleId: resolvedRoleId,
+      status,
+      isProtected: existing?.isProtected,
+      passwordSalt: existing?.passwordSalt,
+      passwordHash: existing?.passwordHash,
+      lastActiveAt:
+        getRowCell(row, 'Ultima_Actividad') ||
+        existing?.lastActiveAt ||
+        new Date().toISOString(),
+    });
+  }
+
+  return next.length > 0 ? next : existingStaff;
+}
+
+export function parseAvailabilityFromConfigRows(
+  rows: Array<Record<string, string>>,
+  current: AvailabilityConfig
+): AvailabilityConfig {
+  const byKey = new Map<string, string>();
+  for (const row of rows) {
+    const k = getRowCell(row, 'Clave');
+    const v = getRowCell(row, 'Valor');
+    if (k) byKey.set(k, v);
+  }
+
+  const next: AvailabilityConfig = { ...current };
+
+  const weekdaysRaw = byKey.get('Dias_Habilitados_Semana');
+  if (weekdaysRaw !== undefined) {
+    const parsedDays = weekdaysRaw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+    next.enabledWeekdays = Array.from(new Set(parsedDays));
+  }
+
+  const maxItemsRaw = byKey.get('Max_Items_Por_Reserva');
+  if (maxItemsRaw) {
+    const n = Number.parseInt(maxItemsRaw, 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 20) {
+      next.maxItemsPerReservation = n;
+    }
+  }
+
+  const advanceRaw = byKey.get('Dias_Anticipacion_Reserva');
+  if (advanceRaw) {
+    const n = Number.parseInt(advanceRaw, 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 365) {
+      next.advanceBookingDays = n;
+    }
+  }
+
+  const blockedRaw = byKey.get('Fechas_Bloqueadas');
+  if (blockedRaw !== undefined) {
+    if (blockedRaw === 'Ninguna' || blockedRaw === '') {
+      next.blockedDates = [];
+    } else {
+      const parsedBlocked = blockedRaw
+        .split('|')
+        .map((chunk) => chunk.trim())
+        .map((chunk) => {
+          const match = chunk.match(/^(\d{4}-\d{2}-\d{2}):\s*(.*)$/);
+          if (!match) return null;
+          return { date: match[1], reason: match[2].trim() || 'Fecha bloqueada' };
+        })
+        .filter((x): x is { date: string; reason: string } => x !== null);
+      if (parsedBlocked.length > 0) {
+        next.blockedDates = parsedBlocked;
+      }
+    }
+  }
+
+  const slotsRaw = byKey.get('Bloques_Horarios');
+  if (slotsRaw) {
+    const parsedSlots = slotsRaw
+      .split('|')
+      .map((chunk, idx) => {
+        const match = chunk
+          .trim()
+          .match(
+            /^(\d{2}:\d{2})(?:[–-](\d{2}:\d{2}))?\s*\((.+),\s*cupos:\s*(\d+),\s*(Activo|Inactivo)\)$/i
+          );
+        if (!match) return null;
+        return {
+          id: `slot-gs-${idx}-${match[1].replace(':', '')}`,
+          time: match[1],
+          endTime: match[2] || undefined,
+          label: match[3].trim(),
+          capacity: Math.max(1, Math.min(30, Number.parseInt(match[4], 10) || 4)),
+          enabled: match[5].toLowerCase() === 'activo',
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    if (parsedSlots.length > 0) {
+      next.timeSlots = parsedSlots;
+    }
+  }
+
+  return next;
+}
+

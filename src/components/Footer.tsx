@@ -1,13 +1,20 @@
 import { Mail, MapPin, Clock } from 'lucide-react';
 import { INSTITUTION_INFO } from '../data/collections';
+import type { InstitutionInfo } from '../types/archive';
 
 interface FooterProps {
+  institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
   onOpenCatalog: () => void;
   onOpenAppointment: () => void;
   onOpenAdmin: () => void;
 }
 
-export function Footer({ onOpenCatalog, onOpenAppointment, onOpenAdmin }: FooterProps) {
+export function Footer({
+  institution = INSTITUTION_INFO,
+  onOpenCatalog,
+  onOpenAppointment,
+  onOpenAdmin,
+}: FooterProps) {
   return (
     <footer id="contacto" className="bg-[#0F2C59] text-[#F9F9F7]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
@@ -15,10 +22,10 @@ export function Footer({ onOpenCatalog, onOpenAppointment, onOpenAdmin }: Footer
           {/* Block 1: Institutional Identity */}
           <div className="md:col-span-5 space-y-4">
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#E6C98F]">
-              {INSTITUTION_INFO.subtitle}
+              {institution.subtitle}
             </p>
             <h2 className="font-serif text-2xl font-semibold text-white">
-              {INSTITUTION_INFO.name}
+              {institution.name}
             </h2>
             <p className="text-sm text-[#D7E0EE] leading-relaxed max-w-md">
               Institución encargada de custodiar, catalogar y facilitar el acceso ciudadano e investigativo a los fondos documentales, gacetas oficiales, prensa histórica y bibliografía sobre el Zulia.
@@ -86,20 +93,20 @@ export function Footer({ onOpenCatalog, onOpenAppointment, onOpenAdmin }: Footer
               <li className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-[#E6C98F] shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
-                  {INSTITUTION_INFO.address}. {INSTITUTION_INFO.city}.
+                  {institution.address}. {institution.city}.
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Clock className="w-4 h-4 text-[#E6C98F] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{INSTITUTION_INFO.hours}</span>
+                <span>{institution.hours}</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Mail className="w-4 h-4 text-[#E6C98F] shrink-0 mt-0.5" aria-hidden="true" />
                 <a
-                  href={`mailto:${INSTITUTION_INFO.email}`}
+                  href={`mailto:${institution.email}`}
                   className="hover:text-white underline underline-offset-4 break-all"
                 >
-                  {INSTITUTION_INFO.email}
+                  {institution.email}
                 </a>
               </li>
             </ul>
@@ -117,7 +124,7 @@ export function Footer({ onOpenCatalog, onOpenAppointment, onOpenAdmin }: Footer
 
         <div className="pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#CBD5E1]">
           <p>
-            © {new Date().getFullYear()} Acervo Histórico del Estado Zulia · Maracaibo, Venezuela.
+            © {new Date().getFullYear()} {institution.name} · {institution.city}.
           </p>
           <p>Acceso público a la memoria documental y patrimonio bibliográfico regional.</p>
         </div>
