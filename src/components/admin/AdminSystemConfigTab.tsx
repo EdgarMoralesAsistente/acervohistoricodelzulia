@@ -15,7 +15,7 @@ interface AdminSystemConfigTabProps {
   savingSheets: boolean;
   syncingSheets: boolean;
   onChangeSystemConfig: (next: SystemGeneralConfig) => void;
-  onChangeAvailability: (next: AvailabilityConfig) => void;
+  onChangeAvailability: (next: AvailabilityConfig, immediate?: boolean) => void;
   onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
   onSaveSystemConfig: () => Promise<void>;
   onSaveAvailability: () => Promise<void>;
@@ -554,9 +554,20 @@ export function AdminSystemConfigTab({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <div className="lg:col-span-8 space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-                Días laborables habilitados
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                  Días laborables habilitados
+                </h3>
+                <span className="text-[11px] font-medium text-[#0F2C59]">
+                  {availability.enabledWeekdays.length === 0
+                    ? 'Ningún día habilitado'
+                    : `Activos: ${WEEKDAYS.filter((w) =>
+                        availability.enabledWeekdays.includes(w.id)
+                      )
+                        .map((w) => w.label)
+                        .join(', ')}`}
+                </span>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {WEEKDAYS.map((wd) => {
                   const enabled = availability.enabledWeekdays.includes(wd.id);
@@ -568,7 +579,10 @@ export function AdminSystemConfigTab({
                         const next = enabled
                           ? availability.enabledWeekdays.filter((d) => d !== wd.id)
                           : [...availability.enabledWeekdays, wd.id];
-                        onChangeAvailability({ ...availability, enabledWeekdays: next });
+                        onChangeAvailability(
+                          { ...availability, enabledWeekdays: next },
+                          true
+                        );
                       }}
                       className={`px-3.5 py-2 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
                         enabled
@@ -637,12 +651,15 @@ export function AdminSystemConfigTab({
                       checked={slot.enabled}
                       aria-label={`Habilitar bloque ${slot.label}`}
                       onChange={(e) =>
-                        onChangeAvailability({
-                          ...availability,
-                          timeSlots: availability.timeSlots.map((s) =>
-                            s.id === slot.id ? { ...s, enabled: e.target.checked } : s
-                          ),
-                        })
+                        onChangeAvailability(
+                          {
+                            ...availability,
+                            timeSlots: availability.timeSlots.map((s) =>
+                              s.id === slot.id ? { ...s, enabled: e.target.checked } : s
+                            ),
+                          },
+                          true
+                        )
                       }
                       className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
                     />
@@ -758,12 +775,15 @@ export function AdminSystemConfigTab({
                       type="button"
                       aria-label={`Eliminar bloque ${slot.label}`}
                       onClick={() =>
-                        onChangeAvailability({
-                          ...availability,
-                          timeSlots: availability.timeSlots.filter(
-                            (s) => s.id !== slot.id
-                          ),
-                        })
+                        onChangeAvailability(
+                          {
+                            ...availability,
+                            timeSlots: availability.timeSlots.filter(
+                              (s) => s.id !== slot.id
+                            ),
+                          },
+                          true
+                        )
                       }
                       className="p-1.5 text-[#4A5568] hover:text-[#991B1B] rounded cursor-pointer"
                     >
@@ -852,22 +872,25 @@ export function AdminSystemConfigTab({
                       return;
                     }
                     setNewSlotError('');
-                    onChangeAvailability({
-                      ...availability,
-                      timeSlots: [
-                        ...availability.timeSlots,
-                        {
-                          id: `slot-${Date.now()}`,
-                          time: newSlotTime,
-                          endTime: newSlotEndTime,
-                          label:
-                            newSlotLabel.trim() ||
-                            buildSlotRangeLabel(newSlotTime, newSlotEndTime),
-                          enabled: true,
-                          capacity: newSlotCapacity,
-                        },
-                      ].sort((a, b) => a.time.localeCompare(b.time)),
-                    });
+                    onChangeAvailability(
+                      {
+                        ...availability,
+                        timeSlots: [
+                          ...availability.timeSlots,
+                          {
+                            id: `slot-${Date.now()}`,
+                            time: newSlotTime,
+                            endTime: newSlotEndTime,
+                            label:
+                              newSlotLabel.trim() ||
+                              buildSlotRangeLabel(newSlotTime, newSlotEndTime),
+                            enabled: true,
+                            capacity: newSlotCapacity,
+                          },
+                        ].sort((a, b) => a.time.localeCompare(b.time)),
+                      },
+                      true
+                    );
                     setNewSlotLabelManual(false);
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors cursor-pointer"
@@ -920,17 +943,20 @@ export function AdminSystemConfigTab({
                   const filtered = availability.blockedDates.filter(
                     (b) => b.date !== newBlockedDate
                   );
-                  onChangeAvailability({
-                    ...availability,
-                    blockedDates: [
-                      ...filtered,
-                      {
-                        date: newBlockedDate,
-                        reason:
-                          newBlockedReason.trim() || 'Fecha bloqueada por administración',
-                      },
-                    ].sort((a, b) => a.date.localeCompare(b.date)),
-                  });
+                  onChangeAvailability(
+                    {
+                      ...availability,
+                      blockedDates: [
+                        ...filtered,
+                        {
+                          date: newBlockedDate,
+                          reason:
+                            newBlockedReason.trim() || 'Fecha bloqueada por administración',
+                        },
+                      ].sort((a, b) => a.date.localeCompare(b.date)),
+                    },
+                    true
+                  );
                   setNewBlockedDate('');
                   setNewBlockedReason('');
                 }}
@@ -958,12 +984,15 @@ export function AdminSystemConfigTab({
                     <button
                       type="button"
                       onClick={() =>
-                        onChangeAvailability({
-                          ...availability,
-                          blockedDates: availability.blockedDates.filter(
-                            (item) => item.date !== b.date
-                          ),
-                        })
+                        onChangeAvailability(
+                          {
+                            ...availability,
+                            blockedDates: availability.blockedDates.filter(
+                              (item) => item.date !== b.date
+                            ),
+                          },
+                          true
+                        )
                       }
                       className="text-xs text-[#991B1B] hover:underline cursor-pointer"
                     >

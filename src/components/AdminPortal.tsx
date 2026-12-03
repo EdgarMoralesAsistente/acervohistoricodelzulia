@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -193,6 +193,15 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [savingSheets, setSavingSheets] = useState<boolean>(false);
   const [syncingSheets, setSyncingSheets] = useState<boolean>(false);
   const [savingRoles, setSavingRoles] = useState<boolean>(false);
+  const availabilitySaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (availabilitySaveTimerRef.current !== null) {
+        window.clearTimeout(availabilitySaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadOverview = useCallback(async (token: string) => {
     setLoadingData(true);
@@ -971,39 +980,75 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  const persistAvailability = useCallback(
+    async (targetAvailability: AvailabilityConfig, silent = false) => {
+      setSavingCalendar(true);
+      if (!silent) {
+        setStatusFeedback('');
+      }
+      setStatusError('');
+      try {
+        const res = await fetch('/api/admin/availability', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(targetAvailability),
+        });
+        if (res.status === 401) {
+          setAuthToken('');
+          return;
+        }
+        const data = (await res.json()) as {
+          availability?: AvailabilityConfig;
+          googleSheets?: GoogleSheetsConfig;
+          error?: string;
+        };
+        if (!res.ok || !data.availability) {
+          setStatusError(data.error || 'No se pudo guardar la configuración del calendario.');
+          return;
+        }
+        setAvailability(data.availability);
+        if (data.googleSheets) setSheetsConfig(data.googleSheets);
+        setStatusFeedback(
+          'Disponibilidad de calendario y horarios actualizada y sincronizada con el portal público.'
+        );
+      } catch {
+        setStatusError('Error de conexión al guardar disponibilidad.');
+      } finally {
+        setSavingCalendar(false);
+      }
+    },
+    [authToken]
+  );
+
+  const handleAvailabilityChange = (
+    next: AvailabilityConfig,
+    immediate = false
+  ) => {
+    setAvailability(next);
+    if (availabilitySaveTimerRef.current !== null) {
+      window.clearTimeout(availabilitySaveTimerRef.current);
+      availabilitySaveTimerRef.current = null;
+    }
+    if (immediate) {
+      void persistAvailability(next, true);
+    } else {
+      availabilitySaveTimerRef.current = window.setTimeout(() => {
+        availabilitySaveTimerRef.current = null;
+        void persistAvailability(next, true);
+      }, 450);
+    }
+  };
+
   const handleSaveAvailability = async () => {
     if (!availability) return;
-    setSavingCalendar(true);
-    setStatusFeedback('');
-    setStatusError('');
-    try {
-      const res = await fetch('/api/admin/availability', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify(availability),
-      });
-      if (res.status === 401) {
-        setAuthToken('');
-        return;
-      }
-      const data = (await res.json()) as {
-        availability?: AvailabilityConfig;
-        error?: string;
-      };
-      if (!res.ok || !data.availability) {
-        setStatusError(data.error || 'No se pudo guardar la configuración del calendario.');
-        return;
-      }
-      setAvailability(data.availability);
-      setStatusFeedback('Disponibilidad de calendario y cupos actualizada correctamente.');
-    } catch {
-      setStatusError('Error de conexión al guardar disponibilidad.');
-    } finally {
-      setSavingCalendar(false);
+    if (availabilitySaveTimerRef.current !== null) {
+      window.clearTimeout(availabilitySaveTimerRef.current);
+      availabilitySaveTimerRef.current = null;
     }
+    await persistAvailability(availability, false);
   };
 
   const handleSaveSheetsConfig = async () => {
@@ -1557,7 +1602,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               savingSheets={savingSheets}
               syncingSheets={syncingSheets}
               onChangeSystemConfig={setSystemConfig}
-              onChangeAvailability={setAvailability}
+              onChangeAvailability={handleAvailabilityChange}
               onChangeSheetsConfig={setSheetsConfig}
               onSaveSystemConfig={handleSaveSystemConfig}
               onSaveAvailability={handleSaveAvailability}

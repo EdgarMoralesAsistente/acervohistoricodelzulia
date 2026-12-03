@@ -357,6 +357,15 @@ export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '4mb' }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader(
+      'Cache-Control',
+      'no-store, no-cache, must-revalidate, proxy-revalidate'
+    );
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
 
   // Healthcheck
   app.get('/api/health', (_req, res) => {
@@ -403,6 +412,7 @@ export function createApiApp(): express.Express {
           enabledWeekdays: store.availability.enabledWeekdays,
           maxItemsPerReservation: store.availability.maxItemsPerReservation,
           advanceBookingDays: store.availability.advanceBookingDays,
+          timeSlots: store.availability.timeSlots.filter((s) => s.enabled),
         },
         day,
       });
@@ -422,6 +432,7 @@ export function createApiApp(): express.Express {
           enabledWeekdays: store.availability.enabledWeekdays,
           maxItemsPerReservation: store.availability.maxItemsPerReservation,
           advanceBookingDays: store.availability.advanceBookingDays,
+          timeSlots: store.availability.timeSlots.filter((s) => s.enabled),
         },
         days,
       });

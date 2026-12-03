@@ -17,6 +17,7 @@ import type {
   ReadingRoomReservation,
   RegisteredUser,
   ReservedItem,
+  TimeSlotConfig,
   UserProfileType,
 } from '../types/archive';
 
@@ -46,6 +47,18 @@ const MONTH_NAMES = [
 ];
 
 const WEEKDAY_HEADERS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+const WEEKDAY_FULL_LABELS: Record<number, string> = {
+  1: 'Lunes',
+  2: 'Martes',
+  3: 'Miércoles',
+  4: 'Jueves',
+  5: 'Viernes',
+  6: 'Sábado',
+  0: 'Domingo',
+};
+
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 const USER_PROFILES: UserProfileType[] = [
   'Estudiante de primaria',
@@ -131,6 +144,10 @@ export function ReservationModal({
   const [viewYear, setViewYear] = useState<number>(today.getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(today.getMonth());
   const [monthDays, setMonthDays] = useState<DayAvailability[]>([]);
+  const [availabilityConfig, setAvailabilityConfig] = useState<{
+    enabledWeekdays: number[];
+    timeSlots: TimeSlotConfig[];
+  } | null>(null);
   const [loadingMonth, setLoadingMonth] = useState<boolean>(false);
 
   const [selectedDate, setSelectedDate] = useState<string>('');
@@ -191,12 +208,29 @@ export function ReservationModal({
       setLoadingMonth(true);
       try {
         const res = await fetch(
-          `/api/availability?month=${encodeURIComponent(toMonthKey(viewYear, viewMonth))}`
+          `/api/availability?month=${encodeURIComponent(toMonthKey(viewYear, viewMonth))}&_t=${Date.now()}`,
+          { cache: 'no-store' }
         );
         if (!res.ok) throw new Error('Error consultando disponibilidad');
-        const data = (await res.json()) as { days: DayAvailability[] };
+        const data = (await res.json()) as {
+          days: DayAvailability[];
+          config?: {
+            enabledWeekdays?: number[];
+            timeSlots?: TimeSlotConfig[];
+          };
+        };
         if (!cancelled) {
           setMonthDays(data.days || []);
+          if (data.config) {
+            setAvailabilityConfig({
+              enabledWeekdays: Array.isArray(data.config.enabledWeekdays)
+                ? data.config.enabledWeekdays
+                : [],
+              timeSlots: Array.isArray(data.config.timeSlots)
+                ? data.config.timeSlots.filter((s) => s.enabled)
+                : [],
+            });
+          }
           // Auto-select first open upcoming date if none selected in this month
           setSelectedDate((prev) => {
             const stillValid = data.days.find(
@@ -659,6 +693,37 @@ export function ReservationModal({
                 </div>
               )}
 
+              {availabilityConfig && (
+                <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md px-3.5 py-2.5 text-xs text-[#4A5568] flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>
+                    <strong className="text-[#1A1A1A]">Días habilitados:</strong>{' '}
+                    {availabilityConfig.enabledWeekdays.length > 0
+                      ? WEEKDAY_ORDER.filter((wd) =>
+                          availabilityConfig.enabledWeekdays.includes(wd)
+                        )
+                          .map((wd) => WEEKDAY_FULL_LABELS[wd])
+                          .join(', ')
+                      : 'Sin días habilitados'}
+                  </span>
+                  {availabilityConfig.timeSlots.length > 0 && (() => {
+                    const sorted = [...availabilityConfig.timeSlots].sort((a, b) =>
+                      a.time.localeCompare(b.time)
+                    );
+                    const start = sorted[0]?.time;
+                    const end = sorted.reduce<string>((latest, s) => {
+                      const c = s.endTime || s.time;
+                      return !latest || c > latest ? c : latest;
+                    }, '');
+                    return start && end ? (
+                      <span>
+                        <strong className="text-[#1A1A1A]">Horario de atención:</strong>{' '}
+                        {formatSlot12h(start)} – {formatSlot12h(end)}
+                      </span>
+                    ) : null;
+                  })()}
+                </div>
+              )}
+
               {/* Step 1: Calendar & Time Slots */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
                 <div className="md:col-span-7">
@@ -741,6 +806,14 @@ export function ReservationModal({
                       })}
                     </div>
                   )}
+
+                  {!loadingMonth &&
+                    monthDays.length > 0 &&
+                    !monthDays.some((d) => d.isOpen && d.date >= todayIso) && (
+                      <p className="mt-2 text-[11px] text-[#9A3412] bg-[#FEF2F2] border border-[#FECACA] rounded px-2.5 py-1.5">
+                        No quedan fechas disponibles en este mes según los días habilitados por la institución.
+                      </p>
+                    )}
                 </div>
 
                 {/* Available Time Slots */}

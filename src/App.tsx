@@ -71,9 +71,10 @@ export default function App() {
     let cancelled = false;
     const loadPublicState = async () => {
       try {
+        const ts = Date.now();
         const [availRes, contentRes] = await Promise.all([
-          fetch('/api/availability'),
-          fetch('/api/public/content'),
+          fetch(`/api/availability?_t=${ts}`, { cache: 'no-store' }),
+          fetch(`/api/public/content?_t=${ts}`, { cache: 'no-store' }),
         ]);
         if (availRes.ok) {
           const availData = (await availRes.json()) as {
@@ -101,7 +102,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [viewMode]);
+  }, [viewMode, reservationOpen]);
 
   const filteredDocuments = useMemo(() => {
     const query = normalizeText(searchQuery.trim());
