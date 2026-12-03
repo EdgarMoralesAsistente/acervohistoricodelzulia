@@ -33,13 +33,119 @@ const WEEKDAYS = [
   { id: 0, label: 'Domingo' },
 ];
 
-const APPS_SCRIPT_TEMPLATE = `function doGet() {
+const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
+  'Reservaciones',
+  'Inventario',
+  'Prestamos',
+  'Usuarios',
+  'Boletin',
+  'Personal',
+  'Roles',
+  'Configuracion'
+];
+
+function doGet() {
   return ContentService
     .createTextOutput(JSON.stringify({
       ok: true,
-      service: 'Webhook Acervo Histórico del Estado Zulia activo'
+      service: 'Webhook Acervo Histórico del Estado Zulia activo',
+      sheets: ALL_SHEETS
     }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function upsertSheetData_(ss, cfg) {
+  if (!cfg || !cfg.sheetName || !cfg.headers || !cfg.headers.length) return 0;
+  var sheet = ss.getSheetByName(cfg.sheetName) || ss.insertSheet(cfg.sheetName);
+  var headers = cfg.headers;
+  var rows = cfg.rows || [];
+  var replaceAll = Boolean(cfg.replaceAll);
+
+  if (replaceAll) {
+    sheet.clearContents();
+    sheet.getRange(1, 1, 1, headers.length)
+      .setValues([headers])
+      .setFontWeight('bold')
+      .setBackground('#0F2C59')
+      .setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+
+    if (rows.length > 0) {
+      var matrix = rows.map(function(row) {
+        return headers.map(function(h) {
+          var v = row[h];
+          return v === undefined || v === null ? '' : v;
+        });
+      });
+      sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
+    }
+    return rows.length;
+  }
+
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length)
+      .setValues([headers])
+      .setFontWeight('bold')
+      .setBackground('#0F2C59')
+      .setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+  }
+
+  var keyField = cfg.keyField || headers[0];
+  var keyColIndex = headers.indexOf(keyField);
+  if (keyColIndex < 0) keyColIndex = 0;
+
+  var existingMap = {};
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    var existingKeys = sheet.getRange(2, keyColIndex + 1, lastRow - 1, 1).getValues();
+    for (var i = 0; i < existingKeys.length; i++) {
+      var k = String(existingKeys[i][0] || '');
+      if (k) existingMap[k] = i + 2;
+    }
+  }
+
+  var toAppend = [];
+  rows.forEach(function(row) {
+    var rowArray = headers.map(function(h) {
+      var v = row[h];
+      return v === undefined || v === null ? '' : v;
+    });
+    var keyVal = String(row[keyField] || '');
+    if (keyVal && existingMap[keyVal]) {
+      sheet.getRange(existingMap[keyVal], 1, 1, headers.length).setValues([rowArray]);
+    } else {
+      toAppend.push(rowArray);
+    }
+  });
+
+  if (toAppend.length > 0) {
+    var startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, toAppend.length, headers.length).setValues(toAppend);
+  }
+  return rows.length;
+}
+
+function deleteRowsFromSheet_(ss, sheetName, keyField, keys) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() <= 1 || !keys || !keys.length) return 0;
+  var headerRow = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var keyColIndex = headerRow.indexOf(keyField);
+  if (keyColIndex < 0) keyColIndex = 0;
+
+  var keySet = {};
+  keys.forEach(function(k) { keySet[String(k)] = true; });
+
+  var values = sheet.getRange(2, keyColIndex + 1, sheet.getLastRow() - 1, 1).getValues();
+  var deleted = 0;
+  for (var i = values.length - 1; i >= 0; i--) {
+    var cellKey = String(values[i][0] || '');
+    if (keySet[cellKey]) {
+      sheet.deleteRow(i + 2);
+      deleted++;
+    }
+  }
+  return deleted;
 }
 
 function doPost(e) {
@@ -50,57 +156,64 @@ function doPost(e) {
   }
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Reservaciones') || ss.insertSheet('Reservaciones');
   var payload = JSON.parse(e.postData.contents || '{}');
-  var rows = payload.rows || [];
+  var action = payload.action || 'upsert_reservations';
 
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow([
-      'ID_Reserva', 'Fecha_Cita', 'Hora_Cita', 'Estado',
-      'Nombre_Investigador', 'Cedula', 'Correo', 'Telefono',
-      'Municipio', 'Parroquia', 'Perfil_Usuario',
-      'Institucion', 'Tema_Consulta', 'Cantidad_Items',
-      'Signaturas_Solicitadas', 'Titulos_Solicitados', 'Fecha_Creacion'
-    ]);
-    sheet.getRange(1, 1, 1, 17).setFontWeight('bold');
-    sheet.setFrozenRows(1);
+  if (action === 'sync_all' && payload.sheets && payload.sheets.length) {
+    var totalRows = 0;
+    payload.sheets.forEach(function(sheetCfg) {
+      totalRows += upsertSheetData_(ss, sheetCfg);
+    });
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        syncedSheets: payload.sheets.length,
+        totalRows: totalRows,
+        message: 'Sincronizadas ' + payload.sheets.length + ' hojas (' + totalRows + ' filas).'
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
   }
 
-  var existingIds = {};
-  var data = sheet.getDataRange().getValues();
-  for (var i = 1; i < data.length; i++) {
-    existingIds[data[i][0]] = i + 1;
+  if (action === 'upsert_sheet' && payload.sheet) {
+    var count = upsertSheetData_(ss, payload.sheet);
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        sheetName: payload.sheet.sheetName,
+        count: count,
+        message: 'Hoja "' + payload.sheet.sheetName + '" actualizada (' + count + ' filas).'
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
   }
 
-  rows.forEach(function(r) {
-    var values = [
-      String(r.ID_Reserva || ''),
-      String(r.Fecha_Cita || ''),
-      String(r.Hora_Cita || ''),
-      String(r.Estado || ''),
-      String(r.Nombre_Investigador || ''),
-      String(r.Cedula || ''),
-      String(r.Correo || ''),
-      String(r.Telefono || ''),
-      String(r.Municipio || ''),
-      String(r.Parroquia || ''),
-      String(r.Perfil_Usuario || ''),
-      String(r.Institucion || ''),
-      String(r.Tema_Consulta || ''),
-      Number(r.Cantidad_Items || 0),
-      String(r.Signaturas_Solicitadas || ''),
-      String(r.Titulos_Solicitados || ''),
-      String(r.Fecha_Creacion || '')
-    ];
-    if (existingIds[r.ID_Reserva]) {
-      sheet.getRange(existingIds[r.ID_Reserva], 1, 1, values.length).setValues([values]);
-    } else {
-      sheet.appendRow(values);
-    }
+  if (action === 'delete_rows' && payload.sheetName) {
+    var deleted = deleteRowsFromSheet_(ss, payload.sheetName, payload.keyField, payload.keys || []);
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        deleted: deleted,
+        message: 'Eliminadas ' + deleted + ' filas de "' + payload.sheetName + '".'
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var legacyHeaders = [
+    'ID_Reserva', 'Fecha_Cita', 'Hora_Cita', 'Estado',
+    'Nombre_Investigador', 'Cedula', 'Correo', 'Telefono',
+    'Municipio', 'Parroquia', 'Perfil_Usuario',
+    'Institucion', 'Tema_Consulta', 'Cantidad_Items',
+    'Signaturas_Solicitadas', 'Titulos_Solicitados', 'Fecha_Creacion'
+  ];
+  var legacyCount = upsertSheetData_(ss, {
+    sheetName: 'Reservaciones',
+    keyField: 'ID_Reserva',
+    headers: legacyHeaders,
+    rows: payload.rows || [],
+    replaceAll: false
   });
 
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, count: rows.length }))
+    .createTextOutput(JSON.stringify({ ok: true, count: legacyCount }))
     .setMimeType(ContentService.MimeType.JSON);
 }`;
 
@@ -711,10 +824,10 @@ export function AdminSystemConfigTab({
           <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
             <div>
               <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
-                Conexión con Google Sheets
+                Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte una hoja de cálculo mediante Google Apps Script para respaldar automáticamente cada reservación.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 8 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Boletín, Personal, Roles y Configuración.
               </p>
             </div>
 
@@ -736,9 +849,17 @@ export function AdminSystemConfigTab({
                   id="sheets-webhook-url"
                   type="url"
                   value={sheetsConfig.webhookUrl}
-                  onChange={(e) =>
-                    onChangeSheetsConfig({ ...sheetsConfig, webhookUrl: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
+                    onChangeSheetsConfig({
+                      ...sheetsConfig,
+                      webhookUrl: nextUrl,
+                      autoSync:
+                        !sheetsConfig.webhookUrl && nextUrl.trim()
+                          ? true
+                          : sheetsConfig.autoSync,
+                    });
+                  }}
                   placeholder="https://script.google.com/macros/s/AKfycb.../exec"
                   className="w-full px-3.5 py-2 text-xs sm:text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                 />
@@ -758,7 +879,7 @@ export function AdminSystemConfigTab({
                   htmlFor="sheets-auto-sync"
                   className="text-xs sm:text-sm text-[#1A1A1A] cursor-pointer"
                 >
-                  Sincronizar automáticamente cada nueva reservación o cambio de estado
+                  Sincronizar automáticamente cada alta, edición o carga masiva en todos los módulos
                 </label>
               </div>
 
@@ -777,8 +898,8 @@ export function AdminSystemConfigTab({
                   className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {syncingSheets
-                    ? 'Sincronizando...'
-                    : 'Sincronizar todas las reservaciones'}
+                    ? 'Sincronizando todas las hojas...'
+                    : 'Sincronizar todas las tablas (8 hojas)'}
                 </button>
               </div>
 
@@ -792,9 +913,14 @@ export function AdminSystemConfigTab({
 
           <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-serif text-lg font-semibold text-[#1A1A1A]">
-                Código Google Apps Script (doGet / doPost)
-              </h3>
+              <div>
+                <h3 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                  Código Google Apps Script (Multi-Hoja)
+                </h3>
+                <p className="mt-0.5 text-[11px] text-[#4A5568]">
+                  Si ya tenía un script anterior, reemplácelo completo y publique una <strong>Nueva versión</strong> en Implementar → Administrar implementaciones.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={async () => {

@@ -1,9 +1,21 @@
 import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
-  mapReservationToSheetRow,
-  postToGoogleSheetsWebhook,
+  buildBlogSheet,
+  buildConfigSheet,
+  buildInventorySheet,
+  buildLoansSheet,
+  buildReservationsSheet,
+  buildRolesSheet,
+  buildStaffSheet,
+  buildUsersSheet,
+  deleteGoogleSheetRows,
+  syncAllTablesToGoogleSheets,
+  syncSheetsBatch,
+  syncSheetUpsert,
   validateGoogleSheetsWebhookUrl,
+  type GoogleSheetSyncPayload,
+  type GoogleSheetTableName,
 } from './googleSheets.ts';
 import {
   createFullAccessPermissions,
@@ -293,6 +305,54 @@ function sanitizeText(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
+async function syncSheetsIfAutoEnabled(
+  store: ArchiveStoreState,
+  sheets: GoogleSheetSyncPayload[]
+): Promise<{ synced: boolean; message: string }> {
+  if (!store.googleSheets.autoSync || !store.googleSheets.webhookUrl) {
+    return {
+      synced: false,
+      message: store.googleSheets.webhookUrl
+        ? 'Sincronización automática desactivada.'
+        : 'Google Sheets no configurado.',
+    };
+  }
+  const result =
+    sheets.length === 1
+      ? await syncSheetUpsert(store.googleSheets.webhookUrl, sheets[0])
+      : await syncSheetsBatch(store.googleSheets.webhookUrl, sheets);
+  store.googleSheets.lastSyncAt = new Date().toISOString();
+  store.googleSheets.lastSyncStatus = result.message;
+  writeStore(store);
+  return { synced: result.ok, message: result.message };
+}
+
+async function deleteSheetRowsIfAutoEnabled(
+  store: ArchiveStoreState,
+  sheetName: GoogleSheetTableName,
+  keyField: string,
+  keys: string[]
+): Promise<{ synced: boolean; message: string }> {
+  if (!store.googleSheets.autoSync || !store.googleSheets.webhookUrl) {
+    return {
+      synced: false,
+      message: store.googleSheets.webhookUrl
+        ? 'Sincronización automática desactivada.'
+        : 'Google Sheets no configurado.',
+    };
+  }
+  const result = await deleteGoogleSheetRows(
+    store.googleSheets.webhookUrl,
+    sheetName,
+    keyField,
+    keys
+  );
+  store.googleSheets.lastSyncAt = new Date().toISOString();
+  store.googleSheets.lastSyncStatus = result.message;
+  writeStore(store);
+  return { synced: result.ok, message: result.message };
+}
+
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
@@ -445,6 +505,7 @@ export function createApiApp(): express.Express {
     let parish = '';
     let userProfile: UserProfileType | undefined;
     let affiliation = '';
+    let createdNewUser: RegisteredUser | null = null;
 
     if (registrationMode === 'registered') {
       const cedulaInput = sanitizeText(body.visitorIdNumber, 40);
@@ -527,6 +588,7 @@ export function createApiApp(): express.Express {
       };
 
       store.registeredUsers = [newUser, ...store.registeredUsers];
+      createdNewUser = newUser;
 
       visitorName = `${firstName} ${lastName}`;
       visitorIdNumber = cedula;
@@ -609,13 +671,22 @@ export function createApiApp(): express.Express {
     };
 
     if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
-      const syncResult = await postToGoogleSheetsWebhook(store.googleSheets.webhookUrl, [
-        mapReservationToSheetRow(newReservation),
-      ]);
+      const sheetsToSync: GoogleSheetSyncPayload[] = [
+        buildReservationsSheet([newReservation]),
+      ];
+      if (createdNewUser) {
+        sheetsToSync.push(buildUsersSheet([createdNewUser]));
+      }
+      const syncResult =
+        sheetsToSync.length === 1
+          ? await syncSheetUpsert(store.googleSheets.webhookUrl, sheetsToSync[0])
+          : await syncSheetsBatch(store.googleSheets.webhookUrl, sheetsToSync);
       newReservation.sheetsSyncStatus = syncResult.ok ? 'Sincronizado' : 'Error';
       if (syncResult.ok) {
         newReservation.sheetsSyncedAt = new Date().toISOString();
       }
+      store.googleSheets.lastSyncAt = new Date().toISOString();
+      store.googleSheets.lastSyncStatus = syncResult.message;
     }
 
     store.reservations = [newReservation, ...store.reservations];
@@ -714,6 +785,7 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    let autoCreatedLoan: ReadingRoomLoan | null = null;
     if (body.status !== undefined) {
       const nextStatus = sanitizeText(body.status, 30) as ReservationStatus;
       const validStatuses: ReservationStatus[] = [
@@ -758,6 +830,7 @@ export function createApiApp(): express.Express {
             createdAt: new Date().toISOString(),
           };
           store.loans = [newLoan, ...store.loans];
+          autoCreatedLoan = newLoan;
         }
       }
     }
@@ -771,17 +844,30 @@ export function createApiApp(): express.Express {
     }
 
     if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
-      const syncResult = await postToGoogleSheetsWebhook(store.googleSheets.webhookUrl, [
-        mapReservationToSheetRow(target),
-      ]);
+      const sheetsToSync: GoogleSheetSyncPayload[] = [
+        buildReservationsSheet([target]),
+      ];
+      if (autoCreatedLoan) {
+        sheetsToSync.push(buildLoansSheet([autoCreatedLoan]));
+      }
+      const syncResult =
+        sheetsToSync.length === 1
+          ? await syncSheetUpsert(store.googleSheets.webhookUrl, sheetsToSync[0])
+          : await syncSheetsBatch(store.googleSheets.webhookUrl, sheetsToSync);
       target.sheetsSyncStatus = syncResult.ok ? 'Sincronizado' : 'Error';
       if (syncResult.ok) {
         target.sheetsSyncedAt = new Date().toISOString();
       }
+      store.googleSheets.lastSyncAt = new Date().toISOString();
+      store.googleSheets.lastSyncStatus = syncResult.message;
     }
 
     writeStore(store);
-    res.json({ reservation: target, loans: store.loans });
+    res.json({
+      reservation: target,
+      loans: store.loans,
+      googleSheets: store.googleSheets,
+    });
   });
 
   // Admin: Create loan linked to an existing reservation OR directly from Inventory QR scan
@@ -789,7 +875,7 @@ export function createApiApp(): express.Express {
     '/api/admin/loans',
     requireAdminAuth,
     requirePermission('loans', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const body = req.body as Record<string, unknown>;
     const reservationId = sanitizeText(body.reservationId, 100);
@@ -896,7 +982,17 @@ export function createApiApp(): express.Express {
       store.loans = [loan, ...store.loans];
       writeStore(store);
 
-      res.status(201).json({ loan, reservation });
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildLoansSheet([loan]),
+        buildReservationsSheet([reservation]),
+      ]);
+
+      res.status(201).json({
+        loan,
+        reservation,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
       return;
     }
 
@@ -942,7 +1038,9 @@ export function createApiApp(): express.Express {
     store.loans = [loan, ...store.loans];
     writeStore(store);
 
-    res.status(201).json({ loan });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [buildLoansSheet([loan])]);
+
+    res.status(201).json({ loan, googleSheets: store.googleSheets, sheetsSync });
   });
 
   // Admin: Update loan status, item-level delivery/return, or conservation notes
@@ -950,7 +1048,7 @@ export function createApiApp(): express.Express {
     '/api/admin/loans/:id',
     requireAdminAuth,
     requirePermission('loans', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
@@ -1032,7 +1130,18 @@ export function createApiApp(): express.Express {
     }
 
     writeStore(store);
-    res.json({ loan, reservation: linkedReservation });
+    const sheetsToSync: GoogleSheetSyncPayload[] = [buildLoansSheet([loan])];
+    if (linkedReservation) {
+      sheetsToSync.push(buildReservationsSheet([linkedReservation]));
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
+
+    res.json({
+      loan,
+      reservation: linkedReservation,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   // Admin: Update Calendly-style availability configuration
@@ -1040,7 +1149,7 @@ export function createApiApp(): express.Express {
     '/api/admin/availability',
     requireAdminAuth,
     requirePermission('config', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const body = req.body as Partial<AvailabilityConfig>;
 
@@ -1085,7 +1194,14 @@ export function createApiApp(): express.Express {
     };
 
     writeStore(store);
-    res.json({ availability: store.availability });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildConfigSheet(store.systemConfig, store.availability),
+    ]);
+    res.json({
+      availability: store.availability,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   // Admin: Save Google Sheets Webhook settings
@@ -1097,7 +1213,8 @@ export function createApiApp(): express.Express {
     const store = readStore();
     const body = req.body as Record<string, unknown>;
     const rawUrl = sanitizeText(body.webhookUrl, 300);
-    const autoSync = Boolean(body.autoSync);
+    const autoSync =
+      body.autoSync !== undefined ? Boolean(body.autoSync) : Boolean(rawUrl);
 
     const validation = validateGoogleSheetsWebhookUrl(rawUrl);
     if (!validation.valid) {
@@ -1115,7 +1232,7 @@ export function createApiApp(): express.Express {
     res.json({ googleSheets: store.googleSheets });
   });
 
-  // Admin: Trigger full sync to Google Sheets webhook
+  // Admin: Trigger full sync of all 8 backend tables to Google Sheets webhook
   app.post(
     '/api/admin/sheets/sync',
     requireAdminAuth,
@@ -1129,12 +1246,16 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const rows = store.reservations.map(mapReservationToSheetRow);
-    const result = await postToGoogleSheetsWebhook(store.googleSheets.webhookUrl, rows);
+    const result = await syncAllTablesToGoogleSheets(
+      store.googleSheets.webhookUrl,
+      store
+    );
 
     const now = new Date().toISOString();
     store.googleSheets.lastSyncAt = now;
-    store.googleSheets.lastSyncStatus = result.message;
+    store.googleSheets.lastSyncStatus = result.ok
+      ? `Todas las hojas sincronizadas (${result.sheetCount} hojas, ${result.totalRows} filas).`
+      : result.message;
 
     store.reservations = store.reservations.map((r) => ({
       ...r,
@@ -1150,8 +1271,9 @@ export function createApiApp(): express.Express {
     }
 
     res.json({
-      message: result.message,
-      syncedCount: rows.length,
+      message: `Sincronización completa: ${result.sheetCount} hojas creadas/actualizadas`,
+      syncedCount: result.totalRows,
+      syncedSheets: result.sheetCount,
       googleSheets: store.googleSheets,
       reservations: store.reservations,
     });
@@ -1162,7 +1284,7 @@ export function createApiApp(): express.Express {
     '/api/admin/system-config',
     requireAdminAuth,
     requirePermission('config', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const body = req.body as Partial<SystemGeneralConfig>;
 
@@ -1210,7 +1332,14 @@ export function createApiApp(): express.Express {
 
     store.systemConfig = nextConfig;
     writeStore(store);
-    res.json({ systemConfig: store.systemConfig });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildConfigSheet(store.systemConfig, store.availability),
+    ]);
+    res.json({
+      systemConfig: store.systemConfig,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   // Admin: Blog (Boletín) CRUD
@@ -1218,7 +1347,7 @@ export function createApiApp(): express.Express {
     '/api/admin/blog',
     requireAdminAuth,
     requirePermission('blog', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const body = req.body as Record<string, unknown>;
 
@@ -1366,14 +1495,22 @@ export function createApiApp(): express.Express {
 
     store.blogPosts = [newPost, ...store.blogPosts];
     writeStore(store);
-    res.status(201).json({ post: newPost, blogPosts: store.blogPosts });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildBlogSheet(isFeatured ? store.blogPosts : [newPost], isFeatured),
+    ]);
+    res.status(201).json({
+      post: newPost,
+      blogPosts: store.blogPosts,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   app.put(
     '/api/admin/blog/:id',
     requireAdminAuth,
     requirePermission('blog', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
@@ -1488,14 +1625,22 @@ export function createApiApp(): express.Express {
 
     store.blogPosts[idx] = updated;
     writeStore(store);
-    res.json({ post: updated, blogPosts: store.blogPosts });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildBlogSheet(isFeatured ? store.blogPosts : [updated], isFeatured),
+    ]);
+    res.json({
+      post: updated,
+      blogPosts: store.blogPosts,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   app.delete(
     '/api/admin/blog/:id',
     requireAdminAuth,
     requirePermission('blog', 'exportDelete'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const id = sanitizeText(req.params.id, 100);
     const next = store.blogPosts.filter((p) => p.id !== id);
@@ -1505,15 +1650,25 @@ export function createApiApp(): express.Express {
     }
     store.blogPosts = next;
     writeStore(store);
-    res.json({ blogPosts: store.blogPosts });
+    const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+      store,
+      'Boletin',
+      'ID_Articulo',
+      [id]
+    );
+    res.json({
+      blogPosts: store.blogPosts,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
-  // Admin: Inventory Database Bulk Import (Google Sheets / CSV)
+  // Admin: Inventory Database Bulk Import (Google Sheets / CSV / XLSX)
   app.post(
     '/api/admin/inventory/bulk',
     requireAdminAuth,
     requirePermission('inventory', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const authReq = req as AuthenticatedRequest;
       const body = (req.body ?? {}) as {
@@ -1546,6 +1701,7 @@ export function createApiApp(): express.Express {
       });
 
       const createdRecords: InventoryRecord[] = [];
+      const updatedRecords: InventoryRecord[] = [];
       let updatedCount = 0;
       let skippedCount = 0;
       const rowErrors: string[] = [];
@@ -1643,6 +1799,7 @@ export function createApiApp(): express.Express {
           };
           updatedRecord.qrPayload = buildInventoryQrPayload(updatedRecord);
           nextInventory[existingIndex] = updatedRecord;
+          updatedRecords.push(updatedRecord);
           updatedCount += 1;
           continue;
         }
@@ -1690,12 +1847,22 @@ export function createApiApp(): express.Express {
       store.inventory = [...createdRecords.reverse(), ...nextInventory];
       writeStore(store);
 
+      const changedRecords = [...createdRecords, ...updatedRecords];
+      const sheetsSync =
+        changedRecords.length > 0
+          ? await syncSheetsIfAutoEnabled(store, [
+              buildInventorySheet(changedRecords),
+            ])
+          : { synced: false, message: 'Sin registros nuevos o actualizados para sincronizar.' };
+
       res.status(201).json({
         createdCount: createdRecords.length,
         updatedCount,
         skippedCount,
         errors: rowErrors.slice(0, 20),
         inventory: store.inventory,
+        googleSheets: store.googleSheets,
+        sheetsSync,
       });
     }
   );
@@ -1705,7 +1872,7 @@ export function createApiApp(): express.Express {
     '/api/admin/inventory',
     requireAdminAuth,
     requirePermission('inventory', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const authReq = req as AuthenticatedRequest;
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -1801,7 +1968,15 @@ export function createApiApp(): express.Express {
 
       store.inventory = [newRecord, ...store.inventory];
       writeStore(store);
-      res.status(201).json({ record: newRecord, inventory: store.inventory });
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildInventorySheet([newRecord]),
+      ]);
+      res.status(201).json({
+        record: newRecord,
+        inventory: store.inventory,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
     }
   );
 
@@ -1809,7 +1984,7 @@ export function createApiApp(): express.Express {
     '/api/admin/inventory/:id',
     requireAdminAuth,
     requirePermission('inventory', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const id = sanitizeText(req.params.id, 100);
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -1944,7 +2119,15 @@ export function createApiApp(): express.Express {
 
       store.inventory[idx] = updated;
       writeStore(store);
-      res.json({ record: updated, inventory: store.inventory });
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildInventorySheet([updated]),
+      ]);
+      res.json({
+        record: updated,
+        inventory: store.inventory,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
     }
   );
 
@@ -1952,17 +2135,27 @@ export function createApiApp(): express.Express {
     '/api/admin/inventory/:id',
     requireAdminAuth,
     requirePermission('inventory', 'exportDelete'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const id = sanitizeText(req.params.id, 100);
-      const next = store.inventory.filter((item) => item.id !== id);
-      if (next.length === store.inventory.length) {
+      const target = store.inventory.find((item) => item.id === id);
+      if (!target) {
         res.status(404).json({ error: 'Registro de inventario no encontrado.' });
         return;
       }
-      store.inventory = next;
+      store.inventory = store.inventory.filter((item) => item.id !== id);
       writeStore(store);
-      res.json({ inventory: store.inventory });
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Inventario',
+        'ID_Registro',
+        [target.registroId]
+      );
+      res.json({
+        inventory: store.inventory,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
     }
   );
 
@@ -1971,7 +2164,7 @@ export function createApiApp(): express.Express {
     '/api/admin/users',
     requireAdminAuth,
     requirePermission('users', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const body = req.body as Record<string, unknown>;
     const cedula = sanitizeText(body.cedula, 40);
@@ -2012,14 +2205,22 @@ export function createApiApp(): express.Express {
 
     store.registeredUsers = [newUser, ...store.registeredUsers];
     writeStore(store);
-    res.status(201).json({ user: newUser, registeredUsers: store.registeredUsers });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildUsersSheet([newUser]),
+    ]);
+    res.status(201).json({
+      user: newUser,
+      registeredUsers: store.registeredUsers,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   app.patch(
     '/api/admin/users/:id',
     requireAdminAuth,
     requirePermission('users', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
     const store = readStore();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
@@ -2063,7 +2264,15 @@ export function createApiApp(): express.Express {
     }
 
     writeStore(store);
-    res.json({ user, registeredUsers: store.registeredUsers });
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildUsersSheet([user]),
+    ]);
+    res.json({
+      user,
+      registeredUsers: store.registeredUsers,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
   // Admin: Role Permissions Matrix
@@ -2071,7 +2280,7 @@ export function createApiApp(): express.Express {
     '/api/admin/roles',
     requireAdminAuth,
     requirePermission('users', 'approveManage'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const body = req.body as { roles?: unknown[] };
       if (!Array.isArray(body.roles) || body.roles.length === 0) {
@@ -2121,7 +2330,15 @@ export function createApiApp(): express.Express {
 
       store.roles = sanitizedRoles;
       writeStore(store);
-      res.json({ roles: store.roles });
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildRolesSheet(store.roles, true),
+        buildStaffSheet(store.staffAccounts, store.roles, true),
+      ]);
+      res.json({
+        roles: store.roles,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
     }
   );
 
@@ -2130,7 +2347,7 @@ export function createApiApp(): express.Express {
     '/api/admin/staff',
     requireAdminAuth,
     requirePermission('users', 'createEdit'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const body = req.body as Record<string, unknown>;
       const fullName = sanitizeText(body.fullName, 120);
@@ -2183,9 +2400,14 @@ export function createApiApp(): express.Express {
 
       store.staffAccounts = [...store.staffAccounts, staff];
       writeStore(store);
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildStaffSheet([staff], store.roles),
+      ]);
       res.status(201).json({
         staff: sanitizeStaffForClient(staff),
         staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+        googleSheets: store.googleSheets,
+        sheetsSync,
       });
     }
   );
@@ -2194,7 +2416,7 @@ export function createApiApp(): express.Express {
     '/api/admin/staff/:id',
     requireAdminAuth,
     requirePermission('users', 'approveManage'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const id = sanitizeText(req.params.id, 100);
       const body = req.body as Record<string, unknown>;
@@ -2240,9 +2462,14 @@ export function createApiApp(): express.Express {
       }
 
       writeStore(store);
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildStaffSheet([target], store.roles),
+      ]);
       res.json({
         staff: sanitizeStaffForClient(target),
         staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+        googleSheets: store.googleSheets,
+        sheetsSync,
       });
     }
   );
@@ -2251,7 +2478,7 @@ export function createApiApp(): express.Express {
     '/api/admin/staff/:id',
     requireAdminAuth,
     requirePermission('users', 'exportDelete'),
-    (req, res) => {
+    async (req, res) => {
       const store = readStore();
       const id = sanitizeText(req.params.id, 100);
       const target = store.staffAccounts.find((s) => s.id === id);
@@ -2278,8 +2505,16 @@ export function createApiApp(): express.Express {
 
       store.staffAccounts = store.staffAccounts.filter((s) => s.id !== id);
       writeStore(store);
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Personal',
+        'ID_Personal',
+        [id]
+      );
       res.json({
         staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+        googleSheets: store.googleSheets,
+        sheetsSync,
       });
     }
   );

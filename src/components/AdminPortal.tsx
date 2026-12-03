@@ -566,6 +566,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       const data = (await res.json()) as {
         record?: InventoryRecord;
         inventory?: InventoryRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        sheetsSync?: { synced: boolean; message: string };
         error?: string;
       };
       if (!res.ok || !data.inventory) {
@@ -573,8 +575,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return null;
       }
       setInventory(data.inventory);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      const sheetNote = data.sheetsSync?.synced
+        ? ' y respaldado en Google Sheets.'
+        : data.sheetsSync && sheetsConfig.autoSync && sheetsConfig.webhookUrl
+          ? ` (Aviso Google Sheets: ${data.sheetsSync.message}).`
+          : '.';
       setStatusFeedback(
-        `Registro «${data.record?.registroId ?? ''} — ${data.record?.title ?? ''}» incorporado al inventario con código QR generado.`
+        `Registro «${data.record?.registroId ?? ''} — ${data.record?.title ?? ''}» incorporado al inventario con código QR generado${sheetNote}`
       );
       return data.record ?? null;
     } catch {
@@ -609,6 +617,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         skippedCount?: number;
         errors?: string[];
         inventory?: InventoryRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        sheetsSync?: { synced: boolean; message: string };
         error?: string;
       };
       if (!res.ok || !data.inventory) {
@@ -616,14 +626,20 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return null;
       }
       setInventory(data.inventory);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
       const summary: BulkImportSummary = {
         createdCount: data.createdCount ?? 0,
         updatedCount: data.updatedCount ?? 0,
         skippedCount: data.skippedCount ?? 0,
         errors: data.errors ?? [],
       };
+      const sheetNote = data.sheetsSync?.synced
+        ? ' y sincronizado en Google Sheets'
+        : data.sheetsSync && sheetsConfig.autoSync && sheetsConfig.webhookUrl
+          ? ` — Aviso Google Sheets: ${data.sheetsSync.message}`
+          : '';
       setStatusFeedback(
-        `Carga masiva completada: ${summary.createdCount} registros creados, ${summary.updatedCount} actualizados y ${summary.skippedCount} omitidos (con códigos QR generados).`
+        `Carga masiva completada: ${summary.createdCount} registros creados, ${summary.updatedCount} actualizados y ${summary.skippedCount} omitidos (con códigos QR generados${sheetNote}).`
       );
       return summary;
     } catch {
@@ -655,6 +671,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       const data = (await res.json()) as {
         record?: InventoryRecord;
         inventory?: InventoryRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        sheetsSync?: { synced: boolean; message: string };
         error?: string;
       };
       if (!res.ok || !data.inventory) {
@@ -662,8 +680,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return false;
       }
       setInventory(data.inventory);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      const sheetNote = data.sheetsSync?.synced
+        ? ' y actualizada en Google Sheets.'
+        : '.';
       setStatusFeedback(
-        `Ficha «${data.record?.registroId ?? ''}» actualizada en la base de datos.`
+        `Ficha «${data.record?.registroId ?? ''}» actualizada en la base de datos${sheetNote}`
       );
       return true;
     } catch {
@@ -1034,6 +1056,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       const data = (await res.json()) as {
         message?: string;
         syncedCount?: number;
+        syncedSheets?: number;
         googleSheets?: GoogleSheetsConfig;
         reservations?: ReadingRoomReservation[];
         error?: string;
@@ -1046,7 +1069,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
       if (data.reservations) setReservations(data.reservations);
       setStatusFeedback(
-        `${data.message || 'Sincronización completada'} (${data.syncedCount ?? 0} registros).`
+        `${data.message || 'Sincronización completada'} (${data.syncedCount ?? 0} filas totales).`
       );
     } catch {
       setStatusError('No fue posible contactar el webhook de Google Sheets.');
