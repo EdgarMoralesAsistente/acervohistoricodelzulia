@@ -807,6 +807,9 @@ export function createApiApp(): express.Express {
         );
         if (!hasOpenLoan) {
           const nowTime = new Date().toTimeString().slice(0, 5);
+          const matchingSlot = store.availability.timeSlots.find(
+            (s) => s.time === target.timeSlot
+          );
           const newLoan: ReadingRoomLoan = {
             id: `loan-${crypto.randomUUID()}`,
             loanCode: `PRE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -821,7 +824,7 @@ export function createApiApp(): express.Express {
             visitorEmail: target.visitorEmail,
             status: 'Activo en sala',
             checkedOutAt: nowTime,
-            dueTime: '15:30',
+            dueTime: matchingSlot?.endTime || '15:30',
             notes: `Préstamo iniciado automáticamente desde check-in de reservación ${target.reservationCode}.`,
             items: target.items.map((item) => ({
               ...item,
@@ -1166,14 +1169,23 @@ export function createApiApp(): express.Express {
 
     const timeSlots = Array.isArray(body.timeSlots)
       ? body.timeSlots
-          .map((slot) => ({
-            id: sanitizeText(slot.id, 40) || `slot-${crypto.randomUUID().slice(0, 6)}`,
-            time: sanitizeText(slot.time, 5),
-            label: sanitizeText(slot.label, 30),
-            enabled: Boolean(slot.enabled),
-            capacity: Math.max(1, Math.min(30, Number(slot.capacity) || 1)),
-          }))
+          .map((slot) => {
+            const start = sanitizeText(slot.time, 5);
+            const rawEnd = sanitizeText(slot.endTime, 5);
+            const endTime =
+              /^\d{2}:\d{2}$/.test(rawEnd) && rawEnd > start ? rawEnd : undefined;
+            const label = sanitizeText(slot.label, 60);
+            return {
+              id: sanitizeText(slot.id, 40) || `slot-${crypto.randomUUID().slice(0, 6)}`,
+              time: start,
+              endTime,
+              label: label || (endTime ? `${start} – ${endTime}` : start),
+              enabled: Boolean(slot.enabled),
+              capacity: Math.max(1, Math.min(30, Number(slot.capacity) || 1)),
+            };
+          })
           .filter((slot) => /^\d{2}:\d{2}$/.test(slot.time))
+          .sort((a, b) => a.time.localeCompare(b.time))
       : store.availability.timeSlots;
 
     const blockedDates = Array.isArray(body.blockedDates)

@@ -504,7 +504,7 @@ export function buildConfigSheet(
       availability.timeSlots
         .map(
           (s) =>
-            `${s.time} (${s.label}, cupos: ${s.capacity}, ${s.enabled ? 'Activo' : 'Inactivo'})`
+            `${s.time}${s.endTime ? `–${s.endTime}` : ''} (${s.label}, cupos: ${s.capacity}, ${s.enabled ? 'Activo' : 'Inactivo'})`
         )
         .join(' | '),
     ],

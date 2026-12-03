@@ -109,6 +109,15 @@ function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function formatSlot12h(hhmm: string): string {
+  if (!/^\d{2}:\d{2}$/.test(hhmm)) return hhmm;
+  const [hStr, mStr] = hhmm.split(':');
+  const h24 = Number(hStr);
+  const suffix = h24 >= 12 ? 'p. m.' : 'a. m.';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${mStr} ${suffix}`;
+}
+
 export function ReservationModal({
   isOpen,
   basketItems,
@@ -498,9 +507,16 @@ export function ReservationModal({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-[#4A5568]">Hora de ingreso</dt>
+                  <dt className="text-[#4A5568]">Horario del turno</dt>
                   <dd className="font-mono tabular-nums text-[#1A1A1A]">
-                    {confirmedReservation.timeSlot} h
+                    {(() => {
+                      const matchedSlot = selectedDayData?.slots.find(
+                        (s) => s.time === confirmedReservation.timeSlot
+                      );
+                      return matchedSlot?.endTime
+                        ? `${formatSlot12h(confirmedReservation.timeSlot)} – ${formatSlot12h(matchedSlot.endTime)}`
+                        : `${confirmedReservation.timeSlot} h`;
+                    })()}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
@@ -744,19 +760,43 @@ export function ReservationModal({
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      <p className="text-xs text-[#4A5568] font-mono tabular-nums">
-                        Fecha: {selectedDate}
-                      </p>
+                      {(() => {
+                        const sorted = [...selectedDayData.slots].sort((a, b) =>
+                          a.time.localeCompare(b.time)
+                        );
+                        const firstStart = sorted[0]?.time;
+                        const lastEnd = sorted.reduce<string>((latest, s) => {
+                          const c = s.endTime || s.time;
+                          return !latest || c > latest ? c : latest;
+                        }, '');
+                        return (
+                          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded px-2.5 py-1.5 space-y-0.5">
+                            <p className="text-[11px] text-[#4A5568] font-mono tabular-nums">
+                              Fecha: {selectedDate}
+                            </p>
+                            {firstStart && lastEnd && (
+                              <p className="text-[11px] font-medium text-[#0F2C59]">
+                                Horario de servicio: {formatSlot12h(firstStart)} –{' '}
+                                {formatSlot12h(lastEnd)}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <div className="space-y-1.5">
                         {selectedDayData.slots.map((slot) => {
                           const active = selectedTime === slot.time;
+                          const displayRange =
+                            slot.endTime && !slot.label.includes('–') && !slot.label.includes('-')
+                              ? `${slot.label} – ${formatSlot12h(slot.endTime)}`
+                              : slot.label;
                           return (
                             <button
                               key={slot.time}
                               type="button"
                               disabled={!slot.available}
                               onClick={() => setSelectedTime(slot.time)}
-                              className={`w-full px-3 py-2 rounded-md border text-left flex items-center justify-between text-xs transition-colors ${
+                              className={`w-full px-3 py-2 rounded-md border text-left flex items-center justify-between gap-2 text-xs transition-colors ${
                                 active
                                   ? 'bg-[#0F2C59] text-white border-[#0F2C59] cursor-pointer'
                                   : slot.available
@@ -765,10 +805,10 @@ export function ReservationModal({
                               }`}
                             >
                               <span className="font-mono tabular-nums font-medium">
-                                {slot.label}
+                                {displayRange}
                               </span>
                               <span
-                                className={`text-[11px] font-mono tabular-nums ${
+                                className={`text-[11px] font-mono tabular-nums shrink-0 ${
                                   active ? 'text-[#E6C98F]' : 'text-[#4A5568]'
                                 }`}
                               >

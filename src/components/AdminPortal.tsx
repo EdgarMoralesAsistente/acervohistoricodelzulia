@@ -1490,6 +1490,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               inventory={inventory}
               registeredUsers={registeredUsers}
               staffAccounts={staffAccounts}
+              availability={availability}
               selectedLoanId={selectedLoanId}
               onSelectLoanId={setSelectedLoanId}
               onCreateLoan={handleCreateLoan}

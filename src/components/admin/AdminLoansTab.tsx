@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AvailabilityConfig,
   InventoryRecord,
   LoanItemConditionStatus,
   LoanItemRecord,
@@ -32,6 +33,7 @@ interface AdminLoansTabProps {
   inventory: InventoryRecord[];
   registeredUsers: RegisteredUser[];
   staffAccounts: StaffAccount[];
+  availability?: AvailabilityConfig | null;
   selectedLoanId: string;
   onSelectLoanId: (id: string) => void;
   onCreateLoan: (payload: {
@@ -96,6 +98,7 @@ export function AdminLoansTab({
   inventory,
   registeredUsers,
   staffAccounts,
+  availability,
   selectedLoanId,
   onSelectLoanId,
   onCreateLoan,
@@ -189,9 +192,26 @@ export function AdminLoansTab({
     );
   }, [lastScannedBook, eligibleReservations]);
 
+  const serviceWindow = useMemo(() => {
+    const enabled = (availability?.timeSlots ?? [])
+      .filter((s) => s.enabled)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    if (enabled.length === 0) return null;
+    const start = enabled[0].time;
+    const end = enabled.reduce<string>((latest, slot) => {
+      const c = slot.endTime || slot.time;
+      return !latest || c > latest ? c : latest;
+    }, '');
+    return { start, end };
+  }, [availability]);
+
   const resetModal = () => {
+    const defaultRes = eligibleReservations[0];
+    const matchedSlot = defaultRes
+      ? availability?.timeSlots.find((s) => s.time === defaultRes.timeSlot)
+      : undefined;
     setLoanMode(eligibleReservations.length > 0 ? 'reservation' : 'direct');
-    setNewResId(eligibleReservations[0]?.id ?? '');
+    setNewResId(defaultRes?.id ?? '');
     setVisitorCedulaSearch('');
     setVisitorName('');
     setVisitorIdNumber('');
@@ -201,6 +221,7 @@ export function AdminLoansTab({
     setQrFeedback('');
     setQrError('');
     setQuickInventoryId('');
+    setNewDueTime(matchedSlot?.endTime || serviceWindow?.end || '15:00');
     setNewNotes('');
     setModalError('');
     setDeliverNow(true);
@@ -908,7 +929,17 @@ export function AdminLoansTab({
                       <>
                         <select
                           value={newResId || eligibleReservations[0]?.id}
-                          onChange={(e) => setNewResId(e.target.value)}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setNewResId(nextId);
+                            const resObj = eligibleReservations.find((r) => r.id === nextId);
+                            const matchedSlot = resObj
+                              ? availability?.timeSlots.find((s) => s.time === resObj.timeSlot)
+                              : undefined;
+                            if (matchedSlot?.endTime) {
+                              setNewDueTime(matchedSlot.endTime);
+                            }
+                          }}
                           className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded"
                         >
                           {eligibleReservations.map((r) => (
@@ -1038,6 +1069,11 @@ export function AdminLoansTab({
                     onChange={(e) => setNewDueTime(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded"
                   />
+                  {serviceWindow && (
+                    <p className="mt-1 text-[10px] text-[#4A5568] font-mono">
+                      Servicio en sala: {serviceWindow.start} – {serviceWindow.end} h
+                    </p>
+                  )}
                 </div>
               </div>
 

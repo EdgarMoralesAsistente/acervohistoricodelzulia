@@ -88,10 +88,10 @@ const DEFAULT_AVAILABILITY: AvailabilityConfig = {
   maxItemsPerReservation: 5,
   advanceBookingDays: 45,
   timeSlots: [
-    { id: 'slot-0830', time: '08:30', label: '08:30 a. m.', enabled: true, capacity: 4 },
-    { id: 'slot-1030', time: '10:30', label: '10:30 a. m.', enabled: true, capacity: 4 },
-    { id: 'slot-1330', time: '13:30', label: '01:30 p. m.', enabled: true, capacity: 4 },
-    { id: 'slot-1430', time: '14:30', label: '02:30 p. m.', enabled: false, capacity: 3 },
+    { id: 'slot-0830', time: '08:30', endTime: '10:30', label: '08:30 a. m. – 10:30 a. m.', enabled: true, capacity: 4 },
+    { id: 'slot-1030', time: '10:30', endTime: '12:30', label: '10:30 a. m. – 12:30 p. m.', enabled: true, capacity: 4 },
+    { id: 'slot-1330', time: '13:30', endTime: '15:00', label: '01:30 p. m. – 03:00 p. m.', enabled: true, capacity: 4 },
+    { id: 'slot-1430', time: '14:30', endTime: '16:00', label: '02:30 p. m. – 04:00 p. m.', enabled: false, capacity: 3 },
   ],
   blockedDates: [
     {
@@ -570,6 +570,7 @@ export function computeDayAvailability(
       const remaining = Math.max(0, slot.capacity - booked);
       return {
         time: slot.time,
+        endTime: slot.endTime,
         label: slot.label,
         capacity: slot.capacity,
         booked,

@@ -105,6 +105,7 @@ export interface ReadingRoomLoan {
 export interface TimeSlotConfig {
   id: string;
   time: string;
+  endTime?: string;
   label: string;
   enabled: boolean;
   capacity: number;
@@ -301,6 +302,7 @@ export interface ArchiveStoreState {
 
 export interface SlotAvailability {
   time: string;
+  endTime?: string;
   label: string;
   capacity: number;
   booked: number;
