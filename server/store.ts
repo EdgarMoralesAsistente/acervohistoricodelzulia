@@ -3,11 +3,13 @@ import path from 'node:path';
 import {
   parseAvailabilityFromConfigRows,
   parseBlogSheetRows,
+  parseCampaignsSheetRows,
   parseInventorySheetRows,
   parseLoansSheetRows,
   parseReservationsSheetRows,
   parseRolesSheetRows,
   parseStaffSheetRows,
+  parseSubscribersSheetRows,
   parseSystemConfigFromConfigRows,
   parseUsersSheetRows,
   readAllSheetsFromGoogleSheets,
@@ -385,6 +387,8 @@ function createInitialStore(): ArchiveStoreState {
       };
     })(),
     blogPosts: createSeedBlogPosts(),
+    newsletterSubscribers: [],
+    newsletterCampaigns: [],
     roles: createSeedRoles(),
     staffAccounts: createSeedStaffAccounts(),
     adminCredential: null,
@@ -504,6 +508,12 @@ export function readStore(): ArchiveStoreState {
           Array.isArray(parsed.blogPosts) && parsed.blogPosts.length > 0
             ? parsed.blogPosts
             : createSeedBlogPosts(),
+        newsletterSubscribers: Array.isArray(parsed.newsletterSubscribers)
+          ? parsed.newsletterSubscribers
+          : [],
+        newsletterCampaigns: Array.isArray(parsed.newsletterCampaigns)
+          ? parsed.newsletterCampaigns
+          : [],
         roles:
           Array.isArray(parsed.roles) && parsed.roles.length > 0
             ? parsed.roles
@@ -731,6 +741,48 @@ export async function ensureStoreHydratedFromSheets(
             }
             store.blogPosts = Array.from(byId.values()).sort((a, b) =>
               (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Suscriptores) && sheets.Suscriptores.length > 0) {
+        const parsedSubs = parseSubscribersSheetRows(sheets.Suscriptores);
+        if (parsedSubs.length > 0) {
+          if (force || isVercel) {
+            store.newsletterSubscribers = parsedSubs;
+          } else {
+            const byEmail = new Map(
+              store.newsletterSubscribers.map((s) => [s.email.toLowerCase(), s])
+            );
+            for (const ss of parsedSubs) {
+              if (!byEmail.has(ss.email.toLowerCase())) {
+                byEmail.set(ss.email.toLowerCase(), ss);
+              }
+            }
+            store.newsletterSubscribers = Array.from(byEmail.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Campanas) && sheets.Campanas.length > 0) {
+        const parsedCampaigns = parseCampaignsSheetRows(sheets.Campanas);
+        if (parsedCampaigns.length > 0) {
+          if (force || isVercel) {
+            store.newsletterCampaigns = parsedCampaigns;
+          } else {
+            const byId = new Map(store.newsletterCampaigns.map((c) => [c.id, c]));
+            for (const sc of parsedCampaigns) {
+              if (!byId.has(sc.id)) {
+                byId.set(sc.id, sc);
+              }
+            }
+            store.newsletterCampaigns = Array.from(byId.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
             );
           }
           changed = true;

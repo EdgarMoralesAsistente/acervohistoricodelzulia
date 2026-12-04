@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { CalendarCheck, Check, Plus, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect } from 'react';
+import { CalendarCheck, Check, Plus, X } from 'lucide-react';
 import type { ArchivalDocument, FeaturedPiece } from '../types/archive';
 import { ArchivalImage } from './ArchivalImage';
 
@@ -22,11 +22,6 @@ export function DocumentModal({
   onToggleInBasket,
   onRequestConsultation,
 }: DocumentModalProps) {
-  const [zoomed, setZoomed] = useState(false);
-
-  useEffect(() => {
-    setZoomed(false);
-  }, [record]);
 
   useEffect(() => {
     if (!record) return;
@@ -91,40 +86,17 @@ export function DocumentModal({
         <div className="p-6 space-y-6">
           {imageUrl && (
             <div className="bg-[#F1F0EC] border border-[#E2E8F0] rounded-md overflow-hidden">
-              <div className="px-3.5 py-2 border-b border-[#E2E8F0] flex items-center justify-between bg-white">
+              <div className="px-3.5 py-2 border-b border-[#E2E8F0] bg-white">
                 <span className="text-xs text-[#4A5568]">Registro visual de referencia</span>
-                <button
-                  type="button"
-                  onClick={() => setZoomed((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] cursor-pointer"
-                >
-                  {zoomed ? (
-                    <>
-                      <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Vista normal</span>
-                    </>
-                  ) : (
-                    <>
-                      <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Ampliar detalle</span>
-                    </>
-                  )}
-                </button>
               </div>
-              <div className="overflow-auto max-h-[340px]">
-                <div
-                  className={`transition-transform duration-300 origin-center ${
-                    zoomed ? 'scale-150 cursor-zoom-out' : 'scale-100'
-                  }`}
-                  onClick={() => setZoomed((prev) => !prev)}
-                >
-                  <ArchivalImage
-                    src={imageUrl}
-                    alt={isFeatured ? record.data.imageAlt : title}
-                    fallbackLabel={title}
-                    aspectClassName="aspect-[16/10]"
-                  />
-                </div>
+              <div className="p-3 flex items-center justify-center bg-[#F1F0EC]">
+                <ArchivalImage
+                  src={imageUrl}
+                  alt={isFeatured ? record.data.imageAlt : title}
+                  fallbackLabel={title}
+                  aspectClassName="aspect-[16/10]"
+                  fit="contain"
+                />
               </div>
             </div>
           )}

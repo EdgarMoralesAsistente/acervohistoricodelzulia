@@ -41,6 +41,8 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Prestamos',
   'Usuarios',
   'Boletin',
+  'Suscriptores',
+  'Campanas',
   'Personal',
   'Roles',
   'Configuracion'
@@ -102,6 +104,7 @@ function doGet(e) {
     .createTextOutput(JSON.stringify({
       ok: true,
       readSupported: true,
+      mailSupported: true,
       service: 'Webhook Acervo Histórico del Estado Zulia activo',
       sheets: ALL_SHEETS
     }))
@@ -257,6 +260,47 @@ function doPost(e) {
         ok: true,
         deleted: deleted,
         message: 'Eliminadas ' + deleted + ' filas de "' + payload.sheetName + '".'
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (action === 'send_newsletter') {
+    var recipients = payload.recipients || [];
+    var subject = String(payload.subject || 'Boletín Acervo Histórico del Estado Zulia');
+    var htmlBody = String(payload.htmlBody || '');
+    var textBody = String(payload.textBody || '');
+    var senderName = String(payload.senderName || 'Acervo Histórico del Estado Zulia');
+    var sentCount = 0;
+    var failedCount = 0;
+    var lastError = '';
+
+    recipients.forEach(function(rec) {
+      var email = rec && rec.email ? String(rec.email).trim() : '';
+      if (!email) return;
+      try {
+        MailApp.sendEmail({
+          to: email,
+          subject: subject,
+          body: textBody || subject,
+          htmlBody: htmlBody || undefined,
+          name: senderName
+        });
+        sentCount++;
+      } catch (err) {
+        failedCount++;
+        lastError = String(err && err.message ? err.message : err);
+      }
+    });
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: sentCount > 0,
+        mailSupported: true,
+        sentCount: sentCount,
+        failedCount: failedCount,
+        message: sentCount > 0
+          ? 'Boletín enviado a ' + sentCount + ' suscriptor(es)' + (failedCount > 0 ? ' (' + failedCount + ' con error).' : '.')
+          : 'No se pudo enviar el boletín: ' + (lastError || 'sin destinatarios válidos.')
       }))
       .setMimeType(ContentService.MimeType.JSON);
   }
@@ -1081,7 +1125,7 @@ export function AdminSystemConfigTab({
                 Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 8 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Boletín, Personal, Roles y Configuración.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 10 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Boletín, Suscriptores, Campañas, Personal, Roles y Configuración, además de habilitar el envío de correos del Boletín.
               </p>
             </div>
 
@@ -1153,7 +1197,7 @@ export function AdminSystemConfigTab({
                 >
                   {syncingSheets
                     ? 'Sincronizando todas las hojas...'
-                    : 'Enviar todo a Sheets (8 hojas)'}
+                    : 'Enviar todo a Sheets (10 hojas)'}
                 </button>
                 {onPullAllSheets && (
                   <button

@@ -163,15 +163,69 @@ export interface BulletinEntry {
   doiOrFolio: string;
 }
 
+export type NewsletterInterestArea =
+  | 'Boletín completo (artículos, noticias y eventos)'
+  | 'Artículos de investigación histórica'
+  | 'Noticias y nuevas catalogaciones'
+  | 'Agenda de eventos y coloquios';
+
 export interface NewsletterSubscription {
   fullName: string;
   email: string;
-  interestArea:
-    | 'Boletín completo (artículos, noticias y eventos)'
-    | 'Artículos de investigación histórica'
-    | 'Noticias y nuevas catalogaciones'
-    | 'Agenda de eventos y coloquios';
+  interestArea: NewsletterInterestArea;
   acceptedTerms: boolean;
+}
+
+export type NewsletterSubscriberSource =
+  | 'Portal Web'
+  | 'Artículo Boletín'
+  | 'Administrador';
+
+export type NewsletterSubscriberStatus = 'Activo' | 'Dado de baja';
+
+export interface NewsletterSubscriberRecord {
+  id: string;
+  folio: string;
+  fullName: string;
+  email: string;
+  interestArea: NewsletterInterestArea;
+  source: NewsletterSubscriberSource;
+  status: NewsletterSubscriberStatus;
+  createdAt: string;
+  lastSentAt?: string;
+}
+
+export type NewsletterCampaignStatus =
+  | 'Borrador'
+  | 'Enviada'
+  | 'Parcial'
+  | 'Registrada (sin webhook)'
+  | 'Error';
+
+export interface NewsletterCampaignRecord {
+  id: string;
+  campaignName?: string;
+  subject: string;
+  introText: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  articleIds: string[];
+  articleTitles: string[];
+  segment:
+    | 'Todos los activos'
+    | NewsletterInterestArea
+    | 'Intereses múltiples'
+    | 'Selección manual';
+  targetInterests?: NewsletterInterestArea[];
+  includeFullBulletinSubscribers?: boolean;
+  recipientIds?: string[];
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  status: NewsletterCampaignStatus;
+  deliveryDetails: string;
+  createdAt: string;
+  sentBy: string;
 }
 
 export type ReservationStatus =

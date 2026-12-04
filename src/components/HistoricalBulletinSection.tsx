@@ -15,6 +15,7 @@ import type {
   NewsletterSubscription,
 } from '../types/archive';
 import { ArchivalImage } from './ArchivalImage';
+import { notifySyncChange } from '../utils/syncChannel';
 
 interface HistoricalBulletinSectionProps {
   entries?: BulletinEntry[];
@@ -29,8 +30,6 @@ const INITIAL_SUBSCRIPTION: NewsletterSubscription = {
   interestArea: 'Boletín completo (artículos, noticias y eventos)',
   acceptedTerms: false,
 };
-
-const STORAGE_KEY = 'ahez_bulletin_subscriptions';
 
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
@@ -55,6 +54,7 @@ export function HistoricalBulletinSection({
   const [subscription, setSubscription] =
     useState<NewsletterSubscription>(INITIAL_SUBSCRIPTION);
   const [formError, setFormError] = useState<string>('');
+  const [submitting, setSubmitting] = useState<boolean>(false);
   const [confirmedReceipt, setConfirmedReceipt] = useState<{
     folio: string;
     email: string;
@@ -114,7 +114,7 @@ export function HistoricalBulletinSection({
     setSearchTerm('');
   };
 
-  const handleSubscribe = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubscribe = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const cleanName = subscription.fullName.trim();
@@ -136,29 +136,44 @@ export function HistoricalBulletinSection({
     }
 
     setFormError('');
-
-    const folio = `BOL-${new Date().getFullYear()}-${Math.floor(
-      1000 + Math.random() * 9000
-    )}`;
+    setSubmitting(true);
 
     try {
-      const existingRaw = window.localStorage.getItem(STORAGE_KEY);
-      const existing: Array<{ email: string; folio: string; interestArea: string }> =
-        existingRaw ? JSON.parse(existingRaw) : [];
-      const updated = [
-        ...existing.filter((item) => item.email.toLowerCase() !== cleanEmail.toLowerCase()),
-        { email: cleanEmail, folio, interestArea: subscription.interestArea },
-      ];
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    } catch {
-      // Storage unavailable in restricted browser contexts; UI receipt still confirms registration.
-    }
+      const response = await fetch('/api/newsletter/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: cleanName,
+          email: cleanEmail,
+          interestArea: subscription.interestArea,
+          acceptedTerms: subscription.acceptedTerms,
+          source: 'Portal Web',
+        }),
+      });
+      const data = (await response.json()) as {
+        folio?: string;
+        subscriber?: { folio?: string; email?: string; interestArea?: string };
+        error?: string;
+      };
 
-    setConfirmedReceipt({
-      folio,
-      email: cleanEmail,
-      interestArea: subscription.interestArea,
-    });
+      if (!response.ok || (!data.folio && !data.subscriber?.folio)) {
+        setFormError(
+          data.error || 'No fue posible registrar la suscripción en este momento.'
+        );
+        return;
+      }
+
+      setConfirmedReceipt({
+        folio: data.folio || data.subscriber?.folio || `BOL-${new Date().getFullYear()}`,
+        email: data.subscriber?.email || cleanEmail,
+        interestArea: data.subscriber?.interestArea || subscription.interestArea,
+      });
+      notifySyncChange('public');
+    } catch {
+      setFormError('Error de conexión al registrar su suscripción. Intente nuevamente.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleResetSubscription = () => {
@@ -710,10 +725,11 @@ export function HistoricalBulletinSection({
                     <div className="sm:col-span-5">
                       <button
                         type="submit"
-                        className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        disabled={submitting}
+                        className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Mail className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
-                        <span>Suscribirse al Boletín</span>
+                        <span>{submitting ? 'Registrando...' : 'Suscribirse al Boletín'}</span>
                       </button>
                     </div>
                   </div>

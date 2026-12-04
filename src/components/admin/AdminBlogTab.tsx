@@ -1,11 +1,25 @@
 import { useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
+  Download,
   Edit3,
+  FileText,
+  Filter,
+  Link2,
+  Mail,
+  Newspaper,
   Plus,
+  Save,
   Search,
+  Send,
+  Share2,
+  Sparkles,
   Star,
   Trash2,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import type {
   BlogArticleRecord,
@@ -13,14 +27,60 @@ import type {
   BlogSectionRecord,
   BlogSourceRecord,
   BulletinCategoryType,
+  NewsletterCampaignRecord,
+  NewsletterInterestArea,
+  NewsletterSubscriberRecord,
+  SystemGeneralConfig,
 } from '../../types/archive';
+
+interface CampaignComposerPayload {
+  id?: string;
+  campaignId?: string;
+  campaignName: string;
+  subject: string;
+  introText: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  articleIds: string[];
+  segment: NewsletterCampaignRecord['segment'];
+  targetInterests?: NewsletterInterestArea[];
+  includeFullBulletinSubscribers?: boolean;
+  recipientIds?: string[];
+}
 
 interface AdminBlogTabProps {
   blogPosts: BlogArticleRecord[];
+  subscribers: NewsletterSubscriberRecord[];
+  campaigns: NewsletterCampaignRecord[];
+  systemConfig?: SystemGeneralConfig;
+  sheetsConnected: boolean;
+  canCreateEdit: boolean;
+  canApproveManage: boolean;
+  canDeleteExport: boolean;
   onCreatePost: (payload: Partial<BlogArticleRecord>) => Promise<void>;
   onUpdatePost: (id: string, payload: Partial<BlogArticleRecord>) => Promise<void>;
   onDeletePost: (id: string) => Promise<void>;
+  onCreateSubscriber: (payload: {
+    fullName: string;
+    email: string;
+    interestArea: NewsletterInterestArea;
+  }) => Promise<boolean>;
+  onUpdateSubscriber: (
+    id: string,
+    payload: Partial<NewsletterSubscriberRecord>
+  ) => Promise<void>;
+  onDeleteSubscriber: (id: string) => Promise<void>;
+  onSaveCampaignDraft: (
+    payload: CampaignComposerPayload
+  ) => Promise<NewsletterCampaignRecord | null>;
+  onSendCampaign: (
+    payload: CampaignComposerPayload
+  ) => Promise<NewsletterCampaignRecord | null>;
+  onDispatchExistingCampaign: (id: string) => Promise<NewsletterCampaignRecord | null>;
+  onDeleteCampaign: (id: string) => Promise<void>;
 }
+
+type BlogWorkspaceSection = 'articles' | 'subscribers' | 'marketing';
 
 const BLOG_CATEGORIES: BulletinCategoryType[] = [
   'Paleografía y Diplomática',
@@ -28,6 +88,13 @@ const BLOG_CATEGORIES: BulletinCategoryType[] = [
   'Hemerografía',
   'Conservación Científica',
   'Historia Urbana',
+];
+
+const NEWSLETTER_INTEREST_AREAS: NewsletterInterestArea[] = [
+  'Boletín completo (artículos, noticias y eventos)',
+  'Artículos de investigación histórica',
+  'Noticias y nuevas catalogaciones',
+  'Agenda de eventos y coloquios',
 ];
 
 const IMAGE_PRESETS = [
@@ -62,6 +129,70 @@ function getBlogStatusClasses(status: BlogPublishStatus): string {
     case 'Borrador':
       return 'text-[#334155] bg-[#F1F5F9] border-[#CBD5E1]';
   }
+}
+
+function getCampaignStatusClasses(status: NewsletterCampaignRecord['status']): string {
+  switch (status) {
+    case 'Borrador':
+      return 'text-[#334155] bg-[#F1F5F9] border-[#CBD5E1]';
+    case 'Enviada':
+      return 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]';
+    case 'Parcial':
+      return 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]';
+    case 'Registrada (sin webhook)':
+      return 'text-[#0F2C59] bg-[#EFF6FF] border-[#BFDBFE]';
+    case 'Error':
+      return 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]';
+  }
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadSubscribersCsv(subscribers: NewsletterSubscriberRecord[]): void {
+  const headers = [
+    'Folio',
+    'Nombre_Completo',
+    'Correo',
+    'Area_Interes',
+    'Origen',
+    'Estado',
+    'Fecha_Suscripcion',
+    'Ultimo_Envio',
+  ];
+  const lines = [headers.join(',')];
+  for (const sub of subscribers) {
+    lines.push(
+      [
+        sub.folio,
+        sub.fullName,
+        sub.email,
+        sub.interestArea,
+        sub.source,
+        sub.status,
+        sub.createdAt,
+        sub.lastSentAt || '',
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `suscriptores_boletin_ahez_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 interface EditorDraft {
@@ -166,14 +297,89 @@ function postToDraft(post: BlogArticleRecord): EditorDraft {
 
 export function AdminBlogTab({
   blogPosts,
+  subscribers,
+  campaigns,
+  systemConfig,
+  sheetsConnected,
+  canCreateEdit,
+  canApproveManage,
+  canDeleteExport,
   onCreatePost,
   onUpdatePost,
   onDeletePost,
+  onCreateSubscriber,
+  onUpdateSubscriber,
+  onDeleteSubscriber,
+  onSaveCampaignDraft,
+  onSendCampaign,
+  onDispatchExistingCampaign,
+  onDeleteCampaign,
 }: AdminBlogTabProps) {
+  const [section, setSection] = useState<BlogWorkspaceSection>('articles');
+
+  // --- Articles state ---
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'Todos' | BlogPublishStatus>('Todos');
   const [editingDraft, setEditingDraft] = useState<EditorDraft | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+
+  // --- Subscribers state ---
+  const [subSearch, setSubSearch] = useState<string>('');
+  const [subStatusFilter, setSubStatusFilter] = useState<'Todos' | 'Activo' | 'Dado de baja'>(
+    'Todos'
+  );
+  const [subInterestFilter, setSubInterestFilter] = useState<'Todos' | NewsletterInterestArea>(
+    'Todos'
+  );
+  const [newSubName, setNewSubName] = useState<string>('');
+  const [newSubEmail, setNewSubEmail] = useState<string>('');
+  const [newSubInterest, setNewSubInterest] = useState<NewsletterInterestArea>(
+    'Boletín completo (artículos, noticias y eventos)'
+  );
+  const [addingSubscriber, setAddingSubscriber] = useState<boolean>(false);
+
+  // --- Email Marketing Segmented Campaign Generator state ---
+  const publishedPosts = useMemo(
+    () => blogPosts.filter((p) => p.status === 'Publicado'),
+    [blogPosts]
+  );
+  const [editingCampaignId, setEditingCampaignId] = useState<string | null>(null);
+  const [campaignName, setCampaignName] = useState<string>(() => {
+    const monthLabel = new Date().toLocaleDateString('es-VE', {
+      month: 'long',
+      year: 'numeric',
+    });
+    return `Boletín Institucional AHEZ — ${monthLabel}`;
+  });
+  const [campaignSubject, setCampaignSubject] = useState<string>(() => {
+    const first = blogPosts.find((p) => p.status === 'Publicado') ?? blogPosts[0];
+    return first
+      ? `Boletín Histórico AHEZ — ${first.title}`
+      : 'Nueva edición del Boletín del Acervo Histórico del Estado Zulia';
+  });
+  const [campaignIntro, setCampaignIntro] = useState<string>(
+    'Estimado lector e investigador: ponemos a su disposición las más recientes investigaciones documentales, transcripciones paleográficas y reseñas de nuestro acervo zuliano.'
+  );
+  const [ctaLabel, setCtaLabel] = useState<string>('Explorar el portal del Acervo Histórico');
+  const [ctaUrl, setCtaUrl] = useState<string>('');
+  const [selectedArticleIds, setSelectedArticleIds] = useState<string[]>(() => {
+    const first = blogPosts.find((p) => p.status === 'Publicado') ?? blogPosts[0];
+    return first ? [first.id] : [];
+  });
+  const [segmentationMode, setSegmentationMode] = useState<
+    'all' | 'interests' | 'manual'
+  >('all');
+  const [selectedInterests, setSelectedInterests] = useState<NewsletterInterestArea[]>([
+    'Artículos de investigación histórica',
+  ]);
+  const [includeFullBulletin, setIncludeFullBulletin] = useState<boolean>(true);
+  const [manualRecipientIds, setManualRecipientIds] = useState<string[]>([]);
+  const [showRecipientsList, setShowRecipientsList] = useState<boolean>(false);
+  const [savingDraft, setSavingDraft] = useState<boolean>(false);
+  const [sendingCampaign, setSendingCampaign] = useState<boolean>(false);
+  const [dispatchingId, setDispatchingId] = useState<string | null>(null);
+  const [copiedEmails, setCopiedEmails] = useState<boolean>(false);
+  const [copiedShareLink, setCopiedShareLink] = useState<boolean>(false);
 
   const filteredPosts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -186,6 +392,367 @@ export function AdminBlogTab({
         .includes(q);
     });
   }, [blogPosts, searchTerm, statusFilter]);
+
+  const activeSubscribers = useMemo(
+    () => subscribers.filter((s) => s.status === 'Activo'),
+    [subscribers]
+  );
+
+  const interestCounts = useMemo(() => {
+    const counts: Record<NewsletterInterestArea, number> = {
+      'Boletín completo (artículos, noticias y eventos)': 0,
+      'Artículos de investigación histórica': 0,
+      'Noticias y nuevas catalogaciones': 0,
+      'Agenda de eventos y coloquios': 0,
+    };
+    for (const sub of activeSubscribers) {
+      counts[sub.interestArea] = (counts[sub.interestArea] ?? 0) + 1;
+    }
+    return counts;
+  }, [activeSubscribers]);
+
+  const resolvedSegmentType: NewsletterCampaignRecord['segment'] = useMemo(() => {
+    if (segmentationMode === 'all') return 'Todos los activos';
+    if (segmentationMode === 'manual') return 'Selección manual';
+    if (selectedInterests.length === 1) return selectedInterests[0];
+    if (selectedInterests.length > 1) return 'Intereses múltiples';
+    return 'Todos los activos';
+  }, [segmentationMode, selectedInterests]);
+
+  const filteredSubscribers = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    return subscribers.filter((s) => {
+      if (subStatusFilter !== 'Todos' && s.status !== subStatusFilter) return false;
+      if (subInterestFilter !== 'Todos' && s.interestArea !== subInterestFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return [s.fullName, s.email, s.folio, s.interestArea, s.source]
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [subscribers, subSearch, subStatusFilter, subInterestFilter]);
+
+  const matchedCampaignRecipients = useMemo(() => {
+    return activeSubscribers.filter((sub) => {
+      if (segmentationMode === 'all') return true;
+      if (segmentationMode === 'manual') {
+        return manualRecipientIds.includes(sub.id);
+      }
+      if (selectedInterests.length === 0) return false;
+      if (selectedInterests.includes(sub.interestArea)) return true;
+      if (
+        includeFullBulletin &&
+        sub.interestArea === 'Boletín completo (artículos, noticias y eventos)'
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }, [
+    activeSubscribers,
+    segmentationMode,
+    selectedInterests,
+    includeFullBulletin,
+    manualRecipientIds,
+  ]);
+
+  const selectedArticlesForEmail = useMemo(
+    () => blogPosts.filter((p) => selectedArticleIds.includes(p.id)),
+    [blogPosts, selectedArticleIds]
+  );
+
+  const handleGenerateTemplateForInterest = (
+    target: 'all' | NewsletterInterestArea
+  ) => {
+    const monthYear = new Date().toLocaleDateString('es-VE', {
+      month: 'long',
+      year: 'numeric',
+    });
+    const topPublished = publishedPosts.slice(0, 3);
+
+    if (target === 'all' || target === 'Boletín completo (artículos, noticias y eventos)') {
+      if (target === 'all') {
+        setSegmentationMode('all');
+      } else {
+        setSegmentationMode('interests');
+        setSelectedInterests([target]);
+      }
+      setCampaignName(`Edición General Boletín — ${monthYear}`);
+      setCampaignSubject(
+        topPublished[0]
+          ? `Boletín Histórico AHEZ — ${topPublished[0].title}`
+          : `Nueva entrega del Boletín Histórico del Estado Zulia (${monthYear})`
+      );
+      setCampaignIntro(
+        'Estimado suscriptor e investigador: compartimos la edición completa del Boletín del Acervo Histórico del Estado Zulia, con artículos arbitrados, nuevas catalogaciones documentales y próximos encuentros académicos.'
+      );
+      setSelectedArticleIds(topPublished.map((p) => p.id));
+      setCtaLabel('Leer el Boletín completo en el portal');
+      return;
+    }
+
+    setSegmentationMode('interests');
+    setSelectedInterests([target]);
+
+    if (target === 'Artículos de investigación histórica') {
+      const researchPosts = publishedPosts
+        .filter(
+          (p) =>
+            p.type === 'Paleografía y Diplomática' ||
+            p.type === 'Historia Urbana' ||
+            p.type === 'Cartografía y Economía'
+        )
+        .slice(0, 3);
+      const chosen = researchPosts.length > 0 ? researchPosts : topPublished;
+      setCampaignName(`Serie Investigación Histórica — ${monthYear}`);
+      setCampaignSubject(
+        chosen[0]
+          ? `Investigación Histórica AHEZ — ${chosen[0].title}`
+          : `Nuevos artículos de investigación histórica (${monthYear})`
+      );
+      setCampaignIntro(
+        'Estimado investigador: ponemos a su alcance los más recientes estudios historiográficos, transcripciones paleográficas y análisis de fuentes primarias elaborados sobre los fondos del Acervo Histórico del Estado Zulia.'
+      );
+      setSelectedArticleIds(chosen.map((p) => p.id));
+      setCtaLabel('Consultar fuentes primarias en el archivo');
+    } else if (target === 'Noticias y nuevas catalogaciones') {
+      const catalogPosts = publishedPosts
+        .filter(
+          (p) =>
+            p.type === 'Conservación Científica' || p.type === 'Hemerografía'
+        )
+        .slice(0, 2);
+      setCampaignName(`Novedades y Catalogaciones — ${monthYear}`);
+      setCampaignSubject(
+        `Novedades y Nuevas Catalogaciones del Acervo Histórico del Zulia`
+      );
+      setCampaignIntro(
+        'Le informamos sobre los nuevos fondos documentales, tomos de la Biblioteca de Temas Zulianos y ediciones hemerográficas incorporadas recientemente al catálogo público para consulta presencial en sala.'
+      );
+      setSelectedArticleIds(
+        (catalogPosts.length > 0 ? catalogPosts : topPublished.slice(0, 1)).map(
+          (p) => p.id
+        )
+      );
+      setCtaLabel('Explorar catálogo actualizado');
+    } else if (target === 'Agenda de eventos y coloquios') {
+      setCampaignName(`Agenda de Eventos y Coloquios — ${monthYear}`);
+      setCampaignSubject(
+        `Agenda de Eventos, Coloquios y Visitas — Acervo Histórico del Zulia`
+      );
+      setCampaignIntro(
+        'Le invitamos a conocer la programación de coloquios historiográficos, jornadas de divulgación documental y horarios habilitados de nuestra Sala de Lectura y espacios culturales asociados en Maracaibo.'
+      );
+      setSelectedArticleIds([]);
+      setCtaLabel('Reservar visita o consulta en sala');
+    }
+  };
+
+  const handleToggleInterestSelection = (area: NewsletterInterestArea) => {
+    setSegmentationMode('interests');
+    setSelectedInterests((prev) => {
+      if (prev.includes(area)) {
+        return prev.length > 1 ? prev.filter((item) => item !== area) : prev;
+      }
+      return [...prev, area];
+    });
+  };
+
+  const handleLoadCampaignIntoComposer = (
+    cmp: NewsletterCampaignRecord,
+    asDraftEdit: boolean
+  ) => {
+    setEditingCampaignId(asDraftEdit ? cmp.id : null);
+    setCampaignName(
+      asDraftEdit
+        ? cmp.campaignName || cmp.subject
+        : `${cmp.campaignName || cmp.subject} (Copia)`
+    );
+    setCampaignSubject(cmp.subject);
+    setCampaignIntro(cmp.introText);
+    setCtaLabel(cmp.ctaLabel || '');
+    setCtaUrl(cmp.ctaUrl || '');
+    setSelectedArticleIds(cmp.articleIds);
+    setIncludeFullBulletin(cmp.includeFullBulletinSubscribers !== false);
+
+    if (cmp.segment === 'Todos los activos') {
+      setSegmentationMode('all');
+    } else if (cmp.segment === 'Selección manual') {
+      setSegmentationMode('manual');
+      setManualRecipientIds(cmp.recipientIds || []);
+    } else {
+      setSegmentationMode('interests');
+      setSelectedInterests(
+        cmp.targetInterests && cmp.targetInterests.length > 0
+          ? cmp.targetInterests
+          : cmp.segment !== 'Intereses múltiples'
+            ? [cmp.segment]
+            : ['Boletín completo (artículos, noticias y eventos)']
+      );
+    }
+    setSection('marketing');
+  };
+
+  const handlePrepareArticleDispatch = (post: BlogArticleRecord) => {
+    setEditingCampaignId(null);
+    setSelectedArticleIds([post.id]);
+    setCampaignName(`Difusión artículo — ${post.edition}`);
+    setCampaignSubject(`Boletín AHEZ (${post.edition}) — ${post.title}`);
+    setCampaignIntro(
+      `Compartimos la nueva entrega de nuestra línea «${post.type}», preparada por ${post.author.name}: ${post.subtitle || post.title}.`
+    );
+    setSegmentationMode('interests');
+    setSelectedInterests(['Artículos de investigación histórica']);
+    setSection('marketing');
+  };
+
+  const handleToggleArticleSelection = (articleId: string) => {
+    setSelectedArticleIds((prev) =>
+      prev.includes(articleId)
+        ? prev.filter((id) => id !== articleId)
+        : [...prev, articleId]
+    );
+  };
+
+  const handleAddSubscriberSubmit = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+    if (!newSubName.trim() || !newSubEmail.trim()) return;
+    setAddingSubscriber(true);
+    try {
+      const ok = await onCreateSubscriber({
+        fullName: newSubName.trim(),
+        email: newSubEmail.trim(),
+        interestArea: newSubInterest,
+      });
+      if (ok) {
+        setNewSubName('');
+        setNewSubEmail('');
+      }
+    } finally {
+      setAddingSubscriber(false);
+    }
+  };
+
+  const buildCampaignPayload = (): CampaignComposerPayload => ({
+    id: editingCampaignId ?? undefined,
+    campaignId: editingCampaignId ?? undefined,
+    campaignName: campaignName.trim() || campaignSubject.trim(),
+    subject: campaignSubject.trim(),
+    introText: campaignIntro.trim(),
+    ctaLabel: ctaLabel.trim() || undefined,
+    ctaUrl: ctaUrl.trim() || undefined,
+    articleIds: selectedArticleIds,
+    segment: resolvedSegmentType,
+    targetInterests: segmentationMode === 'interests' ? selectedInterests : undefined,
+    includeFullBulletinSubscribers:
+      segmentationMode === 'interests' ? includeFullBulletin : true,
+    recipientIds: segmentationMode === 'manual' ? manualRecipientIds : undefined,
+  });
+
+  const handleSaveDraftClick = async () => {
+    if (!campaignSubject.trim()) return;
+    setSavingDraft(true);
+    try {
+      const saved = await onSaveCampaignDraft(buildCampaignPayload());
+      if (saved) {
+        setEditingCampaignId(saved.id);
+      }
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleDispatchCampaign = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (matchedCampaignRecipients.length === 0) return;
+    setSendingCampaign(true);
+    try {
+      const sent = await onSendCampaign(buildCampaignPayload());
+      if (sent) {
+        setEditingCampaignId(null);
+      }
+    } finally {
+      setSendingCampaign(false);
+    }
+  };
+
+  const handleCopyRecipients = async () => {
+    const emails = matchedCampaignRecipients.map((r) => r.email).join(', ');
+    if (!emails) return;
+    try {
+      await navigator.clipboard.writeText(emails);
+      setCopiedEmails(true);
+      window.setTimeout(() => setCopiedEmails(false), 2000);
+    } catch {
+      setCopiedEmails(false);
+    }
+  };
+
+  const previewShareUrl = useMemo(() => {
+    const trimmed = ctaUrl.trim();
+    if (trimmed) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.toString();
+        }
+      } catch {
+        // Ignore invalid preview CTA URL
+      }
+    }
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}/#boletin`;
+    }
+    return 'https://acervohistoricozulia.gob.ve/#boletin';
+  }, [ctaUrl]);
+
+  const institutionFooter = useMemo(
+    () => ({
+      name: systemConfig?.institutionName || 'Acervo Histórico del Estado Zulia',
+      subtitle: systemConfig?.subtitle || 'Patrimonio y Memoria Documental',
+      city: systemConfig?.city || 'Maracaibo, Estado Zulia, Venezuela',
+      address:
+        systemConfig?.address ||
+        'Casco Histórico de Maracaibo, Av. 4 (Obispo Lazo) con Calle 95 (Venezuela)',
+      hours: systemConfig?.hours || 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.',
+      phone: systemConfig?.phone || '+58 (261) 722-0418',
+      email: systemConfig?.email || 'investigacion@acervohistoricozulia.gob.ve',
+    }),
+    [systemConfig]
+  );
+
+  const shareTextPayload = `${campaignSubject.trim() || 'Boletín Histórico Institucional'} — ${institutionFooter.name}`;
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
+    `${shareTextPayload}\n${previewShareUrl}`
+  )}`;
+  const xShareUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(
+    shareTextPayload
+  )}&url=${encodeURIComponent(previewShareUrl)}`;
+  const facebookShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+    previewShareUrl
+  )}`;
+  const linkedInShareUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(
+    previewShareUrl
+  )}`;
+  const mailShareUrl = `mailto:?subject=${encodeURIComponent(
+    shareTextPayload
+  )}&body=${encodeURIComponent(
+    `Le comparto esta edición del Boletín Histórico Institucional del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Boletín Histórico'}\n${previewShareUrl}`
+  )}`;
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(previewShareUrl);
+      setCopiedShareLink(true);
+      window.setTimeout(() => setCopiedShareLink(false), 2000);
+    } catch {
+      setCopiedShareLink(false);
+    }
+  };
 
   const handleSaveDraft = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -700,166 +1267,1397 @@ export function AdminBlogTab({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3 flex-1">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search
-              className="w-4 h-4 text-[#4A5568] absolute left-3 top-1/2 -translate-y-1/2"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar artículo del Boletín, autor o etiqueta..."
-              className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
-            />
-          </div>
+      {/* Sub-navigation bar inside Blog / Boletín */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 inline-flex flex-wrap gap-1">
+          <button
+            type="button"
+            onClick={() => setSection('articles')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              section === 'articles'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <Newspaper className="w-4 h-4" aria-hidden="true" />
+            <span>Artículos del Boletín</span>
+            <span
+              className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                section === 'articles' ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#0F2C59]'
+              }`}
+            >
+              {blogPosts.length}
+            </span>
+          </button>
 
-          <div className="flex flex-wrap gap-1.5">
-            {(['Todos', 'Publicado', 'En revisión', 'Borrador'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  statusFilter === st
-                    ? 'bg-[#0F2C59] text-white'
-                    : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0]'
+          <button
+            type="button"
+            onClick={() => setSection('subscribers')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              section === 'subscribers'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <Users className="w-4 h-4" aria-hidden="true" />
+            <span>Suscriptores</span>
+            <span
+              className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                section === 'subscribers'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-[#F1F5F9] text-[#0F2C59]'
+              }`}
+            >
+              {activeSubscribers.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSection('marketing')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              section === 'marketing'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <Mail className="w-4 h-4" aria-hidden="true" />
+            <span>Email Marketing y Envíos</span>
+            {campaigns.length > 0 && (
+              <span
+                className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                  section === 'marketing'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[#F1F5F9] text-[#0F2C59]'
                 }`}
               >
-                {st}
+                {campaigns.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <p className="text-xs text-[#4A5568]">
+          Sincronizado con hojas <span className="font-mono font-medium text-[#0F2C59]">Boletin</span>,{' '}
+          <span className="font-mono font-medium text-[#0F2C59]">Suscriptores</span> y{' '}
+          <span className="font-mono font-medium text-[#0F2C59]">Campanas</span> en Google Sheets
+        </p>
+      </div>
+
+      {/* SECTION 1: ARTICLES */}
+      {section === 'articles' && (
+        <div className="space-y-6">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3 flex-1">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search
+                  className="w-4 h-4 text-[#4A5568] absolute left-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Buscar artículo del Boletín, autor o etiqueta..."
+                  className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(['Todos', 'Publicado', 'En revisión', 'Borrador'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      statusFilter === st
+                        ? 'bg-[#0F2C59] text-white'
+                        : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0]'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {canCreateEdit && (
+              <button
+                type="button"
+                onClick={() => setEditingDraft(createEmptyDraft())}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+                <span>Nuevo artículo del Boletín</span>
               </button>
-            ))}
+            )}
+          </div>
+
+          <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                    <th className="py-3 px-5">Artículo</th>
+                    <th className="py-3 px-4">Autor y Línea</th>
+                    <th className="py-3 px-3 text-right">Fuentes</th>
+                    <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-5 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
+                  {filteredPosts.map((post) => (
+                    <tr key={post.id} className="hover:bg-[#F9F9F7]">
+                      <td className="py-3 px-5 max-w-md">
+                        <div className="flex items-start gap-3">
+                          <img
+                            src={post.featuredImage}
+                            alt={post.featuredImageAlt}
+                            className="w-14 h-10 object-cover rounded border border-[#E2E8F0] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-mono text-[11px] text-[#0F2C59]">
+                              {post.doiOrFolio} · {post.edition}
+                              {post.isFeatured ? ' · Destacado' : ''}
+                            </p>
+                            <p className="font-medium text-[#1A1A1A] line-clamp-1">
+                              {post.title}
+                            </p>
+                            <p className="text-[11px] text-[#4A5568] truncate">
+                              {post.tags.map((t) => `#${t}`).join(' · ')}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-4">
+                        <p className="font-medium text-[#1A1A1A]">{post.author.name}</p>
+                        <p className="text-xs text-[#4A5568]">{post.type}</p>
+                      </td>
+
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {post.sources.length}
+                      </td>
+
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${getBlogStatusClasses(
+                            post.status
+                          )}`}
+                        >
+                          {post.status}
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            title="Preparar envío por Email Marketing"
+                            onClick={() => handlePrepareArticleDispatch(post)}
+                            className="p-1.5 rounded border border-[#E2E8F0] text-[#0F2C59] hover:border-[#0F2C59] hover:bg-[#EFF6FF] cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+
+                          {canCreateEdit && (
+                            <>
+                              <button
+                                type="button"
+                                title={post.isFeatured ? 'Artículo destacado' : 'Destacar en portada'}
+                                onClick={() =>
+                                  void onUpdatePost(post.id, { isFeatured: !post.isFeatured })
+                                }
+                                className={`p-1.5 rounded border cursor-pointer ${
+                                  post.isFeatured
+                                    ? 'text-[#B48A3E] border-[#B48A3E] bg-[#FFFBEB]'
+                                    : 'text-[#4A5568] border-[#E2E8F0] hover:border-[#0F2C59]'
+                                }`}
+                              >
+                                <Star className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+
+                              <button
+                                type="button"
+                                title={
+                                  post.status === 'Publicado'
+                                    ? 'Mover a borrador'
+                                    : 'Publicar en el Boletín'
+                                }
+                                onClick={() =>
+                                  void onUpdatePost(post.id, {
+                                    status: post.status === 'Publicado' ? 'Borrador' : 'Publicado',
+                                  })
+                                }
+                                className="p-1.5 rounded border border-[#E2E8F0] text-[#0F2C59] hover:border-[#0F2C59] cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+
+                              <button
+                                type="button"
+                                title="Editar artículo"
+                                onClick={() => setEditingDraft(postToDraft(post))}
+                                className="p-1.5 rounded border border-[#E2E8F0] text-[#1A1A1A] hover:border-[#0F2C59] cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </>
+                          )}
+
+                          {canDeleteExport && (
+                            <button
+                              type="button"
+                              title="Eliminar artículo"
+                              onClick={() => void onDeletePost(post.id)}
+                              className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
+      )}
 
-        <button
-          type="button"
-          onClick={() => setEditingDraft(createEmptyDraft())}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
-          <span>Nuevo artículo del Boletín</span>
-        </button>
-      </div>
+      {/* SECTION 2: NEWSLETTER SUBSCRIBERS */}
+      {section === 'subscribers' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+              <p className="text-xs font-medium text-[#4A5568]">Total suscriptores</p>
+              <p className="mt-1 font-serif text-2xl font-semibold text-[#1A1A1A] tabular-nums">
+                {subscribers.length}
+              </p>
+            </div>
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+              <p className="text-xs font-medium text-[#4A5568]">Activos para envío</p>
+              <p className="mt-1 font-serif text-2xl font-semibold text-[#166534] tabular-nums">
+                {activeSubscribers.length}
+              </p>
+            </div>
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+              <p className="text-xs font-medium text-[#4A5568]">Dados de baja</p>
+              <p className="mt-1 font-serif text-2xl font-semibold text-[#4A5568] tabular-nums">
+                {subscribers.length - activeSubscribers.length}
+              </p>
+            </div>
+          </div>
 
-      {/* Articles Management Table */}
-      <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
-                <th className="py-3 px-5">Artículo</th>
-                <th className="py-3 px-4">Autor y Línea</th>
-                <th className="py-3 px-3 text-right">Fuentes</th>
-                <th className="py-3 px-4">Estado</th>
-                <th className="py-3 px-5 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
-              {filteredPosts.map((post) => (
-                <tr key={post.id} className="hover:bg-[#F9F9F7]">
-                  <td className="py-3 px-5 max-w-md">
-                    <div className="flex items-start gap-3">
-                      <img
-                        src={post.featuredImage}
-                        alt={post.featuredImageAlt}
-                        className="w-14 h-10 object-cover rounded border border-[#E2E8F0] shrink-0"
+          {canCreateEdit && (
+            <form
+              onSubmit={handleAddSubscriberSubmit}
+              className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-4"
+            >
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+                <h2 className="font-serif text-base font-semibold text-[#1A1A1A]">
+                  Agregar suscriptor manualmente
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-3">
+                  <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                    Nombre y apellido *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newSubName}
+                    onChange={(e) => setNewSubName(e.target.value)}
+                    placeholder="Ej. Dra. Carmen Elena Rincón"
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                    Correo electrónico *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newSubEmail}
+                    onChange={(e) => setNewSubEmail(e.target.value)}
+                    placeholder="investigador@correo.com"
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  />
+                </div>
+                <div className="md:col-span-4">
+                  <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                    Área de interés
+                  </label>
+                  <select
+                    value={newSubInterest}
+                    onChange={(e) =>
+                      setNewSubInterest(e.target.value as NewsletterInterestArea)
+                    }
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  >
+                    {NEWSLETTER_INTEREST_AREAS.map((area) => (
+                      <option key={area} value={area}>
+                        {area}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={addingSubscriber}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-60 rounded-md cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+                    <span>{addingSubscriber ? 'Guardando...' : 'Registrar'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3 flex-1">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search
+                  className="w-4 h-4 text-[#4A5568] absolute left-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={subSearch}
+                  onChange={(e) => setSubSearch(e.target.value)}
+                  placeholder="Buscar por nombre, correo o folio..."
+                  className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                />
+              </div>
+
+              <select
+                value={subStatusFilter}
+                onChange={(e) =>
+                  setSubStatusFilter(e.target.value as 'Todos' | 'Activo' | 'Dado de baja')
+                }
+                className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+              >
+                <option value="Todos">Todos los estados</option>
+                <option value="Activo">Activos</option>
+                <option value="Dado de baja">Dados de baja</option>
+              </select>
+
+              <select
+                value={subInterestFilter}
+                onChange={(e) =>
+                  setSubInterestFilter(
+                    e.target.value as 'Todos' | NewsletterInterestArea
+                  )
+                }
+                className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md max-w-[240px]"
+              >
+                <option value="Todos">Todas las áreas de interés</option>
+                {NEWSLETTER_INTEREST_AREAS.map((area) => (
+                  <option key={area} value={area}>
+                    {area}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={subscribers.length === 0}
+              onClick={() => downloadSubscribersCsv(filteredSubscribers)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Exportar suscriptores CSV</span>
+            </button>
+          </div>
+
+          <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                    <th className="py-3 px-5">Suscriptor</th>
+                    <th className="py-3 px-4">Área de interés</th>
+                    <th className="py-3 px-4">Origen</th>
+                    <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-4">Último envío</th>
+                    <th className="py-3 px-5 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
+                  {filteredSubscribers.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-10 px-5 text-center text-xs sm:text-sm text-[#4A5568]"
+                      >
+                        No hay suscriptores registrados con los filtros actuales. Quienes se suscriban desde el portal público o desde cualquier artículo aparecerán aquí automáticamente.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSubscribers.map((sub) => (
+                      <tr key={sub.id} className="hover:bg-[#F9F9F7]">
+                        <td className="py-3 px-5">
+                          <p className="font-mono text-[11px] text-[#B48A3E]">{sub.folio}</p>
+                          <p className="font-medium text-[#1A1A1A]">{sub.fullName}</p>
+                          <p className="text-xs text-[#4A5568] break-all">{sub.email}</p>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#1A1A1A] max-w-[220px]">
+                          {sub.interestArea}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#4A5568] whitespace-nowrap">
+                          {sub.source}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${
+                              sub.status === 'Activo'
+                                ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                : 'text-[#4A5568] bg-[#F1F5F9] border-[#CBD5E1]'
+                            }`}
+                          >
+                            {sub.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs font-mono text-[#4A5568] whitespace-nowrap">
+                          {sub.lastSentAt
+                            ? new Date(sub.lastSentAt).toLocaleDateString('es-VE')
+                            : 'Pendiente'}
+                        </td>
+                        <td className="py-3 px-5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canCreateEdit && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateSubscriber(sub.id, {
+                                    status:
+                                      sub.status === 'Activo' ? 'Dado de baja' : 'Activo',
+                                  })
+                                }
+                                className="px-2.5 py-1 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded cursor-pointer"
+                              >
+                                {sub.status === 'Activo' ? 'Dar de baja' : 'Reactivar'}
+                              </button>
+                            )}
+                            {canDeleteExport && (
+                              <button
+                                type="button"
+                                title="Eliminar suscriptor"
+                                onClick={() => void onDeleteSubscriber(sub.id)}
+                                className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: EMAIL MARKETING & SEGMENTED CAMPAIGN GENERATOR */}
+      {section === 'marketing' && (
+        <div className="space-y-6">
+          {!sheetsConnected && (
+            <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg p-4 text-xs sm:text-sm text-[#92400E]">
+              Para enviar correos automáticamente a sus suscriptores al pulsar <strong>Enviar campaña</strong>, conecte y actualice su <strong>Google Apps Script</strong> en{' '}
+              <span className="font-semibold">Configuración General → Integración Google Sheets</span>. Mientras tanto, puede crear borradores, segmentar audiencias y copiar los correos de cada segmento.
+            </div>
+          )}
+
+          {/* Audience Segmentation Overview & One-Click Segmented Campaign Generator */}
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#B48A3E]">
+                  Generador de Campañas Segmentadas por Interés
+                </p>
+                <h2 className="mt-0.5 font-serif text-lg font-semibold text-[#1A1A1A]">
+                  Audiencia activa por área de interés del Boletín
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleGenerateTemplateForInterest('all')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                <span>Generar edición general ({activeSubscribers.length})</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {NEWSLETTER_INTEREST_AREAS.map((area) => {
+                const directCount = interestCounts[area] ?? 0;
+                const fullCount =
+                  interestCounts['Boletín completo (artículos, noticias y eventos)'] ?? 0;
+                const reachCount =
+                  area === 'Boletín completo (artículos, noticias y eventos)'
+                    ? directCount
+                    : includeFullBulletin
+                      ? directCount + fullCount
+                      : directCount;
+                const isSelected =
+                  segmentationMode === 'interests' && selectedInterests.includes(area);
+
+                return (
+                  <div
+                    key={area}
+                    className={`border rounded-lg p-4 flex flex-col justify-between gap-3 transition-colors ${
+                      isSelected
+                        ? 'bg-[#EFF6FF]/60 border-[#0F2C59]'
+                        : 'bg-[#F9F9F7] border-[#E2E8F0]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#1A1A1A] leading-snug">
+                          {area}
+                        </p>
+                        <span className="font-mono tabular-nums text-sm font-semibold text-[#0F2C59] shrink-0">
+                          {directCount}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-[#4A5568] tabular-nums">
+                        {area === 'Boletín completo (artículos, noticias y eventos)'
+                          ? 'Reciben todas las entregas temáticas'
+                          : `Alcance total con Boletín completo: ${reachCount} suscriptor(es)`}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateTemplateForInterest(area)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Generar campaña</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            {/* Left 7 cols: Segmented Campaign Builder */}
+            <form
+              onSubmit={handleDispatchCampaign}
+              className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5"
+            >
+              <div className="pb-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#B48A3E]">
+                    {editingCampaignId ? 'Editando Borrador de Campaña' : 'Paso 1 y 2 · Configurar y Enviar'}
+                  </p>
+                  <h2 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
+                    Crear y enviar campaña segmentada
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  {editingCampaignId && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingCampaignId(null)}
+                      className="px-2.5 py-1 text-xs font-medium text-[#4A5568] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded cursor-pointer"
+                    >
+                      Cancelar edición
+                    </button>
+                  )}
+                  <span className="font-mono tabular-nums text-xs px-2.5 py-1 rounded bg-[#F9F9F7] border border-[#E2E8F0] text-[#0F2C59]">
+                    {matchedCampaignRecipients.length} destinatario(s)
+                  </span>
+                </div>
+              </div>
+
+              {/* Segmentation Selector */}
+              <div className="space-y-3 p-4 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A1A1A]">
+                    <Filter className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                    <span>Segmentación de destinatarios</span>
+                  </span>
+                  <div className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSegmentationMode('all')}
+                      className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        segmentationMode === 'all'
+                          ? 'bg-[#0F2C59] text-white'
+                          : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                      }`}
+                    >
+                      Todos ({activeSubscribers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSegmentationMode('interests')}
+                      className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        segmentationMode === 'interests'
+                          ? 'bg-[#0F2C59] text-white'
+                          : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                      }`}
+                    >
+                      Por intereses
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSegmentationMode('manual')}
+                      className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        segmentationMode === 'manual'
+                          ? 'bg-[#0F2C59] text-white'
+                          : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                      }`}
+                    >
+                      Manual ({manualRecipientIds.length})
+                    </button>
+                  </div>
+                </div>
+
+                {segmentationMode === 'interests' && (
+                  <div className="space-y-2.5 pt-1">
+                    <p className="text-[11px] text-[#4A5568]">
+                      Seleccione uno o varios intereses registrados por los suscriptores:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {NEWSLETTER_INTEREST_AREAS.map((area) => {
+                        const checked = selectedInterests.includes(area);
+                        const count = interestCounts[area] ?? 0;
+                        return (
+                          <label
+                            key={area}
+                            className={`flex items-start justify-between gap-2 p-2.5 rounded border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-white border-[#0F2C59] text-[#1A1A1A]'
+                                : 'bg-white/60 border-[#E2E8F0] text-[#4A5568] hover:bg-white'
+                            }`}
+                          >
+                            <span className="flex items-start gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleInterestSelection(area)}
+                                className="mt-0.5 h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0F2C59]"
+                              />
+                              <span className="font-medium leading-snug">{area}</span>
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] font-semibold text-[#0F2C59] shrink-0">
+                              {count}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs text-[#1A1A1A] pt-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeFullBulletin}
+                        onChange={(e) => setIncludeFullBulletin(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0F2C59]"
                       />
-                      <div className="min-w-0">
-                        <p className="font-mono text-[11px] text-[#0F2C59]">
-                          {post.doiOrFolio} · {post.edition}
-                          {post.isFeatured ? ' · Destacado' : ''}
+                      <span>
+                        Incluir también a suscriptores de «Boletín completo» (+
+                        <span className="font-mono tabular-nums font-medium">
+                          {interestCounts['Boletín completo (artículos, noticias y eventos)'] ?? 0}
+                        </span>
+                        )
+                      </span>
+                    </label>
+                  </div>
+                )}
+
+                {segmentationMode === 'manual' && (
+                  <div className="max-h-44 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-white">
+                    {activeSubscribers.length === 0 ? (
+                      <p className="p-3 text-xs text-[#4A5568]">
+                        No hay suscriptores activos registrados todavía.
+                      </p>
+                    ) : (
+                      activeSubscribers.map((sub) => {
+                        const checked = manualRecipientIds.includes(sub.id);
+                        return (
+                          <label
+                            key={sub.id}
+                            className="flex items-center justify-between gap-3 p-2.5 text-xs cursor-pointer hover:bg-[#F9F9F7]"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setManualRecipientIds((prev) =>
+                                    prev.includes(sub.id)
+                                      ? prev.filter((id) => id !== sub.id)
+                                      : [...prev, sub.id]
+                                  )
+                                }
+                                className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0F2C59]"
+                              />
+                              <span className="font-medium text-[#1A1A1A] truncate">
+                                {sub.fullName}
+                              </span>
+                            </span>
+                            <span className="font-mono text-[11px] text-[#4A5568] truncate">
+                              {sub.email}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
+                {/* Matched Recipients Summary & Toggle */}
+                <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {matchedCampaignRecipients.length === 0 ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                      <span className="text-[#92400E]">
+                        No hay suscriptores activos en este segmento todavía.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSection('subscribers')}
+                        className="text-xs font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                      >
+                        Ir a Suscriptores →
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-[#4A5568]">
+                        Destinatarios listos:{' '}
+                        <strong className="text-[#0F2C59] tabular-nums">
+                          {matchedCampaignRecipients.length} suscriptor(es) activo(s)
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowRecipientsList((v) => !v)}
+                        className="text-xs font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                      >
+                        {showRecipientsList
+                          ? 'Ocultar destinatarios'
+                          : 'Ver lista de destinatarios'}
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {showRecipientsList && matchedCampaignRecipients.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded bg-white text-[11px]">
+                    {matchedCampaignRecipients.map((r) => (
+                      <div
+                        key={r.id}
+                        className="px-3 py-1.5 flex items-center justify-between gap-3"
+                      >
+                        <span className="font-medium text-[#1A1A1A] truncate">
+                          {r.fullName}{' '}
+                          <span className="font-normal text-[#64748B]">({r.email})</span>
+                        </span>
+                        <span className="text-[#4A5568] shrink-0 truncate max-w-[180px]">
+                          {r.interestArea}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="campaign-name"
+                    className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                  >
+                    Nombre de la campaña (control interno)
+                  </label>
+                  <input
+                    id="campaign-name"
+                    type="text"
+                    value={campaignName}
+                    onChange={(e) => setCampaignName(e.target.value)}
+                    placeholder="Ej. Edición Diciembre — Investigación"
+                    className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="campaign-subject"
+                    className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                  >
+                    Asunto del correo electrónico *
+                  </label>
+                  <input
+                    id="campaign-subject"
+                    type="text"
+                    required
+                    value={campaignSubject}
+                    onChange={(e) => setCampaignSubject(e.target.value)}
+                    placeholder="Ej. Boletín Histórico Vol. VII — Nuevos hallazgos"
+                    className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="campaign-intro"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                >
+                  Mensaje editorial / Cuerpo de la campaña
+                </label>
+                <textarea
+                  id="campaign-intro"
+                  rows={3}
+                  value={campaignIntro}
+                  onChange={(e) => setCampaignIntro(e.target.value)}
+                  placeholder="Redacte el mensaje de apertura o convocatoria para este segmento..."
+                  className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#1A1A1A]">
+                    Artículos del Boletín incluidos ({selectedArticleIds.length})
+                  </span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedArticleIds(publishedPosts.map((p) => p.id))
+                      }
+                      className="font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                    >
+                      Incluir publicados ({publishedPosts.length})
+                    </button>
+                    {selectedArticleIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedArticleIds([])}
+                        className="text-[#4A5568] hover:underline cursor-pointer"
+                      >
+                        Limpiar selección
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="max-h-52 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7]">
+                  {blogPosts.map((post) => {
+                    const checked = selectedArticleIds.includes(post.id);
+                    return (
+                      <label
+                        key={post.id}
+                        className="flex items-start gap-3 p-3 cursor-pointer hover:bg-white transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleArticleSelection(post.id)}
+                          className="mt-1 h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] text-[#0F2C59]">
+                              {post.edition} · {post.type}
+                            </span>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded border ${getBlogStatusClasses(
+                                post.status
+                              )}`}
+                            >
+                              {post.status}
+                            </span>
+                          </div>
+                          <p className="text-xs sm:text-sm font-medium text-[#1A1A1A] mt-0.5">
+                            {post.title}
+                          </p>
+                          <p className="text-[11px] text-[#4A5568]">
+                            {post.author.name} · {post.doiOrFolio}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E2E8F0]">
+                <div>
+                  <label
+                    htmlFor="campaign-cta-label"
+                    className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                  >
+                    Texto de botón opcional en el correo
+                  </label>
+                  <input
+                    id="campaign-cta-label"
+                    type="text"
+                    value={ctaLabel}
+                    onChange={(e) => setCtaLabel(e.target.value)}
+                    placeholder="Ej. Leer en el portal institucional"
+                    className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="campaign-cta-url"
+                    className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
+                  >
+                    Enlace destino del botón (URL https://...)
+                  </label>
+                  <input
+                    id="campaign-cta-url"
+                    type="url"
+                    value={ctaUrl}
+                    onChange={(e) => setCtaUrl(e.target.value)}
+                    placeholder="https://tu-sitio.vercel.app/#boletin"
+                    className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  disabled={matchedCampaignRecipients.length === 0}
+                  onClick={() => void handleCopyRecipients()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {copiedEmails
+                      ? 'Correos copiados'
+                      : `Copiar correos (${matchedCampaignRecipients.length})`}
+                  </span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {canCreateEdit && (
+                    <button
+                      type="button"
+                      disabled={
+                        savingDraft ||
+                        sendingCampaign ||
+                        !campaignSubject.trim() ||
+                        (selectedArticleIds.length === 0 && !campaignIntro.trim())
+                      }
+                      onClick={() => void handleSaveDraftClick()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Save className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+                      <span>
+                        {savingDraft
+                          ? 'Guardando...'
+                          : editingCampaignId
+                            ? 'Actualizar borrador'
+                            : 'Guardar borrador'}
+                      </span>
+                    </button>
+                  )}
+
+                  {canApproveManage && (
+                    <button
+                      type="submit"
+                      disabled={
+                        sendingCampaign ||
+                        savingDraft ||
+                        matchedCampaignRecipients.length === 0 ||
+                        !campaignSubject.trim() ||
+                        (selectedArticleIds.length === 0 && !campaignIntro.trim())
+                      }
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Send className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+                      <span>
+                        {sendingCampaign
+                          ? 'Enviando correos...'
+                          : `Enviar automáticamente a ${matchedCampaignRecipients.length} suscriptor(es)`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
+
+            {/* Right 5 cols: Live Email Newsletter Preview */}
+            <div className="xl:col-span-5 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 bg-[#F9F9F7] border-b border-[#E2E8F0] flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                  Vista previa del correo
+                </p>
+                <span className="text-[11px] font-mono tabular-nums text-[#0F2C59]">
+                  {selectedArticlesForEmail.length} artículo(s)
+                </span>
+              </div>
+
+              <div className="p-4 bg-[#F1F5F9]">
+                <div className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden shadow-xs">
+                  <div className="bg-[#0F2C59] px-5 py-4 text-white">
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#E6C98F]">
+                      Boletín Histórico Institucional
+                    </p>
+                    <p className="mt-1 font-serif text-base font-semibold">
+                      {institutionFooter.name}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                      Edición dirigida a:{' '}
+                      {segmentationMode === 'interests' && selectedInterests.length > 0
+                        ? selectedInterests.join(' · ')
+                        : resolvedSegmentType}
+                    </p>
+                  </div>
+
+                  <div className="p-5 bg-[#F9F9F7] space-y-4">
+                    <p className="font-serif text-base font-semibold text-[#1A1A1A]">
+                      {campaignSubject || 'Asunto del boletín'}
+                    </p>
+                    {campaignIntro && (
+                      <p className="text-xs text-[#334155] leading-relaxed whitespace-pre-line">
+                        {campaignIntro}
+                      </p>
+                    )}
+
+                    <div className="space-y-3">
+                      {selectedArticlesForEmail.length === 0 ? (
+                        <p className="text-xs italic text-[#4A5568] bg-white border border-[#E2E8F0] rounded p-3">
+                          Campaña comunicacional sin artículos adjuntos (puede incluir artículos desde el panel izquierdo).
                         </p>
-                        <p className="font-medium text-[#1A1A1A] line-clamp-1">
-                          {post.title}
+                      ) : (
+                        selectedArticlesForEmail.map((art) => (
+                          <div
+                            key={art.id}
+                            className="bg-white border border-[#E2E8F0] rounded p-3.5 space-y-1.5"
+                          >
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B48A3E]">
+                              {art.type} · {art.edition}
+                            </p>
+                            <p className="font-serif text-sm font-semibold text-[#0F2C59]">
+                              {art.title}
+                            </p>
+                            <p className="text-xs text-[#1A1A1A]/85 line-clamp-3 leading-relaxed">
+                              {art.summary}
+                            </p>
+                            <p className="text-[11px] text-[#4A5568]">
+                              {art.author.name} · <span className="font-mono">{art.doiOrFolio}</span>
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {ctaLabel.trim() && ctaUrl.trim() && (
+                      <div className="pt-1">
+                        <span className="inline-block px-4 py-2 text-xs font-semibold text-white bg-[#0F2C59] rounded">
+                          {ctaLabel.trim()}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Share on Social Networks & with Colleagues */}
+                    <div className="bg-white border border-[#E2E8F0] rounded p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#B48A3E]">
+                          <Share2 className="w-3 h-3" aria-hidden="true" />
+                          <span>Difusión y Red Académica</span>
                         </p>
-                        <p className="text-[11px] text-[#4A5568] truncate">
-                          {post.tags.map((t) => `#${t}`).join(' · ')}
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyShareLink()}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F2C59] hover:text-[#B48A3E] cursor-pointer"
+                        >
+                          {copiedShareLink ? (
+                            <>
+                              <Check className="w-3 h-3" aria-hidden="true" />
+                              <span>Enlace copiado</span>
+                            </>
+                          ) : (
+                            <>
+                              <Link2 className="w-3 h-3" aria-hidden="true" />
+                              <span>Copiar enlace</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <p className="text-[11px] text-[#4A5568] leading-snug">
+                        Comparta esta edición del Boletín en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={whatsappShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 text-[11px] font-semibold text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded transition-colors"
+                        >
+                          WhatsApp
+                        </a>
+                        <a
+                          href={xShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 text-[11px] font-semibold text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded transition-colors"
+                        >
+                          X (Twitter)
+                        </a>
+                        <a
+                          href={facebookShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 text-[11px] font-semibold text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded transition-colors"
+                        >
+                          Facebook
+                        </a>
+                        <a
+                          href={linkedInShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 text-[11px] font-semibold text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded transition-colors"
+                        >
+                          LinkedIn
+                        </a>
+                        <a
+                          href={mailShareUrl}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded transition-colors"
+                        >
+                          <Mail className="w-3 h-3 text-[#E6C98F]" aria-hidden="true" />
+                          <span>Enviar a otra persona</span>
+                        </a>
                       </div>
                     </div>
-                  </td>
+                  </div>
 
-                  <td className="py-3 px-4">
-                    <p className="font-medium text-[#1A1A1A]">{post.author.name}</p>
-                    <p className="text-xs text-[#4A5568]">{post.type}</p>
-                  </td>
-
-                  <td className="py-3 px-3 text-right font-mono tabular-nums">
-                    {post.sources.length}
-                  </td>
-
-                  <td className="py-3 px-4 whitespace-nowrap">
-                    <span
-                      className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${getBlogStatusClasses(
-                        post.status
-                      )}`}
-                    >
-                      {post.status}
-                    </span>
-                  </td>
-
-                  <td className="py-3 px-5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        title={post.isFeatured ? 'Artículo destacado' : 'Destacar en portada'}
-                        onClick={() =>
-                          void onUpdatePost(post.id, { isFeatured: !post.isFeatured })
-                        }
-                        className={`p-1.5 rounded border cursor-pointer ${
-                          post.isFeatured
-                            ? 'text-[#B48A3E] border-[#B48A3E] bg-[#FFFBEB]'
-                            : 'text-[#4A5568] border-[#E2E8F0] hover:border-[#0F2C59]'
-                        }`}
-                      >
-                        <Star className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        title={
-                          post.status === 'Publicado'
-                            ? 'Mover a borrador'
-                            : 'Publicar en el Boletín'
-                        }
-                        onClick={() =>
-                          void onUpdatePost(post.id, {
-                            status: post.status === 'Publicado' ? 'Borrador' : 'Publicado',
-                          })
-                        }
-                        className="p-1.5 rounded border border-[#E2E8F0] text-[#0F2C59] hover:border-[#0F2C59] cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        title="Editar artículo"
-                        onClick={() => setEditingDraft(postToDraft(post))}
-                        className="p-1.5 rounded border border-[#E2E8F0] text-[#1A1A1A] hover:border-[#0F2C59] cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        title="Eliminar artículo"
-                        onClick={() => void onDeletePost(post.id)}
-                        className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                  {/* Institutional Footer */}
+                  <div className="px-5 py-4 bg-[#0F2C59] border-t-[3px] border-[#B48A3E] text-[#E2E8F0] space-y-2.5">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E6C98F]">
+                        {institutionFooter.subtitle}
+                      </p>
+                      <p className="mt-0.5 font-serif text-sm font-semibold text-white">
+                        {institutionFooter.name}
+                      </p>
+                      <p className="mt-1 text-[11px] text-[#CBD5E1] leading-relaxed">
+                        Institución encargada de custodiar, catalogar y difundir el patrimonio documental, hemerográfico y bibliográfico del Estado Zulia.
+                      </p>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+                    <div className="text-[11px] space-y-0.5 leading-relaxed">
+                      <p>
+                        <strong className="text-white">Sede:</strong> {institutionFooter.address} ·{' '}
+                        {institutionFooter.city}
+                      </p>
+                      <p>
+                        <strong className="text-white">Horario de atención en sala:</strong>{' '}
+                        {institutionFooter.hours}
+                      </p>
+                      <p>
+                        {institutionFooter.phone && (
+                          <>
+                            <strong className="text-white">Teléfono:</strong>{' '}
+                            {institutionFooter.phone} ·{' '}
+                          </>
+                        )}
+                        <strong className="text-white">Correo:</strong>{' '}
+                        <span className="text-[#E6C98F] underline">{institutionFooter.email}</span>
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#CBD5E1]">
+                      <span>
+                        © {new Date().getFullYear()} {institutionFooter.name}
+                      </span>
+                      <a
+                        href={previewShareUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#E6C98F] hover:text-white underline"
+                      >
+                        Consultar Boletín y Catálogo Digital
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Campaign History Table */}
+          <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+              <div>
+                <h3 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                  Campañas Creadas e Historial de Envíos
+                </h3>
+                <p className="text-xs text-[#4A5568]">
+                  Borradores y envíos segmentados sincronizados con la hoja Campanas de Google Sheets.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                    <th className="py-3 px-5">Campaña y Asunto</th>
+                    <th className="py-3 px-4">Segmento e Intereses</th>
+                    <th className="py-3 px-4">Artículos</th>
+                    <th className="py-3 px-4 text-right">Entregados</th>
+                    <th className="py-3 px-4">Estado y Detalle</th>
+                    <th className="py-3 px-5 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
+                  {campaigns.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-8 px-5 text-center text-xs sm:text-sm text-[#4A5568]"
+                      >
+                        Aún no se han creado campañas del Boletín. Seleccione un área de interés arriba o configure su primera campaña en el formulario.
+                      </td>
+                    </tr>
+                  ) : (
+                    campaigns.map((cmp) => {
+                      const segmentSummary =
+                        cmp.targetInterests && cmp.targetInterests.length > 0
+                          ? cmp.targetInterests.join(' · ')
+                          : cmp.segment;
+                      const canInstantSend =
+                        canApproveManage &&
+                        (cmp.status === 'Borrador' ||
+                          cmp.status === 'Error' ||
+                          cmp.status === 'Registrada (sin webhook)');
+
+                      return (
+                        <tr key={cmp.id} className="hover:bg-[#F9F9F7]">
+                          <td className="py-3 px-5 max-w-xs">
+                            <p className="font-mono text-[11px] text-[#4A5568]">
+                              {new Date(cmp.createdAt).toLocaleString('es-VE')} · {cmp.sentBy}
+                            </p>
+                            {cmp.campaignName && cmp.campaignName !== cmp.subject && (
+                              <p className="text-xs font-semibold text-[#0F2C59]">
+                                {cmp.campaignName}
+                              </p>
+                            )}
+                            <p className="font-medium text-[#1A1A1A]">{cmp.subject}</p>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#1A1A1A] max-w-xs">
+                            <p>{segmentSummary}</p>
+                            {cmp.targetInterests &&
+                              cmp.targetInterests.length > 0 &&
+                              cmp.includeFullBulletinSubscribers !== false && (
+                                <p className="text-[11px] text-[#64748B]">
+                                  + Boletín completo
+                                </p>
+                              )}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#4A5568] max-w-xs">
+                            {cmp.articleTitles.length > 0
+                              ? cmp.articleTitles.join(' · ')
+                              : 'Comunicado editorial'}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            {cmp.sentCount}/{cmp.recipientCount}
+                          </td>
+                          <td className="py-3 px-4 max-w-xs">
+                            <span
+                              className={`inline-block px-2 py-0.5 text-[11px] font-medium border rounded ${getCampaignStatusClasses(
+                                cmp.status
+                              )}`}
+                            >
+                              {cmp.status}
+                            </span>
+                            <p className="mt-1 text-[11px] text-[#4A5568] line-clamp-2">
+                              {cmp.deliveryDetails}
+                            </p>
+                          </td>
+                          <td className="py-3 px-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {canInstantSend && (
+                                <button
+                                  type="button"
+                                  disabled={dispatchingId === cmp.id}
+                                  title="Enviar ahora a suscriptores del segmento"
+                                  onClick={async () => {
+                                    setDispatchingId(cmp.id);
+                                    try {
+                                      await onDispatchExistingCampaign(cmp.id);
+                                    } finally {
+                                      setDispatchingId(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded cursor-pointer"
+                                >
+                                  <Send className="w-3 h-3 text-[#B48A3E]" aria-hidden="true" />
+                                  <span>
+                                    {dispatchingId === cmp.id ? 'Enviando...' : 'Enviar'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {canCreateEdit && (
+                                <button
+                                  type="button"
+                                  title={
+                                    cmp.status === 'Borrador'
+                                      ? 'Editar borrador'
+                                      : 'Duplicar campaña en el editor'
+                                  }
+                                  onClick={() =>
+                                    handleLoadCampaignIntoComposer(
+                                      cmp,
+                                      cmp.status === 'Borrador'
+                                    )
+                                  }
+                                  className="p-1.5 rounded border border-[#E2E8F0] text-[#0F2C59] hover:border-[#0F2C59] cursor-pointer"
+                                >
+                                  {cmp.status === 'Borrador' ? (
+                                    <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              )}
+
+                              {canDeleteExport && (
+                                <button
+                                  type="button"
+                                  title="Eliminar campaña"
+                                  onClick={() => void onDeleteCampaign(cmp.id)}
+                                  className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -2,14 +2,17 @@ import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   buildBlogSheet,
+  buildCampaignsSheet,
   buildConfigSheet,
   buildInventorySheet,
   buildLoansSheet,
   buildReservationsSheet,
   buildRolesSheet,
   buildStaffSheet,
+  buildSubscribersSheet,
   buildUsersSheet,
   deleteGoogleSheetRows,
+  sendNewsletterViaGoogleAppsScript,
   syncAllTablesToGoogleSheets,
   syncSheetsBatch,
   syncSheetUpsert,
@@ -45,6 +48,11 @@ import type {
   LoanItemRecord,
   LoanStatus,
   ModulePermissionSet,
+  NewsletterCampaignRecord,
+  NewsletterInterestArea,
+  NewsletterSubscriberRecord,
+  NewsletterSubscriberSource,
+  NewsletterSubscriberStatus,
   PermissionModuleKey,
   ReadingRoomLoan,
   ReadingRoomReservation,
@@ -109,6 +117,339 @@ const ALLOWED_INVENTORY_CLASSES = new Set<InventoryClassType>([
   'Fondo Documental',
   'Colección',
 ]);
+
+const ALLOWED_NEWSLETTER_INTERESTS = new Set<NewsletterInterestArea>([
+  'Boletín completo (artículos, noticias y eventos)',
+  'Artículos de investigación histórica',
+  'Noticias y nuevas catalogaciones',
+  'Agenda de eventos y coloquios',
+]);
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeOptionalCtaUrl(raw: unknown): string {
+  const clean = sanitizeText(raw, 500);
+  if (!clean) return '';
+  if (clean.startsWith('/')) {
+    const base = process.env.APP_URL?.trim();
+    if (base && /^https?:\/\//i.test(base)) {
+      try {
+        return new URL(clean, base).toString();
+      } catch {
+        return '';
+      }
+    }
+    return '';
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Invalid URL
+  }
+  return '';
+}
+
+export function buildNewsletterEmailContent(params: {
+  institutionName: string;
+  institutionSubtitle?: string;
+  institutionCity?: string;
+  institutionAddress: string;
+  institutionHours?: string;
+  institutionPhone?: string;
+  institutionEmail: string;
+  shareUrl?: string;
+  subject: string;
+  introText: string;
+  segmentLabel?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  articles: BlogArticleRecord[];
+}): { htmlBody: string; textBody: string } {
+  const safeInst = escapeHtml(params.institutionName);
+  const safeSubtitle = escapeHtml(
+    params.institutionSubtitle || 'Patrimonio y Memoria Documental'
+  );
+  const safeCity = escapeHtml(
+    params.institutionCity || 'Maracaibo, Estado Zulia, Venezuela'
+  );
+  const safeAddress = escapeHtml(params.institutionAddress);
+  const safeHours = escapeHtml(
+    params.institutionHours || 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.'
+  );
+  const safePhone = escapeHtml(params.institutionPhone || '');
+  const safeEmail = escapeHtml(params.institutionEmail);
+  const safeSubject = escapeHtml(params.subject);
+  const safeSegment = params.segmentLabel ? escapeHtml(params.segmentLabel) : '';
+  const safeIntro = escapeHtml(params.introText).replace(/\n/g, '<br />');
+  const safeCtaLabel = params.ctaLabel ? escapeHtml(params.ctaLabel) : '';
+  const safeCtaUrl = sanitizeOptionalCtaUrl(params.ctaUrl);
+
+  const resolvedShareUrl =
+    safeCtaUrl ||
+    sanitizeOptionalCtaUrl(params.shareUrl) ||
+    sanitizeOptionalCtaUrl(process.env.APP_URL) ||
+    'https://acervohistoricozulia.gob.ve/#boletin';
+
+  const shareText = `${params.subject} — ${params.institutionName}`;
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
+    `${shareText}\n${resolvedShareUrl}`
+  )}`;
+  const xShareUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(
+    shareText
+  )}&url=${encodeURIComponent(resolvedShareUrl)}`;
+  const facebookShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+    resolvedShareUrl
+  )}`;
+  const linkedInShareUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(
+    resolvedShareUrl
+  )}`;
+  const mailShareUrl = `mailto:?subject=${encodeURIComponent(
+    shareText
+  )}&body=${encodeURIComponent(
+    `Le comparto esta edición del Boletín Histórico Institucional del ${params.institutionName}:\n\n${params.subject}\n${resolvedShareUrl}`
+  )}`;
+
+  const articleHtmlBlocks = params.articles
+    .map((art) => {
+      const safeTitle = escapeHtml(art.title);
+      const safeSub = escapeHtml(art.subtitle || '');
+      const safeSummary = escapeHtml(art.summary);
+      const safeAuthor = escapeHtml(art.author?.name || 'Equipo Editorial');
+      const safeEdition = escapeHtml(`${art.edition} · ${art.date}`);
+      const safeRef = escapeHtml(art.doiOrFolio);
+      const safeTags = (art.tags || []).map((t) => `#${escapeHtml(t)}`).join(' · ');
+      return `
+        <div style="margin-bottom:20px;padding:18px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;">
+          <p style="margin:0 0 6px 0;font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#B48A3E;font-weight:bold;">
+            ${escapeHtml(art.type)} · ${safeEdition}
+          </p>
+          <h2 style="margin:0 0 6px 0;font-family:Georgia,serif;font-size:20px;color:#0F2C59;line-height:1.3;">
+            ${safeTitle}
+          </h2>
+          ${safeSub ? `<p style="margin:0 0 10px 0;font-size:13px;color:#4A5568;font-style:italic;">${safeSub}</p>` : ''}
+          <p style="margin:0 0 10px 0;font-size:14px;color:#1A1A1A;line-height:1.6;">
+            ${safeSummary}
+          </p>
+          <p style="margin:0;font-size:12px;color:#4A5568;">
+            <strong>Autoría:</strong> ${safeAuthor} &nbsp;|&nbsp; <strong>Ref.:</strong> ${safeRef}
+          </p>
+          ${safeTags ? `<p style="margin:6px 0 0 0;font-size:11px;color:#64748B;">${safeTags}</p>` : ''}
+        </div>
+      `;
+    })
+    .join('\n');
+
+  const ctaHtml =
+    safeCtaLabel && safeCtaUrl
+      ? `<div style="margin:22px 0 4px 0;">
+           <a href="${escapeHtml(safeCtaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 22px;background:#0F2C59;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;border-radius:6px;">
+             ${safeCtaLabel}
+           </a>
+         </div>`
+      : '';
+
+  const shareHtml = `
+    <div style="margin-top:22px;padding:16px 18px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;">
+      <p style="margin:0 0 4px 0;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#B48A3E;font-weight:700;">
+        Difusión y Red Académica
+      </p>
+      <p style="margin:0 0 12px 0;font-size:12px;color:#4A5568;line-height:1.5;">
+        Comparta esta edición del Boletín en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
+      </p>
+      <div>
+        <a href="${escapeHtml(whatsappShareUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;background:#F9F9F7;border:1px solid #CBD5E1;border-radius:4px;font-size:12px;font-weight:600;color:#0F2C59;text-decoration:none;">
+          WhatsApp
+        </a>
+        <a href="${escapeHtml(xShareUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;background:#F9F9F7;border:1px solid #CBD5E1;border-radius:4px;font-size:12px;font-weight:600;color:#0F2C59;text-decoration:none;">
+          X (Twitter)
+        </a>
+        <a href="${escapeHtml(facebookShareUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;background:#F9F9F7;border:1px solid #CBD5E1;border-radius:4px;font-size:12px;font-weight:600;color:#0F2C59;text-decoration:none;">
+          Facebook
+        </a>
+        <a href="${escapeHtml(linkedInShareUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;background:#F9F9F7;border:1px solid #CBD5E1;border-radius:4px;font-size:12px;font-weight:600;color:#0F2C59;text-decoration:none;">
+          LinkedIn
+        </a>
+        <a href="${escapeHtml(mailShareUrl)}" style="display:inline-block;margin:0 0 6px 0;padding:7px 12px;background:#0F2C59;border:1px solid #0F2C59;border-radius:4px;font-size:12px;font-weight:600;color:#FFFFFF;text-decoration:none;">
+          Enviar a otra persona
+        </a>
+      </div>
+    </div>
+  `.trim();
+
+  const htmlBody = `
+    <div style="background:#F9F9F7;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1A1A1A;">
+      <div style="max-width:640px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden;">
+        <div style="background:#0F2C59;padding:24px 28px;color:#FFFFFF;">
+          <p style="margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#E6C98F;">
+            Boletín Histórico Institucional
+          </p>
+          <h1 style="margin:8px 0 0 0;font-family:Georgia,serif;font-size:22px;font-weight:600;color:#FFFFFF;">
+            ${safeInst}
+          </h1>
+          ${
+            safeSegment
+              ? `<p style="margin:8px 0 0 0;font-size:12px;color:#CBD5E1;">Edición dirigida a: ${safeSegment}</p>`
+              : ''
+          }
+        </div>
+        <div style="padding:24px 28px;background:#F9F9F7;">
+          <p style="margin:0 0 14px 0;font-family:Georgia,serif;font-size:18px;font-weight:600;color:#1A1A1A;">
+            ${safeSubject}
+          </p>
+          ${
+            safeIntro
+              ? `<p style="margin:0 0 20px 0;font-size:14px;line-height:1.65;color:#334155;">${safeIntro}</p>`
+              : ''
+          }
+          ${articleHtmlBlocks}
+          ${ctaHtml}
+          ${shareHtml}
+        </div>
+        <div style="padding:22px 28px;background:#0F2C59;border-top:3px solid #B48A3E;font-size:12px;color:#E2E8F0;line-height:1.6;">
+          <p style="margin:0;font-size:10px;letter-spacing:1.8px;text-transform:uppercase;color:#E6C98F;font-weight:700;">
+            ${safeSubtitle}
+          </p>
+          <p style="margin:4px 0 6px 0;font-family:Georgia,serif;font-size:16px;font-weight:600;color:#FFFFFF;">
+            ${safeInst}
+          </p>
+          <p style="margin:0 0 12px 0;font-size:12px;color:#CBD5E1;">
+            Institución encargada de custodiar, catalogar y difundir el patrimonio documental, hemerográfico y bibliográfico del Estado Zulia.
+          </p>
+          <p style="margin:0 0 3px 0;">
+            <strong style="color:#FFFFFF;">Sede:</strong> ${safeAddress} · ${safeCity}
+          </p>
+          <p style="margin:0 0 3px 0;">
+            <strong style="color:#FFFFFF;">Horario de atención en sala:</strong> ${safeHours}
+          </p>
+          <p style="margin:0 0 12px 0;">
+            ${safePhone ? `<strong style="color:#FFFFFF;">Teléfono:</strong> ${safePhone} &nbsp;|&nbsp; ` : ''}<strong style="color:#FFFFFF;">Correo:</strong> <a href="mailto:${safeEmail}" style="color:#E6C98F;text-decoration:underline;">${safeEmail}</a>
+          </p>
+          <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.18);font-size:11px;color:#CBD5E1;">
+            © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">Consultar Boletín y Catálogo Digital</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  `.trim();
+
+  const textArticles = params.articles
+    .map(
+      (art, i) =>
+        `${i + 1}. ${art.title}\n   ${art.type} · ${art.edition} (${art.date}) · Ref: ${art.doiOrFolio}\n   Autor: ${art.author?.name || 'Equipo Editorial'}\n   ${art.summary}`
+    )
+    .join('\n\n');
+
+  const textBody = [
+    `${params.institutionName} — Boletín Histórico`,
+    params.segmentLabel ? `Segmento: ${params.segmentLabel}` : '',
+    `Asunto: ${params.subject}`,
+    params.introText ? `\n${params.introText}` : '',
+    textArticles ? `\nARTÍCULOS INCLUIDOS:\n\n${textArticles}` : '',
+    safeCtaLabel && safeCtaUrl ? `\n${safeCtaLabel}: ${safeCtaUrl}` : '',
+    `\nCOMPARTIR ESTE BOLETÍN:\nEnlace directo: ${resolvedShareUrl}\nWhatsApp: ${whatsappShareUrl}`,
+    `\n---\n${params.institutionName} (${params.institutionSubtitle || 'Patrimonio y Memoria Documental'})\n${params.institutionAddress} · ${params.institutionCity || 'Maracaibo, Estado Zulia, Venezuela'}\nHorario: ${params.institutionHours || 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.'}${params.institutionPhone ? `\nTeléfono: ${params.institutionPhone}` : ''}\nCorreo: ${params.institutionEmail}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return { htmlBody, textBody };
+}
+
+function resolveCampaignSegmentation(params: {
+  subscribers: NewsletterSubscriberRecord[];
+  rawSegment: string;
+  rawTargetInterests: unknown;
+  includeFullBulletinSubscribers: boolean;
+  rawRecipientIds: unknown;
+}): {
+  segment: NewsletterCampaignRecord['segment'];
+  targetInterests: NewsletterInterestArea[];
+  recipientIds: string[];
+  targetSubscribers: NewsletterSubscriberRecord[];
+  segmentLabel: string;
+} {
+  const activeSubscribers = params.subscribers.filter((s) => s.status === 'Activo');
+  const parsedInterests = Array.isArray(params.rawTargetInterests)
+    ? Array.from(
+        new Set(
+          params.rawTargetInterests
+            .map((v) => sanitizeText(v, 120) as NewsletterInterestArea)
+            .filter((v) => ALLOWED_NEWSLETTER_INTERESTS.has(v))
+        )
+      )
+    : [];
+
+  const recipientIds = Array.isArray(params.rawRecipientIds)
+    ? Array.from(
+        new Set(params.rawRecipientIds.map((id) => sanitizeText(id, 100)).filter(Boolean))
+      )
+    : [];
+
+  let segment: NewsletterCampaignRecord['segment'] = 'Todos los activos';
+  let targetInterests: NewsletterInterestArea[] = [];
+
+  if (params.rawSegment === 'Selección manual') {
+    segment = 'Selección manual';
+  } else if (
+    params.rawSegment === 'Intereses múltiples' ||
+    parsedInterests.length > 1
+  ) {
+    if (parsedInterests.length === 1) {
+      segment = parsedInterests[0];
+      targetInterests = parsedInterests;
+    } else if (parsedInterests.length > 1) {
+      segment = 'Intereses múltiples';
+      targetInterests = parsedInterests;
+    }
+  } else if (ALLOWED_NEWSLETTER_INTERESTS.has(params.rawSegment as NewsletterInterestArea)) {
+    segment = params.rawSegment as NewsletterInterestArea;
+    targetInterests = [segment];
+  } else if (parsedInterests.length === 1) {
+    segment = parsedInterests[0];
+    targetInterests = parsedInterests;
+  }
+
+  const recipientIdSet = new Set(recipientIds);
+  const interestSet = new Set(targetInterests);
+
+  const targetSubscribers = activeSubscribers.filter((sub) => {
+    if (segment === 'Todos los activos') return true;
+    if (segment === 'Selección manual') {
+      return recipientIdSet.has(sub.id);
+    }
+    if (interestSet.has(sub.interestArea)) return true;
+    if (
+      params.includeFullBulletinSubscribers &&
+      sub.interestArea === 'Boletín completo (artículos, noticias y eventos)'
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  const segmentLabel =
+    segment === 'Intereses múltiples'
+      ? targetInterests.join(' · ')
+      : segment;
+
+  return {
+    segment,
+    targetInterests,
+    recipientIds,
+    targetSubscribers,
+    segmentLabel,
+  };
+}
 
 function sanitizeOptionalImageUrl(value: unknown): string {
   const clean = sanitizeText(value, 400);
@@ -812,6 +1153,86 @@ export function createApiApp(): express.Express {
     });
   });
 
+  // Public: Newsletter subscription from web portal or bulletin article modal
+  app.post('/api/newsletter/subscribe', async (req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    const fullName = sanitizeText(body.fullName, 140);
+    const email = sanitizeText(body.email, 140).toLowerCase();
+    const rawInterest = sanitizeText(body.interestArea, 120) as NewsletterInterestArea;
+    const acceptedTerms = Boolean(body.acceptedTerms);
+    const source: NewsletterSubscriberSource =
+      body.source === 'Artículo Boletín' ? 'Artículo Boletín' : 'Portal Web';
+
+    if (!fullName) {
+      res.status(400).json({
+        error: 'Ingrese su nombre y apellido para registrar la suscripción.',
+      });
+      return;
+    }
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({
+        error: 'Ingrese una dirección de correo electrónico válida.',
+      });
+      return;
+    }
+
+    if (!acceptedTerms) {
+      res.status(400).json({
+        error:
+          'Confirme la autorización de envío para recibir cada entrega del Boletín por correo electrónico.',
+      });
+      return;
+    }
+
+    const interestArea: NewsletterInterestArea = ALLOWED_NEWSLETTER_INTERESTS.has(rawInterest)
+      ? rawInterest
+      : 'Boletín completo (artículos, noticias y eventos)';
+
+    const existingIdx = store.newsletterSubscribers.findIndex(
+      (s) => s.email.toLowerCase() === email
+    );
+
+    let subscriber: NewsletterSubscriberRecord;
+    if (existingIdx >= 0) {
+      const existing = store.newsletterSubscribers[existingIdx];
+      subscriber = {
+        ...existing,
+        fullName,
+        interestArea,
+        source,
+        status: 'Activo',
+      };
+      store.newsletterSubscribers[existingIdx] = subscriber;
+    } else {
+      subscriber = {
+        id: `sub-${crypto.randomUUID()}`,
+        folio: `BOL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        fullName,
+        email,
+        interestArea,
+        source,
+        status: 'Activo',
+        createdAt: new Date().toISOString(),
+      };
+      store.newsletterSubscribers = [subscriber, ...store.newsletterSubscribers];
+    }
+
+    writeStore(store);
+    markStoreHydratedNow();
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      buildSubscribersSheet([subscriber]),
+    ]);
+
+    res.status(existingIdx >= 0 ? 200 : 201).json({
+      subscriber,
+      folio: subscriber.folio,
+      sheetsSync,
+    });
+  });
+
   // Admin auth status
   app.get('/api/admin/status', (_req, res) => {
     res.json({
@@ -880,6 +1301,8 @@ export function createApiApp(): express.Express {
       systemConfig: store.systemConfig,
       googleSheets: store.googleSheets,
       blogPosts: store.blogPosts,
+      newsletterSubscribers: store.newsletterSubscribers,
+      newsletterCampaigns: store.newsletterCampaigns,
       roles: store.roles,
       staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
     });
@@ -1447,6 +1870,8 @@ export function createApiApp(): express.Express {
         availability: result.store.availability,
         systemConfig: result.store.systemConfig,
         blogPosts: result.store.blogPosts,
+        newsletterSubscribers: result.store.newsletterSubscribers,
+        newsletterCampaigns: result.store.newsletterCampaigns,
         roles: result.store.roles,
         staffAccounts: result.store.staffAccounts.map(sanitizeStaffForClient),
         googleSheets: result.store.googleSheets,
@@ -1841,6 +2266,659 @@ export function createApiApp(): express.Express {
       sheetsSync,
     });
   });
+
+  // Admin: Newsletter Subscribers & Email Marketing Campaigns
+  app.post(
+    '/api/admin/newsletter/subscribers',
+    requireAdminAuth,
+    requirePermission('blog', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const fullName = sanitizeText(body.fullName, 140);
+      const email = sanitizeText(body.email, 140).toLowerCase();
+      const rawInterest = sanitizeText(body.interestArea, 120) as NewsletterInterestArea;
+
+      if (!fullName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({
+          error: 'Ingrese un nombre completo y un correo electrónico válido.',
+        });
+        return;
+      }
+
+      if (store.newsletterSubscribers.some((s) => s.email.toLowerCase() === email)) {
+        res.status(409).json({
+          error: 'Este correo ya está registrado en la lista de suscriptores del Boletín.',
+        });
+        return;
+      }
+
+      const interestArea: NewsletterInterestArea = ALLOWED_NEWSLETTER_INTERESTS.has(rawInterest)
+        ? rawInterest
+        : 'Boletín completo (artículos, noticias y eventos)';
+
+      const subscriber: NewsletterSubscriberRecord = {
+        id: `sub-${crypto.randomUUID()}`,
+        folio: `BOL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        fullName,
+        email,
+        interestArea,
+        source: 'Administrador',
+        status: 'Activo',
+        createdAt: new Date().toISOString(),
+      };
+
+      store.newsletterSubscribers = [subscriber, ...store.newsletterSubscribers];
+      writeStore(store);
+      markStoreHydratedNow();
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildSubscribersSheet([subscriber]),
+      ]);
+
+      res.status(201).json({
+        subscriber,
+        newsletterSubscribers: store.newsletterSubscribers,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  app.patch(
+    '/api/admin/newsletter/subscribers/:id',
+    requireAdminAuth,
+    requirePermission('blog', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const id = sanitizeText(req.params.id, 100);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const target = store.newsletterSubscribers.find((s) => s.id === id);
+
+      if (!target) {
+        res.status(404).json({ error: 'Suscriptor no encontrado.' });
+        return;
+      }
+
+      if (body.fullName !== undefined) {
+        const cleanName = sanitizeText(body.fullName, 140);
+        if (cleanName) target.fullName = cleanName;
+      }
+      if (body.interestArea !== undefined) {
+        const nextInterest = sanitizeText(body.interestArea, 120) as NewsletterInterestArea;
+        if (ALLOWED_NEWSLETTER_INTERESTS.has(nextInterest)) {
+          target.interestArea = nextInterest;
+        }
+      }
+      if (body.status === 'Activo' || body.status === 'Dado de baja') {
+        target.status = body.status as NewsletterSubscriberStatus;
+      }
+
+      writeStore(store);
+      markStoreHydratedNow();
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildSubscribersSheet([target]),
+      ]);
+
+      res.json({
+        subscriber: target,
+        newsletterSubscribers: store.newsletterSubscribers,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/newsletter/subscribers/:id',
+    requireAdminAuth,
+    requirePermission('blog', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const id = sanitizeText(req.params.id, 100);
+      const target = store.newsletterSubscribers.find((s) => s.id === id);
+
+      if (!target) {
+        res.status(404).json({ error: 'Suscriptor no encontrado.' });
+        return;
+      }
+
+      store.newsletterSubscribers = store.newsletterSubscribers.filter((s) => s.id !== id);
+      writeStore(store);
+      markStoreHydratedNow();
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Suscriptores',
+        'ID_Suscriptor',
+        [id]
+      );
+
+      res.json({
+        newsletterSubscribers: store.newsletterSubscribers,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  const executeCampaignDispatch = async (params: {
+    store: ArchiveStoreState;
+    campaign: NewsletterCampaignRecord;
+    targetSubscribers: NewsletterSubscriberRecord[];
+    selectedArticles: BlogArticleRecord[];
+    segmentLabel: string;
+    actorName: string;
+    shareUrl?: string;
+  }): Promise<NewsletterCampaignRecord> => {
+    const {
+      store,
+      campaign,
+      targetSubscribers,
+      selectedArticles,
+      segmentLabel,
+      actorName,
+      shareUrl,
+    } = params;
+    const { htmlBody, textBody } = buildNewsletterEmailContent({
+      institutionName: store.systemConfig.institutionName,
+      institutionSubtitle: store.systemConfig.subtitle,
+      institutionCity: store.systemConfig.city,
+      institutionAddress: store.systemConfig.address,
+      institutionHours: store.systemConfig.hours,
+      institutionPhone: store.systemConfig.phone,
+      institutionEmail: store.systemConfig.email,
+      shareUrl,
+      subject: campaign.subject,
+      introText: campaign.introText,
+      segmentLabel,
+      ctaLabel: campaign.ctaLabel,
+      ctaUrl: campaign.ctaUrl,
+      articles: selectedArticles,
+    });
+
+    const nowIso = new Date().toISOString();
+    let sentCount = 0;
+    let failedCount = 0;
+    let status: NewsletterCampaignRecord['status'] = 'Registrada (sin webhook)';
+    let deliveryDetails =
+      'Campaña guardada en historial. Configure y actualice el Web App de Google Apps Script para enviar correos automáticamente.';
+
+    if (store.googleSheets.webhookUrl) {
+      const dispatchRes = await sendNewsletterViaGoogleAppsScript(
+        store.googleSheets.webhookUrl,
+        {
+          subject: campaign.subject,
+          htmlBody,
+          textBody,
+          senderName: store.systemConfig.institutionName,
+          recipients: targetSubscribers.map((s) => ({
+            email: s.email,
+            name: s.fullName,
+          })),
+        }
+      );
+
+      if (dispatchRes.ok && dispatchRes.mailSupported !== true) {
+        status = 'Error';
+        failedCount = targetSubscribers.length;
+        deliveryDetails =
+          'El Web App de Google Apps Script actual no incluye el módulo de envío de correos. Copie el código actualizado desde Configuración General → Google Sheets y publique una Nueva versión.';
+      } else if (dispatchRes.ok) {
+        sentCount = dispatchRes.sentCount ?? targetSubscribers.length;
+        failedCount = dispatchRes.failedCount ?? 0;
+        status =
+          sentCount === 0 && failedCount > 0
+            ? 'Error'
+            : failedCount > 0
+              ? 'Parcial'
+              : 'Enviada';
+        deliveryDetails = dispatchRes.message;
+
+        if (sentCount > 0) {
+          const deliveredSet = new Set(targetSubscribers.map((s) => s.id));
+          store.newsletterSubscribers = store.newsletterSubscribers.map((s) =>
+            deliveredSet.has(s.id) ? { ...s, lastSentAt: nowIso } : s
+          );
+        }
+      } else {
+        status = 'Error';
+        sentCount = dispatchRes.sentCount ?? 0;
+        failedCount = dispatchRes.failedCount ?? targetSubscribers.length;
+        deliveryDetails = dispatchRes.message;
+      }
+    }
+
+    const updatedCampaign: NewsletterCampaignRecord = {
+      ...campaign,
+      recipientCount: targetSubscribers.length,
+      sentCount,
+      failedCount,
+      status,
+      deliveryDetails,
+      createdAt: nowIso,
+      sentBy: actorName,
+    };
+
+    const existingIdx = store.newsletterCampaigns.findIndex(
+      (c) => c.id === updatedCampaign.id
+    );
+    if (existingIdx >= 0) {
+      store.newsletterCampaigns[existingIdx] = updatedCampaign;
+    } else {
+      store.newsletterCampaigns = [updatedCampaign, ...store.newsletterCampaigns];
+    }
+
+    writeStore(store);
+    markStoreHydratedNow();
+
+    return updatedCampaign;
+  };
+
+  // Create or save a segmented email campaign draft (or send immediately if mode === 'send')
+  app.post(
+    '/api/admin/newsletter/campaigns',
+    requireAdminAuth,
+    requirePermission('blog', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const campaignName = sanitizeText(body.campaignName, 160);
+      const subject = sanitizeText(body.subject, 200);
+      const introText = sanitizeText(body.introText, 2400);
+      const ctaLabel = sanitizeText(body.ctaLabel, 80);
+      const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
+      const rawArticleIds = Array.isArray(body.articleIds)
+        ? body.articleIds.map((id) => sanitizeText(id, 100)).filter(Boolean)
+        : [];
+      const includeFullBulletinSubscribers =
+        body.includeFullBulletinSubscribers !== false;
+
+      if (!subject) {
+        res.status(400).json({
+          error: 'Indique el asunto del correo electrónico para la campaña.',
+        });
+        return;
+      }
+
+      const selectedArticles = store.blogPosts.filter((p) =>
+        rawArticleIds.includes(p.id)
+      );
+      if (selectedArticles.length === 0 && !introText) {
+        res.status(400).json({
+          error: 'Seleccione al menos un artículo del Boletín o redacte un mensaje editorial.',
+        });
+        return;
+      }
+
+      const resolved = resolveCampaignSegmentation({
+        subscribers: store.newsletterSubscribers,
+        rawSegment: sanitizeText(body.segment, 120),
+        rawTargetInterests: body.targetInterests,
+        includeFullBulletinSubscribers,
+        rawRecipientIds: body.recipientIds,
+      });
+
+      const draftCampaign: NewsletterCampaignRecord = {
+        id: `cmp-${crypto.randomUUID()}`,
+        campaignName: campaignName || subject,
+        subject,
+        introText,
+        ctaLabel: ctaLabel || undefined,
+        ctaUrl: ctaUrl || undefined,
+        articleIds: selectedArticles.map((a) => a.id),
+        articleTitles: selectedArticles.map((a) => a.title),
+        segment: resolved.segment,
+        targetInterests:
+          resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
+        includeFullBulletinSubscribers,
+        recipientIds:
+          resolved.segment === 'Selección manual' ? resolved.recipientIds : undefined,
+        recipientCount: resolved.targetSubscribers.length,
+        sentCount: 0,
+        failedCount: 0,
+        status: 'Borrador',
+        deliveryDetails: `Borrador listo para ${resolved.targetSubscribers.length} suscriptor(es) activos en «${resolved.segmentLabel}».`,
+        createdAt: new Date().toISOString(),
+        sentBy: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
+      };
+
+      store.newsletterCampaigns = [draftCampaign, ...store.newsletterCampaigns];
+      writeStore(store);
+      markStoreHydratedNow();
+
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildCampaignsSheet([draftCampaign]),
+      ]);
+
+      res.status(201).json({
+        campaign: draftCampaign,
+        newsletterCampaigns: store.newsletterCampaigns,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  app.put(
+    '/api/admin/newsletter/campaigns/:id',
+    requireAdminAuth,
+    requirePermission('blog', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const id = sanitizeText(req.params.id, 100);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const idx = store.newsletterCampaigns.findIndex((c) => c.id === id);
+
+      if (idx === -1) {
+        res.status(404).json({ error: 'Campaña no encontrada.' });
+        return;
+      }
+
+      const existing = store.newsletterCampaigns[idx];
+      const campaignName = sanitizeText(body.campaignName, 160) || existing.campaignName;
+      const subject = sanitizeText(body.subject, 200) || existing.subject;
+      const introText =
+        body.introText !== undefined
+          ? sanitizeText(body.introText, 2400)
+          : existing.introText;
+      const ctaLabel =
+        body.ctaLabel !== undefined
+          ? sanitizeText(body.ctaLabel, 80)
+          : existing.ctaLabel || '';
+      const ctaUrl =
+        body.ctaUrl !== undefined
+          ? sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500))
+          : sanitizeOptionalCtaUrl(existing.ctaUrl || '');
+      const rawArticleIds = Array.isArray(body.articleIds)
+        ? body.articleIds.map((aid) => sanitizeText(aid, 100)).filter(Boolean)
+        : existing.articleIds;
+      const includeFullBulletinSubscribers =
+        body.includeFullBulletinSubscribers !== undefined
+          ? body.includeFullBulletinSubscribers !== false
+          : existing.includeFullBulletinSubscribers !== false;
+
+      const selectedArticles = store.blogPosts.filter((p) =>
+        rawArticleIds.includes(p.id)
+      );
+      if (selectedArticles.length === 0 && !introText) {
+        res.status(400).json({
+          error: 'Seleccione al menos un artículo del Boletín o redacte un mensaje editorial.',
+        });
+        return;
+      }
+
+      const resolved = resolveCampaignSegmentation({
+        subscribers: store.newsletterSubscribers,
+        rawSegment:
+          body.segment !== undefined
+            ? sanitizeText(body.segment, 120)
+            : existing.segment,
+        rawTargetInterests:
+          body.targetInterests !== undefined
+            ? body.targetInterests
+            : existing.targetInterests,
+        includeFullBulletinSubscribers,
+        rawRecipientIds:
+          body.recipientIds !== undefined ? body.recipientIds : existing.recipientIds,
+      });
+
+      const updated: NewsletterCampaignRecord = {
+        ...existing,
+        campaignName: campaignName || subject,
+        subject,
+        introText,
+        ctaLabel: ctaLabel || undefined,
+        ctaUrl: ctaUrl || undefined,
+        articleIds: selectedArticles.map((a) => a.id),
+        articleTitles: selectedArticles.map((a) => a.title),
+        segment: resolved.segment,
+        targetInterests:
+          resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
+        includeFullBulletinSubscribers,
+        recipientIds:
+          resolved.segment === 'Selección manual' ? resolved.recipientIds : undefined,
+        recipientCount: resolved.targetSubscribers.length,
+        status: existing.status === 'Enviada' ? existing.status : 'Borrador',
+        deliveryDetails:
+          existing.status === 'Enviada'
+            ? existing.deliveryDetails
+            : `Borrador actualizado para ${resolved.targetSubscribers.length} suscriptor(es) activos en «${resolved.segmentLabel}».`,
+        sentBy: authReq.adminStaff?.fullName || existing.sentBy,
+      };
+
+      store.newsletterCampaigns[idx] = updated;
+      writeStore(store);
+      markStoreHydratedNow();
+
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+        buildCampaignsSheet([updated]),
+      ]);
+
+      res.json({
+        campaign: updated,
+        newsletterCampaigns: store.newsletterCampaigns,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/newsletter/campaigns/:id/send',
+    requireAdminAuth,
+    requirePermission('blog', 'approveManage'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const id = sanitizeText(req.params.id, 100);
+      const existing = store.newsletterCampaigns.find((c) => c.id === id);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Campaña no encontrada.' });
+        return;
+      }
+
+      const resolved = resolveCampaignSegmentation({
+        subscribers: store.newsletterSubscribers,
+        rawSegment: existing.segment,
+        rawTargetInterests: existing.targetInterests,
+        includeFullBulletinSubscribers: existing.includeFullBulletinSubscribers !== false,
+        rawRecipientIds: existing.recipientIds,
+      });
+
+      if (resolved.targetSubscribers.length === 0) {
+        res.status(400).json({
+          error:
+            'No existen suscriptores activos en la segmentación configurada para esta campaña.',
+        });
+        return;
+      }
+
+      const selectedArticles = store.blogPosts.filter((p) =>
+        existing.articleIds.includes(p.id)
+      );
+
+      const reqOrigin =
+        sanitizeOptionalCtaUrl(req.headers.origin) ||
+        (req.get('host') ? `${req.protocol}://${req.get('host')}` : '');
+      const shareUrl = reqOrigin ? `${reqOrigin.replace(/\/+$/, '')}/#boletin` : undefined;
+
+      const sentCampaign = await executeCampaignDispatch({
+        store,
+        campaign: existing,
+        targetSubscribers: resolved.targetSubscribers,
+        selectedArticles,
+        segmentLabel: resolved.segmentLabel,
+        actorName: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
+        shareUrl,
+      });
+
+      const sheetsToSync: GoogleSheetSyncPayload[] = [
+        buildCampaignsSheet([sentCampaign]),
+      ];
+      if (sentCampaign.sentCount > 0) {
+        sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
+      }
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
+
+      res.json({
+        campaign: sentCampaign,
+        newsletterCampaigns: store.newsletterCampaigns,
+        newsletterSubscribers: store.newsletterSubscribers,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/admin/newsletter/campaigns/:id',
+    requireAdminAuth,
+    requirePermission('blog', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const id = sanitizeText(req.params.id, 100);
+      const target = store.newsletterCampaigns.find((c) => c.id === id);
+
+      if (!target) {
+        res.status(404).json({ error: 'Campaña no encontrada.' });
+        return;
+      }
+
+      store.newsletterCampaigns = store.newsletterCampaigns.filter((c) => c.id !== id);
+      writeStore(store);
+      markStoreHydratedNow();
+
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Campanas',
+        'ID_Campana',
+        [id]
+      );
+
+      res.json({
+        newsletterCampaigns: store.newsletterCampaigns,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/newsletter/send',
+    requireAdminAuth,
+    requirePermission('blog', 'approveManage'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+
+      const campaignId = sanitizeText(body.campaignId, 100);
+      const campaignName = sanitizeText(body.campaignName, 160);
+      const subject = sanitizeText(body.subject, 200);
+      const introText = sanitizeText(body.introText, 2400);
+      const ctaLabel = sanitizeText(body.ctaLabel, 80);
+      const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
+      const rawArticleIds = Array.isArray(body.articleIds)
+        ? body.articleIds.map((id) => sanitizeText(id, 100)).filter(Boolean)
+        : [];
+      const includeFullBulletinSubscribers =
+        body.includeFullBulletinSubscribers !== false;
+
+      if (!subject) {
+        res.status(400).json({
+          error: 'Indique el asunto del correo electrónico para enviar el Boletín.',
+        });
+        return;
+      }
+
+      const selectedArticles = store.blogPosts.filter((p) =>
+        rawArticleIds.includes(p.id)
+      );
+      if (selectedArticles.length === 0 && !introText) {
+        res.status(400).json({
+          error: 'Seleccione al menos un artículo del Boletín o redacte un mensaje editorial.',
+        });
+        return;
+      }
+
+      const resolved = resolveCampaignSegmentation({
+        subscribers: store.newsletterSubscribers,
+        rawSegment: sanitizeText(body.segment, 120),
+        rawTargetInterests: body.targetInterests,
+        includeFullBulletinSubscribers,
+        rawRecipientIds: body.recipientIds,
+      });
+
+      if (resolved.targetSubscribers.length === 0) {
+        res.status(400).json({
+          error:
+            'No existen suscriptores activos en el segmento seleccionado para realizar el envío.',
+        });
+        return;
+      }
+
+      const baseCampaign: NewsletterCampaignRecord = {
+        id:
+          campaignId && store.newsletterCampaigns.some((c) => c.id === campaignId)
+            ? campaignId
+            : `cmp-${crypto.randomUUID()}`,
+        campaignName: campaignName || subject,
+        subject,
+        introText,
+        ctaLabel: ctaLabel || undefined,
+        ctaUrl: ctaUrl || undefined,
+        articleIds: selectedArticles.map((a) => a.id),
+        articleTitles: selectedArticles.map((a) => a.title),
+        segment: resolved.segment,
+        targetInterests:
+          resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
+        includeFullBulletinSubscribers,
+        recipientIds:
+          resolved.segment === 'Selección manual' ? resolved.recipientIds : undefined,
+        recipientCount: resolved.targetSubscribers.length,
+        sentCount: 0,
+        failedCount: 0,
+        status: 'Borrador',
+        deliveryDetails: '',
+        createdAt: new Date().toISOString(),
+        sentBy: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
+      };
+
+      const reqOrigin =
+        sanitizeOptionalCtaUrl(req.headers.origin) ||
+        (req.get('host') ? `${req.protocol}://${req.get('host')}` : '');
+      const shareUrl = reqOrigin ? `${reqOrigin.replace(/\/+$/, '')}/#boletin` : undefined;
+
+      const campaign = await executeCampaignDispatch({
+        store,
+        campaign: baseCampaign,
+        targetSubscribers: resolved.targetSubscribers,
+        selectedArticles,
+        segmentLabel: resolved.segmentLabel,
+        actorName: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
+        shareUrl,
+      });
+
+      const sheetsToSync: GoogleSheetSyncPayload[] = [
+        buildCampaignsSheet([campaign]),
+      ];
+      if (campaign.sentCount > 0) {
+        sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
+      }
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
+
+      res.status(201).json({
+        campaign,
+        newsletterCampaigns: store.newsletterCampaigns,
+        newsletterSubscribers: store.newsletterSubscribers,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
 
   // Admin: Inventory Database Bulk Import (Google Sheets / CSV / XLSX)
   app.post(

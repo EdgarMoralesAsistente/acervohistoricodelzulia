@@ -23,6 +23,9 @@ import type {
   InventoryRecord,
   LoanItemRecord,
   LoanStatus,
+  NewsletterCampaignRecord,
+  NewsletterInterestArea,
+  NewsletterSubscriberRecord,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
@@ -180,6 +183,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     autoSync: false,
   });
   const [blogPosts, setBlogPosts] = useState<BlogArticleRecord[]>([]);
+  const [newsletterSubscribers, setNewsletterSubscribers] = useState<
+    NewsletterSubscriberRecord[]
+  >([]);
+  const [newsletterCampaigns, setNewsletterCampaigns] = useState<
+    NewsletterCampaignRecord[]
+  >([]);
   const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
 
@@ -251,6 +260,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           systemConfig: SystemGeneralConfig;
           googleSheets: GoogleSheetsConfig;
           blogPosts: BlogArticleRecord[];
+          newsletterSubscribers?: NewsletterSubscriberRecord[];
+          newsletterCampaigns?: NewsletterCampaignRecord[];
           roles: AdminRoleDefinition[];
           staffAccounts: StaffAccount[];
         };
@@ -276,6 +287,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         }
 
         setBlogPosts(data.blogPosts ?? []);
+        setNewsletterSubscribers(data.newsletterSubscribers ?? []);
+        setNewsletterCampaigns(data.newsletterCampaigns ?? []);
         setRoles(data.roles ?? []);
         setStaffAccounts(data.staffAccounts ?? []);
         if (data.loans && data.loans.length > 0) {
@@ -624,6 +637,337 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       notifySyncChange('admin');
     } catch {
       setStatusError('Error al eliminar el artículo.');
+    }
+  };
+
+  // --- Handlers: Newsletter Subscribers & Email Marketing Campaigns ---
+  const handleCreateSubscriber = async (payload: {
+    fullName: string;
+    email: string;
+    interestArea: NewsletterInterestArea;
+  }): Promise<boolean> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/newsletter/subscribers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return false;
+      }
+      const data = (await res.json()) as {
+        subscriber?: NewsletterSubscriberRecord;
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        sheetsSync?: { synced: boolean; message: string };
+        error?: string;
+      };
+      if (!res.ok || !data.newsletterSubscribers) {
+        setStatusError(data.error || 'No se pudo agregar al suscriptor.');
+        return false;
+      }
+      setNewsletterSubscribers(data.newsletterSubscribers);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      const sheetNote = data.sheetsSync?.synced
+        ? ' y sincronizado en Google Sheets (Suscriptores).'
+        : '.';
+      setStatusFeedback(
+        `Suscriptor «${data.subscriber?.fullName ?? payload.fullName}» incorporado${sheetNote}`
+      );
+      notifySyncChange('admin');
+      return true;
+    } catch {
+      setStatusError('Error de conexión al registrar el suscriptor.');
+      return false;
+    }
+  };
+
+  const handleUpdateSubscriber = async (
+    id: string,
+    payload: Partial<NewsletterSubscriberRecord>
+  ) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/newsletter/subscribers/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        subscriber?: NewsletterSubscriberRecord;
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.newsletterSubscribers) {
+        setStatusError(data.error || 'No se pudo actualizar el suscriptor.');
+        return;
+      }
+      setNewsletterSubscribers(data.newsletterSubscribers);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        `Suscriptor «${data.subscriber?.email ?? ''}» actualizado (${data.subscriber?.status ?? ''}).`
+      );
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al actualizar el suscriptor.');
+    }
+  };
+
+  const handleDeleteSubscriber = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/newsletter/subscribers/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.newsletterSubscribers) {
+        setStatusError(data.error || 'No se pudo eliminar el suscriptor.');
+        return;
+      }
+      setNewsletterSubscribers(data.newsletterSubscribers);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback('Suscriptor eliminado de la lista del Boletín.');
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al eliminar el suscriptor.');
+    }
+  };
+
+  const handleSaveCampaignDraft = async (payload: {
+    id?: string;
+    campaignName: string;
+    subject: string;
+    introText: string;
+    ctaLabel?: string;
+    ctaUrl?: string;
+    articleIds: string[];
+    segment: NewsletterCampaignRecord['segment'];
+    targetInterests?: NewsletterInterestArea[];
+    includeFullBulletinSubscribers?: boolean;
+    recipientIds?: string[];
+  }): Promise<NewsletterCampaignRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const endpoint = payload.id
+        ? `/api/admin/newsletter/campaigns/${encodeURIComponent(payload.id)}`
+        : '/api/admin/newsletter/campaigns';
+      const method = payload.id ? 'PUT' : 'POST';
+      const res = await fetch(endpoint, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return null;
+      }
+      const data = (await res.json()) as {
+        campaign?: NewsletterCampaignRecord;
+        newsletterCampaigns?: NewsletterCampaignRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.campaign) {
+        setStatusError(data.error || 'No se pudo guardar el borrador de campaña.');
+        return null;
+      }
+      if (Array.isArray(data.newsletterCampaigns)) {
+        setNewsletterCampaigns(data.newsletterCampaigns);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        `Campaña «${data.campaign.campaignName || data.campaign.subject}» guardada como borrador (${data.campaign.recipientCount} destinatarios en el segmento).`
+      );
+      notifySyncChange('admin');
+      return data.campaign;
+    } catch {
+      setStatusError('Error de conexión al guardar la campaña.');
+      return null;
+    }
+  };
+
+  const handleDispatchExistingCampaign = async (
+    id: string
+  ): Promise<NewsletterCampaignRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(
+        `/api/admin/newsletter/campaigns/${encodeURIComponent(id)}/send`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return null;
+      }
+      const data = (await res.json()) as {
+        campaign?: NewsletterCampaignRecord;
+        newsletterCampaigns?: NewsletterCampaignRecord[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.campaign) {
+        setStatusError(data.error || 'No se pudo enviar la campaña.');
+        return null;
+      }
+      if (Array.isArray(data.newsletterCampaigns)) {
+        setNewsletterCampaigns(data.newsletterCampaigns);
+      }
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+
+      if (data.campaign.status === 'Error') {
+        setStatusError(`El envío registró un error: ${data.campaign.deliveryDetails}`);
+      } else if (data.campaign.status === 'Registrada (sin webhook)') {
+        setStatusFeedback(
+          `Campaña registrada para ${data.campaign.recipientCount} destinatarios. Configure y actualice su Google Apps Script para enviar los correos automáticamente.`
+        );
+      } else {
+        setStatusFeedback(
+          `Campaña «${data.campaign.campaignName || data.campaign.subject}» enviada (${data.campaign.sentCount}/${data.campaign.recipientCount} correos entregados) y registrada en Google Sheets.`
+        );
+      }
+      notifySyncChange('admin');
+      return data.campaign;
+    } catch {
+      setStatusError('Error de conexión al enviar la campaña.');
+      return null;
+    }
+  };
+
+  const handleDeleteCampaign = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(
+        `/api/admin/newsletter/campaigns/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        newsletterCampaigns?: NewsletterCampaignRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.newsletterCampaigns) {
+        setStatusError(data.error || 'No se pudo eliminar la campaña.');
+        return;
+      }
+      setNewsletterCampaigns(data.newsletterCampaigns);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback('Campaña eliminada del historial.');
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al eliminar la campaña.');
+    }
+  };
+
+  const handleSendNewsletterCampaign = async (payload: {
+    campaignId?: string;
+    campaignName?: string;
+    subject: string;
+    introText: string;
+    ctaLabel?: string;
+    ctaUrl?: string;
+    articleIds: string[];
+    segment: NewsletterCampaignRecord['segment'];
+    targetInterests?: NewsletterInterestArea[];
+    includeFullBulletinSubscribers?: boolean;
+    recipientIds?: string[];
+  }): Promise<NewsletterCampaignRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/newsletter/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return null;
+      }
+      const data = (await res.json()) as {
+        campaign?: NewsletterCampaignRecord;
+        newsletterCampaigns?: NewsletterCampaignRecord[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.campaign) {
+        setStatusError(data.error || 'No se pudo procesar el envío del boletín.');
+        return null;
+      }
+      if (Array.isArray(data.newsletterCampaigns)) {
+        setNewsletterCampaigns(data.newsletterCampaigns);
+      }
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+
+      if (data.campaign.status === 'Error') {
+        setStatusError(
+          `El envío registró un error: ${data.campaign.deliveryDetails}`
+        );
+      } else if (data.campaign.status === 'Registrada (sin webhook)') {
+        setStatusFeedback(
+          `Campaña registrada para ${data.campaign.recipientCount} destinatarios. Configure y actualice su Google Apps Script para el envío automático por correo.`
+        );
+      } else {
+        setStatusFeedback(
+          `Boletín enviado (${data.campaign.sentCount}/${data.campaign.recipientCount} correos entregados) y guardado en Google Sheets.`
+        );
+      }
+      notifySyncChange('admin');
+      return data.campaign;
+    } catch {
+      setStatusError('Error de conexión al enviar la campaña del boletín.');
+      return null;
     }
   };
 
@@ -1233,6 +1577,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         availability?: AvailabilityConfig;
         systemConfig?: SystemGeneralConfig;
         blogPosts?: BlogArticleRecord[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        newsletterCampaigns?: NewsletterCampaignRecord[];
         roles?: AdminRoleDefinition[];
         staffAccounts?: StaffAccount[];
         googleSheets?: GoogleSheetsConfig;
@@ -1251,6 +1597,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       if (data.availability) setAvailability(data.availability);
       if (data.systemConfig) setSystemConfig(data.systemConfig);
       if (Array.isArray(data.blogPosts)) setBlogPosts(data.blogPosts);
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
+      if (Array.isArray(data.newsletterCampaigns)) {
+        setNewsletterCampaigns(data.newsletterCampaigns);
+      }
       if (Array.isArray(data.roles)) setRoles(data.roles);
       if (Array.isArray(data.staffAccounts)) setStaffAccounts(data.staffAccounts);
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
@@ -1712,9 +2064,23 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           {activeTab === 'blog' && (
             <AdminBlogTab
               blogPosts={blogPosts}
+              subscribers={newsletterSubscribers}
+              campaigns={newsletterCampaigns}
+              systemConfig={systemConfig}
+              sheetsConnected={Boolean(sheetsConfig.webhookUrl)}
+              canCreateEdit={hasModulePermission('blog', 'createEdit')}
+              canApproveManage={hasModulePermission('blog', 'approveManage')}
+              canDeleteExport={hasModulePermission('blog', 'exportDelete')}
               onCreatePost={handleCreateBlogPost}
               onUpdatePost={handleUpdateBlogPost}
               onDeletePost={handleDeleteBlogPost}
+              onCreateSubscriber={handleCreateSubscriber}
+              onUpdateSubscriber={handleUpdateSubscriber}
+              onDeleteSubscriber={handleDeleteSubscriber}
+              onSaveCampaignDraft={handleSaveCampaignDraft}
+              onSendCampaign={handleSendNewsletterCampaign}
+              onDispatchExistingCampaign={handleDispatchExistingCampaign}
+              onDeleteCampaign={handleDeleteCampaign}
             />
           )}
 

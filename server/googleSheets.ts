@@ -3,6 +3,9 @@ import type {
   AvailabilityConfig,
   BlogArticleRecord,
   InventoryRecord,
+  NewsletterCampaignRecord,
+  NewsletterInterestArea,
+  NewsletterSubscriberRecord,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
@@ -22,6 +25,8 @@ export type GoogleSheetTableName =
   | 'Prestamos'
   | 'Usuarios'
   | 'Boletin'
+  | 'Suscriptores'
+  | 'Campanas'
   | 'Personal'
   | 'Roles'
   | 'Configuracion';
@@ -572,6 +577,97 @@ export function buildConfigSheet(
   };
 }
 
+export const SUBSCRIBERS_HEADERS: string[] = [
+  'ID_Suscriptor',
+  'Folio',
+  'Nombre_Completo',
+  'Correo',
+  'Area_Interes',
+  'Origen',
+  'Estado',
+  'Fecha_Suscripcion',
+  'Ultimo_Envio',
+];
+
+export function buildSubscribersSheet(
+  subscribers: NewsletterSubscriberRecord[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    sheetName: 'Suscriptores',
+    keyField: 'ID_Suscriptor',
+    headers: SUBSCRIBERS_HEADERS,
+    rows: subscribers.map((s) => ({
+      ID_Suscriptor: sanitizeSheetCell(s.id),
+      Folio: sanitizeSheetCell(s.folio),
+      Nombre_Completo: sanitizeSheetCell(s.fullName),
+      Correo: sanitizeSheetCell(s.email),
+      Area_Interes: sanitizeSheetCell(s.interestArea),
+      Origen: sanitizeSheetCell(s.source),
+      Estado: sanitizeSheetCell(s.status),
+      Fecha_Suscripcion: sanitizeSheetCell(s.createdAt),
+      Ultimo_Envio: sanitizeSheetCell(s.lastSentAt || ''),
+    })),
+    replaceAll,
+  };
+}
+
+export const CAMPAIGNS_HEADERS: string[] = [
+  'ID_Campana',
+  'Nombre_Campana',
+  'Asunto',
+  'Resumen_Mensaje',
+  'Articulos_Incluidos',
+  'IDs_Articulos',
+  'Segmento',
+  'Intereses_Objetivo',
+  'Incluye_Boletin_Completo',
+  'IDs_Destinatarios',
+  'CTA_Texto',
+  'CTA_URL',
+  'Total_Destinatarios',
+  'Enviados',
+  'Fallidos',
+  'Estado_Envio',
+  'Detalle_Entrega',
+  'Enviado_Por',
+  'Fecha_Envio',
+];
+
+export function buildCampaignsSheet(
+  campaigns: NewsletterCampaignRecord[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    sheetName: 'Campanas',
+    keyField: 'ID_Campana',
+    headers: CAMPAIGNS_HEADERS,
+    rows: campaigns.map((c) => ({
+      ID_Campana: sanitizeSheetCell(c.id),
+      Nombre_Campana: sanitizeSheetCell(c.campaignName || c.subject),
+      Asunto: sanitizeSheetCell(c.subject),
+      Resumen_Mensaje: sanitizeSheetCell(c.introText),
+      Articulos_Incluidos: sanitizeSheetCell(c.articleTitles.join(' | ')),
+      IDs_Articulos: sanitizeSheetCell(c.articleIds.join(', ')),
+      Segmento: sanitizeSheetCell(c.segment),
+      Intereses_Objetivo: sanitizeSheetCell((c.targetInterests || []).join(' | ')),
+      Incluye_Boletin_Completo:
+        c.includeFullBulletinSubscribers === false ? 'No' : 'Sí',
+      IDs_Destinatarios: sanitizeSheetCell((c.recipientIds || []).join(', ')),
+      CTA_Texto: sanitizeSheetCell(c.ctaLabel || ''),
+      CTA_URL: sanitizeSheetCell(c.ctaUrl || ''),
+      Total_Destinatarios: Number(c.recipientCount || 0),
+      Enviados: Number(c.sentCount || 0),
+      Fallidos: Number(c.failedCount || 0),
+      Estado_Envio: sanitizeSheetCell(c.status),
+      Detalle_Entrega: sanitizeSheetCell(c.deliveryDetails),
+      Enviado_Por: sanitizeSheetCell(c.sentBy),
+      Fecha_Envio: sanitizeSheetCell(c.createdAt),
+    })),
+    replaceAll,
+  };
+}
+
 export function buildAllBackendSheets(
   store: ArchiveStoreState
 ): GoogleSheetSyncPayload[] {
@@ -581,16 +677,23 @@ export function buildAllBackendSheets(
     buildLoansSheet(store.loans, true),
     buildUsersSheet(store.registeredUsers, true),
     buildBlogSheet(store.blogPosts, true),
+    buildSubscribersSheet(store.newsletterSubscribers, true),
+    buildCampaignsSheet(store.newsletterCampaigns, true),
     buildStaffSheet(store.staffAccounts, store.roles, true),
     buildRolesSheet(store.roles, true),
     buildConfigSheet(store.systemConfig, store.availability),
   ];
 }
 
-function interpretAppsScriptResponse(rawText: string): {
+interface AppsScriptResponseResult {
   ok: boolean;
   message: string;
-} {
+  sentCount?: number;
+  failedCount?: number;
+  mailSupported?: boolean;
+}
+
+function interpretAppsScriptResponse(rawText: string): AppsScriptResponseResult {
   const trimmed = rawText.trim();
   if (!trimmed) {
     return { ok: true, message: 'Sincronizado con Google Sheets.' };
@@ -609,6 +712,9 @@ function interpretAppsScriptResponse(rawText: string): {
       ok?: boolean;
       error?: string;
       message?: string;
+      sentCount?: number;
+      failedCount?: number;
+      mailSupported?: boolean;
     };
     if (parsed.ok === false) {
       return {
@@ -616,12 +722,18 @@ function interpretAppsScriptResponse(rawText: string): {
         message:
           parsed.error ||
           parsed.message ||
-          'Google Apps Script rechazó la sincronización.',
+          'Google Apps Script rechazó la operación.',
+        sentCount: typeof parsed.sentCount === 'number' ? parsed.sentCount : undefined,
+        failedCount: typeof parsed.failedCount === 'number' ? parsed.failedCount : undefined,
+        mailSupported: typeof parsed.mailSupported === 'boolean' ? parsed.mailSupported : undefined,
       };
     }
     return {
       ok: true,
       message: parsed.message || 'Sincronizado con Google Sheets.',
+      sentCount: typeof parsed.sentCount === 'number' ? parsed.sentCount : undefined,
+      failedCount: typeof parsed.failedCount === 'number' ? parsed.failedCount : undefined,
+      mailSupported: typeof parsed.mailSupported === 'boolean' ? parsed.mailSupported : undefined,
     };
   } catch {
     return { ok: true, message: 'Sincronizado con Google Sheets.' };
@@ -631,7 +743,7 @@ function interpretAppsScriptResponse(rawText: string): {
 async function sendGoogleSheetsRequest(
   webhookUrl: string,
   payloadBody: Record<string, unknown>
-): Promise<{ ok: boolean; message: string }> {
+): Promise<AppsScriptResponseResult> {
   const validation = validateGoogleSheetsWebhookUrl(webhookUrl);
   if (!validation.valid || !validation.normalizedUrl) {
     return {
@@ -778,6 +890,35 @@ export async function deleteGoogleSheetRows(
     sheetName,
     keyField,
     keys,
+  });
+}
+
+export async function sendNewsletterViaGoogleAppsScript(
+  webhookUrl: string,
+  payload: {
+    subject: string;
+    htmlBody: string;
+    textBody: string;
+    senderName: string;
+    recipients: Array<{ email: string; name: string }>;
+  }
+): Promise<AppsScriptResponseResult> {
+  if (payload.recipients.length === 0) {
+    return {
+      ok: false,
+      message: 'No hay destinatarios activos seleccionados.',
+      sentCount: 0,
+      failedCount: 0,
+    };
+  }
+  return sendGoogleSheetsRequest(webhookUrl, {
+    source: 'acervo-historico-zulia',
+    action: 'send_newsletter',
+    subject: payload.subject,
+    htmlBody: payload.htmlBody,
+    textBody: payload.textBody,
+    senderName: payload.senderName,
+    recipients: payload.recipients,
   });
 }
 
@@ -1636,4 +1777,142 @@ export function parseAvailabilityFromConfigRows(
 
   return next;
 }
+
+const ALLOWED_NEWSLETTER_INTERESTS = new Set<NewsletterInterestArea>([
+  'Boletín completo (artículos, noticias y eventos)',
+  'Artículos de investigación histórica',
+  'Noticias y nuevas catalogaciones',
+  'Agenda de eventos y coloquios',
+]);
+
+export function parseSubscribersSheetRows(
+  rows: Array<Record<string, string>>
+): NewsletterSubscriberRecord[] {
+  const result: NewsletterSubscriberRecord[] = [];
+  const seenEmails = new Set<string>();
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const email = getRowCell(row, 'Correo', 'Email').trim().toLowerCase();
+    const fullName = getRowCell(row, 'Nombre_Completo', 'Nombre', 'Nombre completo');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+    if (seenEmails.has(email)) continue;
+    seenEmails.add(email);
+
+    const rawInterest = getRowCell(row, 'Area_Interes', 'Contenido de interés');
+    const interestArea: NewsletterInterestArea = ALLOWED_NEWSLETTER_INTERESTS.has(
+      rawInterest as NewsletterInterestArea
+    )
+      ? (rawInterest as NewsletterInterestArea)
+      : 'Boletín completo (artículos, noticias y eventos)';
+
+    const rawSource = getRowCell(row, 'Origen');
+    const source: NewsletterSubscriberRecord['source'] =
+      rawSource === 'Artículo Boletín' || rawSource === 'Administrador'
+        ? rawSource
+        : 'Portal Web';
+
+    const rawStatus = getRowCell(row, 'Estado');
+    const status: NewsletterSubscriberRecord['status'] =
+      rawStatus === 'Dado de baja' ? 'Dado de baja' : 'Activo';
+
+    result.push({
+      id: getRowCell(row, 'ID_Suscriptor') || `sub-gs-${i + 1}`,
+      folio: getRowCell(row, 'Folio') || `BOL-${new Date().getFullYear()}-${String(1000 + i)}`,
+      fullName: fullName || email.split('@')[0],
+      email,
+      interestArea,
+      source,
+      status,
+      createdAt: getRowCell(row, 'Fecha_Suscripcion') || new Date().toISOString(),
+      lastSentAt: getRowCell(row, 'Ultimo_Envio') || undefined,
+    });
+  }
+
+  return result.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export function parseCampaignsSheetRows(
+  rows: Array<Record<string, string>>
+): NewsletterCampaignRecord[] {
+  const result: NewsletterCampaignRecord[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] ?? {};
+    const id = getRowCell(row, 'ID_Campana');
+    const subject = getRowCell(row, 'Asunto');
+    if (!id || !subject || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const rawStatus = getRowCell(row, 'Estado_Envio');
+    const status: NewsletterCampaignRecord['status'] =
+      rawStatus === 'Borrador' ||
+      rawStatus === 'Enviada' ||
+      rawStatus === 'Parcial' ||
+      rawStatus === 'Error' ||
+      rawStatus === 'Registrada (sin webhook)'
+        ? rawStatus
+        : 'Enviada';
+
+    const articleTitles = getRowCell(row, 'Articulos_Incluidos')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const articleIds = getRowCell(row, 'IDs_Articulos')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const rawSegment = getRowCell(row, 'Segmento');
+    const segment: NewsletterCampaignRecord['segment'] =
+      rawSegment === 'Todos los activos' ||
+      rawSegment === 'Selección manual' ||
+      rawSegment === 'Intereses múltiples' ||
+      ALLOWED_NEWSLETTER_INTERESTS.has(rawSegment as NewsletterInterestArea)
+        ? (rawSegment as NewsletterCampaignRecord['segment'])
+        : 'Todos los activos';
+
+    const rawTargetInterests = getRowCell(row, 'Intereses_Objetivo')
+      .split('|')
+      .map((s) => s.trim())
+      .filter((s): s is NewsletterInterestArea =>
+        ALLOWED_NEWSLETTER_INTERESTS.has(s as NewsletterInterestArea)
+      );
+
+    const includeFullRaw = getRowCell(row, 'Incluye_Boletin_Completo').toLowerCase();
+    const includeFullBulletinSubscribers =
+      includeFullRaw === 'no' || includeFullRaw === 'false' ? false : true;
+
+    const recipientIds = getRowCell(row, 'IDs_Destinatarios')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    result.push({
+      id,
+      campaignName: getRowCell(row, 'Nombre_Campana') || undefined,
+      subject,
+      introText: getRowCell(row, 'Resumen_Mensaje'),
+      ctaLabel: getRowCell(row, 'CTA_Texto') || undefined,
+      ctaUrl: getRowCell(row, 'CTA_URL') || undefined,
+      articleIds,
+      articleTitles,
+      segment,
+      targetInterests: rawTargetInterests.length > 0 ? rawTargetInterests : undefined,
+      includeFullBulletinSubscribers,
+      recipientIds: recipientIds.length > 0 ? recipientIds : undefined,
+      recipientCount: Number.parseInt(getRowCell(row, 'Total_Destinatarios') || '0', 10) || 0,
+      sentCount: Number.parseInt(getRowCell(row, 'Enviados') || '0', 10) || 0,
+      failedCount: Number.parseInt(getRowCell(row, 'Fallidos') || '0', 10) || 0,
+      status,
+      deliveryDetails: getRowCell(row, 'Detalle_Entrega'),
+      sentBy: getRowCell(row, 'Enviado_Por') || 'Equipo Editorial',
+      createdAt: getRowCell(row, 'Fecha_Envio') || new Date().toISOString(),
+    });
+  }
+
+  return result.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
 

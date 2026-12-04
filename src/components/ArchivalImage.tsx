@@ -8,6 +8,7 @@ interface ArchivalImageProps {
   fallbackLabel?: string;
   aspectClassName?: string;
   priority?: boolean;
+  fit?: 'cover' | 'contain';
 }
 
 export function ArchivalImage({
@@ -17,6 +18,7 @@ export function ArchivalImage({
   fallbackLabel = 'Documento de Archivo',
   aspectClassName = 'aspect-[4/3]',
   priority = false,
+  fit = 'cover',
 }: ArchivalImageProps) {
   const [hasError, setHasError] = useState(false);
 
@@ -35,14 +37,22 @@ export function ArchivalImage({
   }
 
   return (
-    <div className={`overflow-hidden bg-[#F1F0EC] ${aspectClassName} ${className}`}>
+    <div
+      className={`overflow-hidden bg-[#F1F0EC] ${
+        fit === 'contain' ? 'flex items-center justify-center w-full' : aspectClassName
+      } ${className}`}
+    >
       <img
         src={src}
         alt={alt}
         referrerPolicy="no-referrer"
         loading={priority ? 'eager' : 'lazy'}
         onError={() => setHasError(true)}
-        className="w-full h-full object-cover transition-transform duration-500 ease-out"
+        className={
+          fit === 'contain'
+            ? 'w-auto max-w-full h-auto max-h-[55vh] object-contain'
+            : 'w-full h-full object-cover transition-transform duration-500 ease-out'
+        }
       />
     </div>
   );
