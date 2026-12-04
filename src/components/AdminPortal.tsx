@@ -2002,6 +2002,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               loans={loans}
               registeredUsers={registeredUsers}
               blogPosts={blogPosts}
+              inventory={inventory}
+              newsletterSubscribers={newsletterSubscribers}
               availability={availability}
               onNavigateTab={(tab) => setActiveTab(tab)}
             />

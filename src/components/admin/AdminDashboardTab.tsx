@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowUpRight, Tag, X } from 'lucide-react';
 import type {
   AvailabilityConfig,
   BlogArticleRecord,
+  InventoryRecord,
+  NewsletterSubscriberRecord,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
@@ -15,8 +17,12 @@ interface AdminDashboardTabProps {
   loans: ReadingRoomLoan[];
   registeredUsers: RegisteredUser[];
   blogPosts: BlogArticleRecord[];
+  inventory?: InventoryRecord[];
+  newsletterSubscribers?: NewsletterSubscriberRecord[];
   availability: AvailabilityConfig | null;
-  onNavigateTab: (tab: 'reservations' | 'loans' | 'blog' | 'users' | 'reports') => void;
+  onNavigateTab: (
+    tab: 'reservations' | 'loans' | 'inventory' | 'blog' | 'users' | 'reports'
+  ) => void;
 }
 
 function getStatusClasses(status: ReservationStatus): string {
@@ -47,9 +53,12 @@ export function AdminDashboardTab({
   loans,
   registeredUsers,
   blogPosts,
+  inventory = [],
+  newsletterSubscribers = [],
   availability,
   onNavigateTab,
 }: AdminDashboardTabProps) {
+  const [selectedCloudTagKey, setSelectedCloudTagKey] = useState<string | null>(null);
   const analytics = useMemo(() => {
     const totalRes = reservations.length;
     const pendingRes = reservations.filter((r) => r.status === 'Pendiente').length;
@@ -151,6 +160,10 @@ export function AdminDashboardTab({
 
     const publishedBlogCount = blogPosts.filter((b) => b.status === 'Publicado').length;
     const totalCitedSources = blogPosts.reduce((sum, b) => sum + b.sources.length, 0);
+    const totalSubscribersCount = newsletterSubscribers.length;
+    const activeSubscribersCount = newsletterSubscribers.filter(
+      (s) => s.status === 'Activo'
+    ).length;
 
     return {
       totalRes,
@@ -172,8 +185,152 @@ export function AdminDashboardTab({
       statusCounts,
       publishedBlogCount,
       totalCitedSources,
+      totalSubscribersCount,
+      activeSubscribersCount,
     };
-  }, [reservations, loans, registeredUsers, blogPosts, availability]);
+  }, [reservations, loans, registeredUsers, blogPosts, newsletterSubscribers, availability]);
+
+  const tagCloud = useMemo(() => {
+    const bucket = new Map<
+      string,
+      {
+        key: string;
+        label: string;
+        count: number;
+        records: Array<{
+          id: string;
+          registroId: string;
+          title: string;
+          recordClass: string;
+        }>;
+      }
+    >();
+    let taggedRecordsCount = 0;
+
+    for (const item of inventory) {
+      const seenInItem = new Set<string>();
+      const rawTags = Array.isArray(item.contentTags) ? item.contentTags : [];
+      let itemHasValidTag = false;
+
+      for (const rawTag of rawTags) {
+        const clean = rawTag.trim();
+        if (!clean) continue;
+        const key = clean.toLocaleLowerCase('es-VE');
+        if (seenInItem.has(key)) continue;
+        seenInItem.add(key);
+        itemHasValidTag = true;
+
+        const existing = bucket.get(key);
+        if (existing) {
+          existing.count += 1;
+          existing.records.push({
+            id: item.id,
+            registroId: item.registroId,
+            title: item.title,
+            recordClass: item.recordClass,
+          });
+          if (
+            existing.label === existing.label.toLocaleLowerCase('es-VE') &&
+            clean !== clean.toLocaleLowerCase('es-VE')
+          ) {
+            existing.label = clean;
+          }
+        } else {
+          bucket.set(key, {
+            key,
+            label: clean,
+            count: 1,
+            records: [
+              {
+                id: item.id,
+                registroId: item.registroId,
+                title: item.title,
+                recordClass: item.recordClass,
+              },
+            ],
+          });
+        }
+      }
+
+      if (itemHasValidTag) {
+        taggedRecordsCount += 1;
+      }
+    }
+
+    const sorted = Array.from(bucket.values()).sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.label.localeCompare(b.label, 'es');
+    });
+
+    const visible = sorted.slice(0, 48);
+    const maxCount = visible[0]?.count ?? 1;
+    const minCount = visible[visible.length - 1]?.count ?? 1;
+    const span = Math.max(1, maxCount - minCount);
+
+    const colorPalette = [
+      'text-[#0F2C59]',
+      'text-[#1A1A1A]',
+      'text-[#B48A3E]',
+      'text-[#1E3A8A]',
+      'text-[#334155]',
+    ];
+
+    const styled = visible.map((entry, rank) => {
+      const ratio = maxCount === minCount ? 0.55 : (entry.count - minCount) / span;
+      const sizeClass =
+        ratio >= 0.85
+          ? 'text-2xl sm:text-[28px]'
+          : ratio >= 0.65
+            ? 'text-xl sm:text-2xl'
+            : ratio >= 0.45
+              ? 'text-lg sm:text-xl'
+              : ratio >= 0.25
+                ? 'text-base'
+                : 'text-xs sm:text-sm';
+      const weightClass =
+        ratio >= 0.72
+          ? 'font-bold'
+          : ratio >= 0.42
+            ? 'font-semibold'
+            : ratio >= 0.2
+              ? 'font-medium'
+              : 'font-normal';
+      const isSerif = ratio >= 0.55;
+      const colorClass = colorPalette[rank % colorPalette.length];
+
+      return {
+        ...entry,
+        sizeClass,
+        weightClass,
+        isSerif,
+        colorClass,
+      };
+    });
+
+    // Arrange highest-frequency tags near the center so the word cloud reads naturally
+    const leftSide: typeof styled = [];
+    const rightSide: typeof styled = [];
+    styled.forEach((item, idx) => {
+      if (idx === 0) return;
+      if (idx % 2 === 1) {
+        leftSide.unshift(item);
+      } else {
+        rightSide.push(item);
+      }
+    });
+    const arranged = styled.length > 0 ? [...leftSide, styled[0], ...rightSide] : [];
+
+    return {
+      items: arranged,
+      totalUniqueTags: sorted.length,
+      taggedRecordsCount,
+      byKey: bucket,
+    };
+  }, [inventory]);
+
+  const activeCloudTag = selectedCloudTagKey
+    ? tagCloud.byKey.get(selectedCloudTagKey) ?? null
+    : null;
 
   return (
     <div className="space-y-6">
@@ -435,6 +592,18 @@ export function AdminDashboardTab({
                   {analytics.totalCitedSources}
                 </dd>
               </div>
+              <div className="py-2.5 flex justify-between">
+                <dt className="text-[#4A5568]">Cantidad de Suscriptores</dt>
+                <dd className="font-mono tabular-nums font-semibold text-[#B48A3E]">
+                  {analytics.activeSubscribersCount}
+                  {analytics.totalSubscribersCount > analytics.activeSubscribersCount && (
+                    <span className="text-xs font-normal text-[#64748B]">
+                      {' '}
+                      / {analytics.totalSubscribersCount}
+                    </span>
+                  )}
+                </dd>
+              </div>
             </dl>
           </div>
 
@@ -446,6 +615,120 @@ export function AdminDashboardTab({
             Administrar artículos del Boletín
           </button>
         </div>
+      </div>
+
+      {/* Row 4: Content Tags Word Cloud from Inventory Records */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Tag className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Nube de Palabras · Etiquetas de Contenido
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#4A5568]">
+              Descriptores temáticos ingresados en los registros del Inventario (tamaño proporcional a la frecuencia de aparición).
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4 shrink-0">
+            <span className="font-mono tabular-nums text-xs text-[#4A5568]">
+              {tagCloud.totalUniqueTags} etiquetas · {tagCloud.taggedRecordsCount} registros
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('inventory')}
+              className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+            >
+              <span>Ver inventario</span>
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {tagCloud.items.length === 0 ? (
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-6 text-center text-xs sm:text-sm text-[#4A5568]">
+            Aún no hay etiquetas de contenido registradas en el Inventario. Agregue descriptores en el campo{' '}
+            <span className="font-medium text-[#1A1A1A]">Etiquetas de contenido</span> al crear o editar un registro para visualizar la nube de palabras.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div
+              aria-label="Nube de palabras de etiquetas de contenido"
+              className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md px-5 py-7 flex flex-wrap items-baseline justify-center gap-x-5 gap-y-3"
+            >
+              {tagCloud.items.map((item) => {
+                const isSelected = selectedCloudTagKey === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      setSelectedCloudTagKey((prev) =>
+                        prev === item.key ? null : item.key
+                      )
+                    }
+                    title={`${item.label} · ${item.count} ${
+                      item.count === 1 ? 'registro' : 'registros'
+                    }`}
+                    className={`leading-tight transition-colors cursor-pointer px-1.5 py-0.5 rounded ${item.sizeClass} ${item.weightClass} ${
+                      item.isSerif ? 'font-serif' : 'font-sans'
+                    } ${
+                      isSelected
+                        ? 'bg-[#0F2C59] text-white underline underline-offset-4 decoration-[#E6C98F]'
+                        : `${item.colorClass} hover:text-[#0F2C59] hover:underline underline-offset-4`
+                    }`}
+                  >
+                    {item.label}
+                    <sup
+                      className={`ml-1 text-[10px] font-mono tabular-nums ${
+                        isSelected ? 'text-[#E6C98F]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      {item.count}
+                    </sup>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeCloudTag && (
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#0F2C59]">
+                    Registros con la etiqueta «{activeCloudTag.label}» ({activeCloudTag.count})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCloudTagKey(null)}
+                    aria-label="Cerrar detalle de etiqueta"
+                    className="text-xs text-[#4A5568] hover:text-[#1A1A1A] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Cerrar</span>
+                  </button>
+                </div>
+                <ul className="divide-y divide-[#E2E8F0] bg-white border border-[#E2E8F0] rounded text-xs">
+                  {activeCloudTag.records.slice(0, 8).map((rec) => (
+                    <li
+                      key={rec.id}
+                      className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span className="font-medium text-[#1A1A1A]">
+                        <span className="font-mono text-[#0F2C59] mr-2">
+                          {rec.registroId}
+                        </span>
+                        {rec.title}
+                      </span>
+                      <span className="text-[11px] text-[#4A5568]">{rec.recordClass}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
