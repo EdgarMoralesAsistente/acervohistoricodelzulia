@@ -341,6 +341,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     };
   }, [authToken, loadOverview]);
 
+  useEffect(() => {
+    if (authToken && activeTab === 'reports') {
+      void loadOverview(authToken, { silent: true, forceSheets: true });
+    }
+  }, [activeTab, authToken, loadOverview]);
+
   const handleAuthSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setAuthError('');
@@ -2059,6 +2065,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               loans={loans}
               registeredUsers={registeredUsers}
               blogPosts={blogPosts}
+              inventory={inventory}
               systemConfig={systemConfig}
             />
           )}

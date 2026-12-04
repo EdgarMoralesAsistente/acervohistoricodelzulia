@@ -1165,7 +1165,16 @@ export function parseInventorySheetRows(
       topographicSignature: topographicSignature || registroId,
       isbn: getRowCell(row, 'ISBN'),
       issn: getRowCell(row, 'ISSN'),
-      location: getRowCell(row, 'Ubicacion_Fisica', 'Ubicación'),
+      location: getRowCell(
+        row,
+        'Ubicacion_Fisica',
+        'Ubicación',
+        'Ubicación Física',
+        'Ubicacion',
+        'location',
+        'Estantería',
+        'Estante'
+      ),
       imageUrl: getRowCell(row, 'URL_Imagen', 'Imagen (URL)'),
       observations: getRowCell(row, 'Observaciones'),
       qrPayload: getRowCell(row, 'QR_Payload'),

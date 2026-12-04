@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Download, FileCode2, FileSpreadsheet, Printer } from 'lucide-react';
+import {
+  BarChart3,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  Printer,
+  QrCode,
+} from 'lucide-react';
 import type {
   BlogArticleRecord,
+  InventoryRecord,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
@@ -16,6 +24,7 @@ import {
   type ReportSummaryTable,
   type ReportSummaryTableRowMeta,
 } from '../../utils/reportPdf';
+import { AdminQrReportPanel } from './AdminQrReportPanel';
 import { ReportChartsSection } from './ReportChartsSection';
 import { ReportPdfPreviewModal } from './ReportPdfPreviewModal';
 
@@ -24,9 +33,11 @@ interface AdminReportsTabProps {
   loans: ReadingRoomLoan[];
   registeredUsers: RegisteredUser[];
   blogPosts: BlogArticleRecord[];
+  inventory?: InventoryRecord[];
   systemConfig: SystemGeneralConfig;
 }
 
+type ReportsWorkspaceSection = 'management' | 'qr';
 type ReportType = 'general' | 'loans' | 'funds' | 'users' | 'blog';
 
 const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }> = [
@@ -82,8 +93,11 @@ export function AdminReportsTab({
   loans,
   registeredUsers,
   blogPosts,
+  inventory = [],
   systemConfig,
 }: AdminReportsTabProps) {
+  const [activeSection, setActiveSection] =
+    useState<ReportsWorkspaceSection>('management');
   const [reportType, setReportType] = useState<ReportType>('general');
   const [reportTitle, setReportTitle] = useState<string>(
     'Informe Técnico de Gestión Documental y Sala de Lectura'
@@ -99,6 +113,7 @@ export function AdminReportsTab({
     'Emitido por la Coordinación de Archivo y Sala de Investigadores · Maracaibo, Estado Zulia.'
   );
   const [previewPdf, setPreviewPdf] = useState<GeneratedReportPdf | null>(null);
+  const [previewPdfTitle, setPreviewPdfTitle] = useState<string>('');
 
   const filteredReservations = useMemo(() => {
     return reservations.filter((r) => {
@@ -895,13 +910,71 @@ export function AdminReportsTab({
       rows: reportPayload.rows,
       signerNote,
     });
+    setPreviewPdfTitle(reportTitle);
     setPreviewPdf(generated);
   };
 
   return (
     <div className="space-y-6">
-      {/* Report Configurator */}
-      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5 print:hidden">
+      {/* Sub-navigation between Management Reports and QR Label Reports */}
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 inline-flex flex-wrap gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveSection('management')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSection === 'management'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" aria-hidden="true" />
+            <span>Informes de Gestión</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection('qr')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSection === 'qr'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <QrCode className="w-4 h-4" aria-hidden="true" />
+            <span>Reporte y Etiquetas QR</span>
+            <span
+              className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                activeSection === 'qr'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-[#F1F5F9] text-[#0F2C59]'
+              }`}
+            >
+              {inventory.length}
+            </span>
+          </button>
+        </div>
+
+        <p className="text-xs text-[#4A5568]">
+          {activeSection === 'qr'
+            ? 'Planillas imprimibles para rotular libros, auditar estanterías y agilizar Préstamos en Sala'
+            : 'Reportes estadísticos, históricos y demográficos exportables en CSV, JSON y PDF'}
+        </p>
+      </div>
+
+      {activeSection === 'qr' ? (
+        <AdminQrReportPanel
+          inventory={inventory}
+          systemConfig={systemConfig}
+          onOpenPdfPreview={(pdf, title) => {
+            setPreviewPdfTitle(title);
+            setPreviewPdf(pdf);
+          }}
+        />
+      ) : (
+        <>
+          {/* Report Configurator */}
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5 print:hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
           <div>
             <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
@@ -1288,10 +1361,12 @@ export function AdminReportsTab({
           {signerNote}
         </p>
       </div>
+        </>
+      )}
 
       <ReportPdfPreviewModal
         pdf={previewPdf}
-        reportTitle={reportTitle}
+        reportTitle={previewPdfTitle || reportTitle}
         onClose={() => setPreviewPdf(null)}
       />
     </div>
