@@ -3420,6 +3420,66 @@ export function createApiApp(): express.Express {
     }
   );
 
+  app.post(
+    '/api/admin/inventory/bulk-delete',
+    requireAdminAuth,
+    requirePermission('inventory', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = (req.body ?? {}) as { ids?: unknown };
+      const rawIds = Array.isArray(body.ids) ? body.ids : [];
+
+      const sanitizedIds = Array.from(
+        new Set(
+          rawIds
+            .map((raw) => sanitizeText(raw, 100))
+            .filter(Boolean)
+        )
+      );
+
+      if (sanitizedIds.length === 0) {
+        res.status(400).json({
+          error: 'Seleccione al menos un registro del inventario para eliminar.',
+        });
+        return;
+      }
+
+      if (sanitizedIds.length > 500) {
+        res.status(400).json({
+          error: 'Solo se pueden eliminar hasta 500 registros por lote.',
+        });
+        return;
+      }
+
+      const idSet = new Set(sanitizedIds);
+      const targets = store.inventory.filter((item) => idSet.has(item.id));
+      if (targets.length === 0) {
+        res.status(404).json({
+          error: 'No se encontraron los registros seleccionados en el inventario.',
+        });
+        return;
+      }
+
+      store.inventory = store.inventory.filter((item) => !idSet.has(item.id));
+      writeStore(store);
+      markStoreHydratedNow();
+
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Inventario',
+        'ID_Registro',
+        targets.map((item) => item.registroId)
+      );
+
+      res.json({
+        deletedCount: targets.length,
+        inventory: store.inventory,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
+
   // Admin: Registered Visitors / Researchers Directory
   app.post(
     '/api/admin/users',

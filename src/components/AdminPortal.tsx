@@ -1162,6 +1162,59 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  const handleBulkDeleteInventoryItems = async (
+    ids: string[]
+  ): Promise<number | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/inventory/bulk-delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ ids }),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        setCurrentUser(null);
+        return null;
+      }
+      const data = (await res.json()) as {
+        deletedCount?: number;
+        inventory?: InventoryRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        sheetsSync?: { synced: boolean; message: string };
+        error?: string;
+      };
+      if (!res.ok || !data.inventory) {
+        setStatusError(
+          data.error || 'No se pudieron eliminar los registros seleccionados.'
+        );
+        return null;
+      }
+      setInventory(data.inventory);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      const count = data.deletedCount ?? ids.length;
+      const sheetNote = data.sheetsSync?.synced
+        ? ' y sincronizado en Google Sheets'
+        : data.sheetsSync && sheetsConfig.autoSync && sheetsConfig.webhookUrl
+          ? ` — Aviso Google Sheets: ${data.sheetsSync.message}`
+          : '';
+      setStatusFeedback(
+        `Se eliminaron ${count} registro(s) del inventario${sheetNote}.`
+      );
+      notifySyncChange('admin');
+      return count;
+    } catch {
+      setStatusError(
+        'Error de conexión al eliminar los registros seleccionados del inventario.'
+      );
+      return null;
+    }
+  };
+
   // --- Handlers: Users, Staff & Permissions Matrix ---
   const handleSaveRoles = async () => {
     setSavingRoles(true);
@@ -2056,6 +2109,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               onBulkImportItems={handleBulkImportInventory}
               onUpdateItem={handleUpdateInventoryItem}
               onDeleteItem={handleDeleteInventoryItem}
+              onBulkDeleteItems={handleBulkDeleteInventoryItems}
             />
           )}
 

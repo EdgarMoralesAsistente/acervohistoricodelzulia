@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
@@ -45,6 +45,7 @@ interface AdminInventoryTabProps {
     payload: Omit<InventoryRecord, 'id' | 'updatedAt'>
   ) => Promise<boolean>;
   onDeleteItem: (id: string) => Promise<boolean>;
+  onBulkDeleteItems?: (ids: string[]) => Promise<number | null>;
 }
 
 const ARCHIVAL_IMAGE_PRESETS = [
@@ -184,12 +185,19 @@ export function AdminInventoryTab({
   onBulkImportItems,
   onUpdateItem,
   onDeleteItem,
+  onBulkDeleteItems,
 }: AdminInventoryTabProps) {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [classFilter, setClassFilter] = useState<'Todas' | InventoryClassType>('Todas');
   const [collectionFilter, setCollectionFilter] = useState<string>('Todas');
 
   const [selectedId, setSelectedId] = useState<string>(inventory[0]?.id ?? '');
+  const [selectedIdsForDelete, setSelectedIdsForDelete] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<boolean>(false);
+  const [bulkDeleting, setBulkDeleting] = useState<boolean>(false);
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState<boolean>(false);
   const [showBulkModal, setShowBulkModal] = useState<boolean>(false);
@@ -246,6 +254,100 @@ export function AdminInventoryTab({
       null
     );
   }, [filteredInventory, inventory, selectedId]);
+
+  useEffect(() => {
+    setSelectedIdsForDelete((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(inventory.map((item) => item.id));
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+      }
+      if (next.size === prev.size) return prev;
+      return next;
+    });
+  }, [inventory]);
+
+  const checkedIdsList = useMemo(
+    () => Array.from(selectedIdsForDelete),
+    [selectedIdsForDelete]
+  );
+
+  const visibleSelectedCount = useMemo(
+    () =>
+      filteredInventory.filter((item) => selectedIdsForDelete.has(item.id)).length,
+    [filteredInventory, selectedIdsForDelete]
+  );
+
+  const allVisibleChecked =
+    filteredInventory.length > 0 &&
+    visibleSelectedCount === filteredInventory.length;
+  const someVisibleChecked =
+    visibleSelectedCount > 0 && visibleSelectedCount < filteredInventory.length;
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someVisibleChecked;
+    }
+  }, [someVisibleChecked]);
+
+  useEffect(() => {
+    if (checkedIdsList.length === 0 && confirmBulkDelete) {
+      setConfirmBulkDelete(false);
+    }
+  }, [checkedIdsList.length, confirmBulkDelete]);
+
+  const handleToggleRowCheck = (id: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedIdsForDelete((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleAllVisibleCheck = () => {
+    setConfirmBulkDelete(false);
+    setSelectedIdsForDelete((prev) => {
+      const next = new Set(prev);
+      if (allVisibleChecked) {
+        for (const item of filteredInventory) {
+          next.delete(item.id);
+        }
+      } else {
+        for (const item of filteredInventory) {
+          next.add(item.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleExecuteBulkDelete = async () => {
+    if (checkedIdsList.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      if (onBulkDeleteItems) {
+        const deleted = await onBulkDeleteItems(checkedIdsList);
+        if (deleted !== null) {
+          setSelectedIdsForDelete(new Set());
+          setConfirmBulkDelete(false);
+        }
+      } else {
+        for (const id of checkedIdsList) {
+          await onDeleteItem(id);
+        }
+        setSelectedIdsForDelete(new Set());
+        setConfirmBulkDelete(false);
+      }
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
 
   const metrics = useMemo(() => {
     const totalRecords = inventory.length;
@@ -992,7 +1094,7 @@ export function AdminInventoryTab({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Table */}
         <div className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E2E8F0] bg-[#F9F9F7] flex items-center justify-between">
+          <div className="px-5 py-3.5 border-b border-[#E2E8F0] bg-[#F9F9F7] flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-serif text-base font-semibold text-[#1A1A1A]">
               Base de Datos del Inventario General
             </h3>
@@ -1000,6 +1102,63 @@ export function AdminInventoryTab({
               {filteredInventory.length} de {inventory.length} registros
             </span>
           </div>
+
+          {canDeleteExport && checkedIdsList.length > 0 && (
+            <div className="px-5 py-2.5 bg-[#FEF2F2] border-b border-[#FECACA] flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-[#991B1B] tabular-nums">
+                  {checkedIdsList.length} registro(s) seleccionado(s)
+                </span>
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  onClick={() => {
+                    setSelectedIdsForDelete(new Set());
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="text-[#4A5568] hover:text-[#1A1A1A] underline cursor-pointer disabled:opacity-50"
+                >
+                  Deseleccionar todos
+                </button>
+              </div>
+
+              {confirmBulkDelete ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-[#991B1B]">
+                    ¿Eliminar {checkedIdsList.length} registro(s) definitivamente?
+                  </span>
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => void handleExecuteBulkDelete()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#991B1B] hover:bg-[#7F1D1D] disabled:opacity-60 rounded cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {bulkDeleting ? 'Eliminando...' : 'Confirmar eliminación'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-[#4A5568] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#991B1B] hover:bg-[#7F1D1D] rounded transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Eliminar seleccionados ({checkedIdsList.length})</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {filteredInventory.length === 0 ? (
             <div className="p-8 text-center text-sm text-[#4A5568]">
@@ -1010,6 +1169,19 @@ export function AdminInventoryTab({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                    {canDeleteExport && (
+                      <th className="py-3 pl-4 pr-2 w-10">
+                        <input
+                          ref={selectAllCheckboxRef}
+                          type="checkbox"
+                          checked={allVisibleChecked}
+                          onChange={handleToggleAllVisibleCheck}
+                          aria-label="Seleccionar todos los registros visibles"
+                          title="Seleccionar todos los registros visibles"
+                          className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59] cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="py-3 px-4">ID / Signatura</th>
                     <th className="py-3 px-4">Título y Autor(es)</th>
                     <th className="py-3 px-4">Clase / Colección</th>
@@ -1020,6 +1192,7 @@ export function AdminInventoryTab({
                 <tbody className="divide-y divide-[#E2E8F0] text-xs">
                   {filteredInventory.map((item) => {
                     const isSelected = selectedRecord?.id === item.id;
+                    const isChecked = selectedIdsForDelete.has(item.id);
                     return (
                       <tr
                         key={item.id}
@@ -1028,9 +1201,27 @@ export function AdminInventoryTab({
                           setConfirmDeleteId(null);
                         }}
                         className={`cursor-pointer transition-colors ${
-                          isSelected ? 'bg-[#EFF6FF]/70' : 'hover:bg-[#F9F9F7]'
+                          isChecked
+                            ? 'bg-[#FEF2F2]/70'
+                            : isSelected
+                              ? 'bg-[#EFF6FF]/70'
+                              : 'hover:bg-[#F9F9F7]'
                         }`}
                       >
+                        {canDeleteExport && (
+                          <td
+                            className="py-3 pl-4 pr-2 align-top w-10"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleRowCheck(item.id)}
+                              aria-label={`Seleccionar ${item.registroId} — ${item.title}`}
+                              className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59] cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="py-3 px-4 align-top whitespace-nowrap">
                           <p className="font-mono font-semibold text-[#0F2C59]">
                             {item.registroId}
