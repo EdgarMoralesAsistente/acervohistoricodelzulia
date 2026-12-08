@@ -2,8 +2,15 @@ import { ArrowRight } from 'lucide-react';
 import { INSTITUTIONAL_BRANCHES, INSTITUTIONAL_METRICS } from '../data/collections';
 import { ArchivalImage } from './ArchivalImage';
 
-export function InstitutionalMetrics() {
-  const handleJumpToSection = (sectionId: string) => {
+interface InstitutionalMetricsProps {
+  onSelectInstitution?: (institution: string) => void;
+}
+
+export function InstitutionalMetrics({ onSelectInstitution }: InstitutionalMetricsProps) {
+  const handleJumpToSection = (sectionId: string, branchName: string) => {
+    if (sectionId === 'catalogo' && onSelectInstitution) {
+      onSelectInstitution(branchName);
+    }
     const target = document.getElementById(sectionId);
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -90,7 +97,7 @@ export function InstitutionalMetrics() {
                 <div className="pt-2">
                   <button
                     type="button"
-                    onClick={() => handleJumpToSection(branch.targetSectionId)}
+                    onClick={() => handleJumpToSection(branch.targetSectionId, branch.name)}
                     className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:bg-[#0F2C59] hover:text-white hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <span>{branch.actionLabel}</span>

@@ -51,8 +51,11 @@ export interface ArchivalDocument {
   category: Exclude<DocumentCategory, 'Todo'>;
   fundId: FundId;
   fundName: string;
+  collection?: string;
+  institution?: string;
   date: string;
   year: number;
+  authors?: string;
   authorOrIssuer: string;
   referenceCode: string;
   conservationState: 'Óptimo' | 'Estable — Consulta supervisada' | 'Digitalizado';
@@ -241,6 +244,7 @@ export interface ReservedItem {
   referenceCode: string;
   category: string;
   fundName: string;
+  institution?: string;
 }
 
 export type UserProfileType =
@@ -266,6 +270,7 @@ export interface RegisteredUser {
 export interface ReadingRoomReservation {
   id: string;
   reservationCode: string;
+  institution?: string;
   date: string;
   timeSlot: string;
   status: ReservationStatus;
@@ -299,6 +304,7 @@ export interface LoanItemRecord {
   referenceCode: string;
   category: string;
   fundName: string;
+  institution?: string;
   itemStatus: LoanItemConditionStatus;
   conservationNote?: string;
 }
@@ -315,6 +321,7 @@ export interface ReadingRoomLoan {
   loanCode: string;
   reservationId: string;
   reservationCode: string;
+  institution?: string;
   date: string;
   timeSlot: string;
   tableNumber: string;
@@ -369,6 +376,9 @@ export interface SystemGeneralConfig {
   glovesForPre1900: boolean;
   autoCreateLoanOnCheckIn: boolean;
   publicReservationsEnabled: boolean;
+  inventoryClasses?: string[];
+  inventoryCollections?: string[];
+  inventoryInstitutions?: string[];
 }
 
 export interface SlotAvailability {
@@ -408,7 +418,7 @@ export interface BlogArticleRecord extends BulletinEntry {
   updatedAt: string;
 }
 
-export type InventoryClassType = 'Fondo Documental' | 'Colección';
+export type InventoryClassType = string;
 
 export interface InventoryRecord {
   id: string;
@@ -416,6 +426,7 @@ export interface InventoryRecord {
   registrationDate: string;
   analyst: string;
   recordClass: InventoryClassType;
+  institution: string;
   title: string;
   subtitle: string;
   edition: string;
@@ -464,6 +475,7 @@ export interface AdminRoleDefinition {
   description: string;
   isSystemDefault: boolean;
   isProtected?: boolean;
+  institutionScope?: 'assigned' | 'all';
   permissions: RolePermissionsMatrix;
 }
 
@@ -473,6 +485,7 @@ export interface StaffAccount {
   cedula: string;
   email: string;
   department: string;
+  institution: string;
   roleId: string;
   status: 'Activo' | 'Suspendido';
   isProtected?: boolean;
@@ -484,6 +497,9 @@ export interface AuthenticatedStaffProfile {
   fullName: string;
   email: string;
   department: string;
+  institution: string;
+  institutionScope: 'assigned' | 'all';
+  hasGlobalInstitutionAccess: boolean;
   roleId: string;
   roleName: string;
   isProtected: boolean;

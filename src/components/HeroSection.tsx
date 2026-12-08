@@ -1,9 +1,8 @@
 import { useState, type RefObject } from 'react';
 import { ArrowUpRight, CalendarCheck, Check, Plus, Search, X } from 'lucide-react';
-import { ARCHIVE_CATEGORIES, COLLECTION_FUNDS, HERO_MEDIA } from '../data/collections';
+import { COLLECTION_FUNDS, HERO_MEDIA } from '../data/collections';
 import type {
   ArchivalDocument,
-  DocumentCategory,
   FundId,
   ReservedItem,
 } from '../types/archive';
@@ -12,8 +11,12 @@ import { ArchivalImage } from './ArchivalImage';
 interface HeroSectionProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
-  selectedCategory: DocumentCategory;
-  onSelectCategory: (category: DocumentCategory) => void;
+  selectedInstitution: string;
+  availableInstitutions: string[];
+  onSelectInstitution: (institution: string) => void;
+  selectedCategory: string;
+  availableCollections: string[];
+  onSelectCategory: (category: string) => void;
   selectedFundId: FundId | null;
   onClearFundFilter: () => void;
   filteredDocuments: ArchivalDocument[];
@@ -30,7 +33,11 @@ interface HeroSectionProps {
 export function HeroSection({
   searchQuery,
   onSearchChange,
+  selectedInstitution,
+  availableInstitutions,
+  onSelectInstitution,
   selectedCategory,
+  availableCollections,
   onSelectCategory,
   selectedFundId,
   onClearFundFilter,
@@ -44,6 +51,8 @@ export function HeroSection({
   onOpenReservationModal,
   searchInputRef,
 }: HeroSectionProps) {
+  const institutionFilterOptions = ['Todas', ...availableInstitutions];
+  const filterOptions = ['Todo', ...availableCollections];
   const [showAllResults, setShowAllResults] = useState(false);
 
   const activeFund = selectedFundId
@@ -51,7 +60,10 @@ export function HeroSection({
     : undefined;
 
   const hasActiveFilter =
-    searchQuery.trim().length > 0 || selectedCategory !== 'Todo' || selectedFundId !== null;
+    searchQuery.trim().length > 0 ||
+    selectedInstitution !== 'Todas' ||
+    selectedCategory !== 'Todo' ||
+    selectedFundId !== null;
 
   const visibleDocuments =
     showAllResults || hasActiveFilter
@@ -111,30 +123,68 @@ export function HeroSection({
                 )}
               </div>
 
-              {/* Category Filter Controls (Interactive <button> controls) */}
-              <div
-                role="group"
-                aria-label="Filtrar resultados por categoría documental"
-                className="mt-3 flex flex-wrap gap-1.5"
-              >
-                {ARCHIVE_CATEGORIES.map((category) => {
-                  const isActive = selectedCategory === category;
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      onClick={() => onSelectCategory(category)}
-                      aria-pressed={isActive}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isActive
-                          ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
-                          : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
-                      }`}
-                    >
-                      {category}
-                    </button>
-                  );
-                })}
+              {/* Institution Filter Controls */}
+              {availableInstitutions.length > 0 && (
+                <div className="mt-3.5 pt-3 border-t border-[#E2E8F0]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-1.5">
+                    Por institución
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="Filtrar resultados por institución"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {institutionFilterOptions.map((instOption) => {
+                      const isActive = selectedInstitution === instOption;
+                      return (
+                        <button
+                          key={instOption}
+                          type="button"
+                          onClick={() => onSelectInstitution(instOption)}
+                          aria-pressed={isActive}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isActive
+                              ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                              : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                          }`}
+                        >
+                          {instOption}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Collection Filter Controls (Interactive <button> controls) */}
+              <div className="mt-3 pt-3 border-t border-[#E2E8F0]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-1.5">
+                  Por colección
+                </p>
+                <div
+                  role="group"
+                  aria-label="Filtrar resultados por colección"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  {filterOptions.map((collectionOption) => {
+                    const isActive = selectedCategory === collectionOption;
+                    return (
+                      <button
+                        key={collectionOption}
+                        type="button"
+                        onClick={() => onSelectCategory(collectionOption)}
+                        aria-pressed={isActive}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          isActive
+                            ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                            : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                        }`}
+                      >
+                        {collectionOption}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -170,6 +220,19 @@ export function HeroSection({
               <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
                 {filteredDocuments.length} de {totalCount} registros disponibles
               </span>
+              {selectedInstitution !== 'Todas' && (
+                <>
+                  <span aria-hidden="true" className="text-[#4A5568]">
+                    ·
+                  </span>
+                  <span className="text-[#4A5568]">
+                    Institución:{' '}
+                    <strong className="font-medium text-[#1A1A1A]">
+                      {selectedInstitution}
+                    </strong>
+                  </span>
+                </>
+              )}
               {activeFund && (
                 <>
                   <span aria-hidden="true" className="text-[#4A5568]">
@@ -188,6 +251,7 @@ export function HeroSection({
                   type="button"
                   onClick={() => {
                     onSearchChange('');
+                    onSelectInstitution('Todas');
                     onSelectCategory('Todo');
                     onClearFundFilter();
                   }}
@@ -197,12 +261,17 @@ export function HeroSection({
                 </button>
               )}
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-xs text-[#4A5568]">
                   Carpeta de consulta:{' '}
                   <strong className="font-mono tabular-nums text-[#0F2C59]">
                     {basketItems.length}/{maxBasketItems}
                   </strong>
+                  {basketItems.length > 0 && (
+                    <span className="ml-1.5 text-[11px] font-medium text-[#0F2C59]">
+                      · {basketItems[0].institution || 'Acervo Histórico'}
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
@@ -246,6 +315,15 @@ export function HeroSection({
               {visibleDocuments.map((doc) => {
                 const isSelected = basketItems.some((item) => item.id === doc.id);
                 const limitReached = !isSelected && basketItems.length >= maxBasketItems;
+                const authorDisplay =
+                  (doc.authors && doc.authors.trim()) ||
+                  doc.authorOrIssuer ||
+                  'No especificado';
+                const institutionDisplay =
+                  (doc.institution && doc.institution.trim()) || 'Acervo Histórico';
+                const collectionDisplay =
+                  (doc.collection !== undefined ? doc.collection : doc.fundName).trim() ||
+                  doc.fundName;
 
                 return (
                   <li
@@ -261,8 +339,6 @@ export function HeroSection({
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{doc.date}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{doc.fundName}</span>
-                        <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums text-[#1A1A1A]">
                           {doc.referenceCode}
                         </span>
@@ -272,9 +348,31 @@ export function HeroSection({
                         {doc.title}
                       </h3>
 
-                      <p className="text-xs sm:text-sm text-[#4A5568] line-clamp-2 max-w-4xl">
-                        {doc.authorOrIssuer} — {doc.summary}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#1A1A1A]">
+                        <p>
+                          <span className="font-medium text-[#4A5568]">Institución:</span>{' '}
+                          <span className="font-medium text-[#0F2C59]">
+                            {institutionDisplay}
+                          </span>
+                        </p>
+                        <p>
+                          <span className="font-medium text-[#4A5568]">Colección:</span>{' '}
+                          <span className="font-medium text-[#1A1A1A]">
+                            {collectionDisplay}
+                          </span>
+                        </p>
+                      </div>
+
+                      <p className="text-xs sm:text-sm text-[#1A1A1A]">
+                        <span className="font-medium text-[#4A5568]">Autor(es):</span>{' '}
+                        <span className="font-medium text-[#0F2C59]">{authorDisplay}</span>
                       </p>
+
+                      {doc.summary && (
+                        <p className="text-xs sm:text-sm text-[#4A5568] line-clamp-2 max-w-4xl">
+                          {doc.summary}
+                        </p>
+                      )}
                     </div>
 
                     <div className="shrink-0 flex flex-wrap items-center gap-2">

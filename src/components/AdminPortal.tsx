@@ -87,6 +87,18 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
   glovesForPre1900: true,
   autoCreateLoanOnCheckIn: true,
   publicReservationsEnabled: true,
+  inventoryInstitutions: [
+    'Acervo Histórico',
+    'Casa de la Capitulación',
+    'Museo Histórico Rafael Urdaneta',
+  ],
+  inventoryClasses: ['Fondo Documental', 'Colección'],
+  inventoryCollections: [
+    'Archivo Histórico',
+    'Biblioteca de Temas Zulianos',
+    'Hemeroteca y Gacetas Oficiales',
+    'Preservación y Digitalización',
+  ],
 };
 
 function escapeCsvCell(value: string | number): string {
@@ -205,6 +217,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [pullingSheets, setPullingSheets] = useState<boolean>(false);
   const [savingRoles, setSavingRoles] = useState<boolean>(false);
   const availabilitySaveTimerRef = useRef<number | null>(null);
+  const systemConfigSaveTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<AdminTab>(activeTab);
   const editingConfigGuardRef = useRef<boolean>(false);
 
@@ -214,13 +227,19 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   useEffect(() => {
     editingConfigGuardRef.current =
-      savingSystem || savingCalendar || availabilitySaveTimerRef.current !== null;
+      savingSystem ||
+      savingCalendar ||
+      availabilitySaveTimerRef.current !== null ||
+      systemConfigSaveTimerRef.current !== null;
   }, [savingSystem, savingCalendar]);
 
   useEffect(() => {
     return () => {
       if (availabilitySaveTimerRef.current !== null) {
         window.clearTimeout(availabilitySaveTimerRef.current);
+      }
+      if (systemConfigSaveTimerRef.current !== null) {
+        window.clearTimeout(systemConfigSaveTimerRef.current);
       }
     };
   }, []);
@@ -268,6 +287,30 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
         if (data.currentUser) {
           setCurrentUser(data.currentUser);
+          const isSuperProfile = Boolean(
+            data.currentUser.isProtected ||
+              data.currentUser.roleId === 'role-superadmin'
+          );
+          if (!isSuperProfile) {
+            const tabOrder: AdminTab[] = [
+              'dashboard',
+              'reservations',
+              'loans',
+              'inventory',
+              'reports',
+              'blog',
+              'users',
+              'config',
+            ];
+            if (!data.currentUser.permissions?.[activeTabRef.current]?.view) {
+              const firstAllowed = tabOrder.find(
+                (t) => data.currentUser?.permissions?.[t]?.view
+              );
+              if (firstAllowed) {
+                setActiveTab(firstAllowed);
+              }
+            }
+          }
         }
         setReservations(data.reservations ?? []);
         setLoans(data.loans ?? []);
@@ -278,11 +321,32 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           silent &&
           (activeTabRef.current === 'config' ||
             editingConfigGuardRef.current ||
-            availabilitySaveTimerRef.current !== null);
+            availabilitySaveTimerRef.current !== null ||
+            systemConfigSaveTimerRef.current !== null);
 
         if (!skipConfigOverwrite) {
           setAvailability(data.availability ?? null);
-          if (data.systemConfig) setSystemConfig(data.systemConfig);
+          if (data.systemConfig) {
+            setSystemConfig({
+              ...DEFAULT_SYSTEM_CONFIG_FALLBACK,
+              ...data.systemConfig,
+              inventoryInstitutions:
+                data.systemConfig.inventoryInstitutions &&
+                data.systemConfig.inventoryInstitutions.length > 0
+                  ? data.systemConfig.inventoryInstitutions
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryInstitutions,
+              inventoryClasses:
+                data.systemConfig.inventoryClasses &&
+                data.systemConfig.inventoryClasses.length > 0
+                  ? data.systemConfig.inventoryClasses
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryClasses,
+              inventoryCollections:
+                data.systemConfig.inventoryCollections &&
+                data.systemConfig.inventoryCollections.length > 0
+                  ? data.systemConfig.inventoryCollections
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryCollections,
+            });
+          }
           if (data.googleSheets) setSheetsConfig(data.googleSheets);
         }
 
@@ -433,6 +497,39 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  const handleDeleteReservation = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/reservations/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        deletedId?: string;
+        reservationCode?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusError(data.error || 'No se pudo eliminar la reservación.');
+        return;
+      }
+      setReservations((prev) => prev.filter((item) => item.id !== id));
+      setStatusFeedback(
+        `Reservación ${data.reservationCode || id} eliminada del CRM.`
+      );
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al eliminar la reservación.');
+    }
+  };
+
   // --- Handlers: Loans ---
   const handleCreateLoan = async (payload: {
     reservationId?: string;
@@ -503,13 +600,20 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const handleUpdateLoan = async (
     id: string,
     payload: {
+      institution?: string;
+      visitorName?: string;
+      visitorIdNumber?: string;
+      visitorEmail?: string;
+      date?: string;
+      timeSlot?: string;
       status?: LoanStatus;
       tableNumber?: string;
       custodianName?: string;
+      dueTime?: string;
       notes?: string;
       items?: LoanItemRecord[];
     }
-  ) => {
+  ): Promise<boolean> => {
     setStatusFeedback('');
     setStatusError('');
     try {
@@ -523,7 +627,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       });
       if (res.status === 401) {
         setAuthToken('');
-        return;
+        return false;
       }
       const data = (await res.json()) as {
         loan?: ReadingRoomLoan;
@@ -532,7 +636,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       };
       if (!res.ok || !data.loan) {
         setStatusError(data.error || 'No se pudo actualizar el préstamo.');
-        return;
+        return false;
       }
       setLoans((prev) => prev.map((l) => (l.id === id ? data.loan! : l)));
       if (data.reservation) {
@@ -541,11 +645,45 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         );
       }
       setStatusFeedback(
-        `Préstamo ${data.loan.loanCode} actualizado a «${data.loan.status}».`
+        `Préstamo ${data.loan.loanCode} actualizado («${data.loan.status}»).`
       );
       notifySyncChange('admin');
+      return true;
     } catch {
       setStatusError('Error de conexión al actualizar el préstamo.');
+      return false;
+    }
+  };
+
+  const handleDeleteLoan = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/loans/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        deletedId?: string;
+        loanCode?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusError(data.error || 'No se pudo eliminar el préstamo.');
+        return;
+      }
+      setLoans((prev) => prev.filter((l) => l.id !== id));
+      setSelectedLoanId((prev) => (prev === id ? '' : prev));
+      setStatusFeedback(`Préstamo ${data.loanCode || id} eliminado del registro.`);
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al eliminar el préstamo.');
     }
   };
 
@@ -1244,6 +1382,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setRoles(data.roles);
       setStatusFeedback('Matriz de permisos por rol actualizada.');
       notifySyncChange('admin');
+      void loadOverview(authToken, { silent: true });
     } catch {
       setStatusError('Error de conexión al guardar la matriz de permisos.');
     } finally {
@@ -1256,6 +1395,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     cedula: string;
     email: string;
     department: string;
+    institution: string;
     roleId: string;
     password?: string;
   }) => {
@@ -1293,7 +1433,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   const handleUpdateStaff = async (
     id: string,
-    payload: { roleId?: string; status?: 'Activo' | 'Suspendido' }
+    payload: { roleId?: string; status?: 'Activo' | 'Suspendido'; institution?: string }
   ) => {
     setStatusFeedback('');
     setStatusError('');
@@ -1322,6 +1462,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStaffAccounts(data.staffAccounts);
       setStatusFeedback('Cuenta institucional actualizada.');
       notifySyncChange('admin');
+      void loadOverview(authToken, { silent: true });
     } catch {
       setStatusError('Error al actualizar cuenta de personal.');
     }
@@ -1434,39 +1575,69 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   };
 
   // --- Handlers: System Config, Calendar Availability & Google Sheets ---
-  const handleSaveSystemConfig = async () => {
-    setSavingSystem(true);
-    setStatusFeedback('');
-    setStatusError('');
-    try {
-      const res = await fetch('/api/admin/system-config', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify(systemConfig),
-      });
-      if (res.status === 401) {
-        setAuthToken('');
-        return;
+  const persistSystemConfig = useCallback(
+    async (targetConfig: SystemGeneralConfig, silent = false) => {
+      setSavingSystem(true);
+      if (!silent) {
+        setStatusFeedback('');
       }
-      const data = (await res.json()) as {
-        systemConfig?: SystemGeneralConfig;
-        error?: string;
-      };
-      if (!res.ok || !data.systemConfig) {
-        setStatusError(data.error || 'No se pudo guardar la configuración general.');
-        return;
+      setStatusError('');
+      try {
+        const res = await fetch('/api/admin/system-config', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(targetConfig),
+        });
+        if (res.status === 401) {
+          setAuthToken('');
+          return;
+        }
+        const data = (await res.json()) as {
+          systemConfig?: SystemGeneralConfig;
+          error?: string;
+        };
+        if (!res.ok || !data.systemConfig) {
+          setStatusError(data.error || 'No se pudo guardar la configuración general.');
+          return;
+        }
+        setSystemConfig({
+          ...DEFAULT_SYSTEM_CONFIG_FALLBACK,
+          ...data.systemConfig,
+        });
+        setStatusFeedback('Configuración general institucional guardada.');
+        notifySyncChange('admin');
+      } catch {
+        setStatusError('Error de conexión al guardar la configuración general.');
+      } finally {
+        setSavingSystem(false);
       }
-      setSystemConfig(data.systemConfig);
-      setStatusFeedback('Configuración general institucional guardada.');
-      notifySyncChange('admin');
-    } catch {
-      setStatusError('Error de conexión al guardar la configuración general.');
-    } finally {
-      setSavingSystem(false);
+    },
+    [authToken]
+  );
+
+  const handleSystemConfigChange = (
+    next: SystemGeneralConfig,
+    immediate = false
+  ) => {
+    setSystemConfig(next);
+    if (systemConfigSaveTimerRef.current !== null) {
+      window.clearTimeout(systemConfigSaveTimerRef.current);
+      systemConfigSaveTimerRef.current = null;
     }
+    if (immediate) {
+      void persistSystemConfig(next, true);
+    }
+  };
+
+  const handleSaveSystemConfig = async () => {
+    if (systemConfigSaveTimerRef.current !== null) {
+      window.clearTimeout(systemConfigSaveTimerRef.current);
+      systemConfigSaveTimerRef.current = null;
+    }
+    await persistSystemConfig(systemConfig, false);
   };
 
   const persistAvailability = useCallback(
@@ -1818,6 +1989,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 <p className="text-[11px] text-[#E6C98F] truncate">
                   {currentUser.roleName}
                 </p>
+                <p className="mt-0.5 text-[10px] text-[#E2E8F0]/80 truncate">
+                  {currentUser.institution || 'Todas las instituciones'}
+                </p>
               </div>
             )}
           </div>
@@ -2014,14 +2188,17 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => downloadReservationsCsv(reservations)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Exportar CSV</span>
-            </button>
+            {(hasModulePermission('reservations', 'exportDelete') ||
+              hasModulePermission('reports', 'exportDelete')) && (
+              <button
+                type="button"
+                onClick={() => downloadReservationsCsv(reservations)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Exportar CSV</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void loadOverview(authToken, { forceSheets: true })}
@@ -2074,7 +2251,23 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               loans={loans}
               availability={availability}
               staffAccounts={staffAccounts}
+              currentUserInstitution={currentUser?.institution}
+              hasGlobalInstitutionAccess={Boolean(
+                currentUser?.hasGlobalInstitutionAccess
+              )}
+              configuredInstitutions={
+                systemConfig.inventoryInstitutions &&
+                systemConfig.inventoryInstitutions.length > 0
+                  ? systemConfig.inventoryInstitutions
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryInstitutions!
+              }
+              canViewLoans={hasModulePermission('loans', 'view')}
+              canCreateLoan={hasModulePermission('loans', 'createEdit')}
+              canCreateEdit={hasModulePermission('reservations', 'createEdit')}
+              canApproveManage={hasModulePermission('reservations', 'approveManage')}
+              canDeleteExport={hasModulePermission('reservations', 'exportDelete')}
               onUpdateReservation={handleUpdateReservation}
+              onDeleteReservation={handleDeleteReservation}
               onCreateLoanFromReservation={handleCreateLoanFromReservation}
               onOpenLoanById={(loanId) => {
                 setSelectedLoanId(loanId);
@@ -2091,10 +2284,24 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               registeredUsers={registeredUsers}
               staffAccounts={staffAccounts}
               availability={availability}
+              currentUserInstitution={currentUser?.institution}
+              hasGlobalInstitutionAccess={Boolean(
+                currentUser?.hasGlobalInstitutionAccess
+              )}
+              configuredInstitutions={
+                systemConfig.inventoryInstitutions &&
+                systemConfig.inventoryInstitutions.length > 0
+                  ? systemConfig.inventoryInstitutions
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryInstitutions!
+              }
+              canCreateEdit={hasModulePermission('loans', 'createEdit')}
+              canApproveManage={hasModulePermission('loans', 'approveManage')}
+              canDeleteExport={hasModulePermission('loans', 'exportDelete')}
               selectedLoanId={selectedLoanId}
               onSelectLoanId={setSelectedLoanId}
               onCreateLoan={handleCreateLoan}
               onUpdateLoan={handleUpdateLoan}
+              onDeleteLoan={handleDeleteLoan}
               onJumpToReservations={() => setActiveTab('reservations')}
             />
           )}
@@ -2102,7 +2309,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           {activeTab === 'inventory' && (
             <AdminInventoryTab
               inventory={inventory}
+              systemConfig={systemConfig}
               currentStaffName={currentUser?.fullName}
+              currentUserInstitution={currentUser?.institution}
+              hasGlobalInstitutionAccess={Boolean(
+                currentUser?.hasGlobalInstitutionAccess
+              )}
               canCreateEdit={hasModulePermission('inventory', 'createEdit')}
               canDeleteExport={hasModulePermission('inventory', 'exportDelete')}
               onCreateItem={handleCreateInventoryItem}
@@ -2121,6 +2333,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               blogPosts={blogPosts}
               inventory={inventory}
               systemConfig={systemConfig}
+              currentUserInstitution={currentUser?.institution}
+              hasGlobalInstitutionAccess={Boolean(
+                currentUser?.hasGlobalInstitutionAccess
+              )}
+              canExportDelete={hasModulePermission('reports', 'exportDelete')}
             />
           )}
 
@@ -2152,6 +2369,16 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               roles={roles}
               staffAccounts={staffAccounts}
               registeredUsers={registeredUsers}
+              institutionOptions={
+                systemConfig.inventoryInstitutions &&
+                systemConfig.inventoryInstitutions.length > 0
+                  ? systemConfig.inventoryInstitutions
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryInstitutions!
+              }
+              currentUser={currentUser}
+              canCreateEdit={hasModulePermission('users', 'createEdit')}
+              canApproveManage={hasModulePermission('users', 'approveManage')}
+              canDeleteExport={hasModulePermission('users', 'exportDelete')}
               savingRoles={savingRoles}
               onChangeRoles={setRoles}
               onSaveRoles={handleSaveRoles}
@@ -2168,12 +2395,15 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               systemConfig={systemConfig}
               availability={availability}
               sheetsConfig={sheetsConfig}
+              hasGlobalInstitutionAccess={Boolean(
+                currentUser?.hasGlobalInstitutionAccess
+              )}
               savingSystem={savingSystem}
               savingCalendar={savingCalendar}
               savingSheets={savingSheets}
               syncingSheets={syncingSheets}
               pullingSheets={pullingSheets}
-              onChangeSystemConfig={setSystemConfig}
+              onChangeSystemConfig={handleSystemConfigChange}
               onChangeAvailability={handleAvailabilityChange}
               onChangeSheetsConfig={setSheetsConfig}
               onSaveSystemConfig={handleSaveSystemConfig}

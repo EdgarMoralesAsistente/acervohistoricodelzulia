@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpenCheck,
+  Building2,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   Columns3,
+  FileSpreadsheet,
   ListFilter,
+  Lock,
   Search,
+  ShieldAlert,
   Table2,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -24,6 +29,14 @@ interface AdminReservationsCrmTabProps {
   loans: ReadingRoomLoan[];
   availability: AvailabilityConfig | null;
   staffAccounts: StaffAccount[];
+  currentUserInstitution?: string;
+  hasGlobalInstitutionAccess?: boolean;
+  configuredInstitutions?: string[];
+  canViewLoans?: boolean;
+  canCreateLoan?: boolean;
+  canCreateEdit?: boolean;
+  canApproveManage?: boolean;
+  canDeleteExport?: boolean;
   onUpdateReservation: (
     id: string,
     payload: {
@@ -32,6 +45,7 @@ interface AdminReservationsCrmTabProps {
       assignedArchivist?: string;
     }
   ) => Promise<void>;
+  onDeleteReservation?: (id: string) => Promise<void>;
   onCreateLoanFromReservation: (reservation: ReadingRoomReservation) => Promise<void>;
   onOpenLoanById: (loanId: string) => void;
 }
@@ -95,12 +109,38 @@ function getStatusClasses(status: ReservationStatus): string {
   }
 }
 
+const DEFAULT_FALLBACK_INSTITUTION = 'Acervo Histórico';
+
+function getReservationInstitution(res: ReadingRoomReservation): string {
+  if (res.institution && res.institution !== 'Todas las instituciones') {
+    return res.institution.trim() || DEFAULT_FALLBACK_INSTITUTION;
+  }
+  return (res.items[0]?.institution || '').trim() || DEFAULT_FALLBACK_INSTITUTION;
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
 export function AdminReservationsCrmTab({
   reservations,
   loans,
   availability,
   staffAccounts,
+  currentUserInstitution = DEFAULT_FALLBACK_INSTITUTION,
+  hasGlobalInstitutionAccess = true,
+  configuredInstitutions = [],
+  canViewLoans = true,
+  canCreateLoan = true,
+  canCreateEdit = true,
+  canApproveManage = true,
+  canDeleteExport = true,
   onUpdateReservation,
+  onDeleteReservation,
   onCreateLoanFromReservation,
   onOpenLoanById,
 }: AdminReservationsCrmTabProps) {
@@ -109,6 +149,7 @@ export function AdminReservationsCrmTab({
   const [statusFilter, setStatusFilter] = useState<'Todas' | ReservationStatus>('Todas');
   const [profileFilter, setProfileFilter] = useState<'Todos' | UserProfileType>('Todos');
   const [fundFilter, setFundFilter] = useState<string>('Todos');
+  const [institutionFilter, setInstitutionFilter] = useState<string>('Todas');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [selectedId, setSelectedId] = useState<string>(reservations[0]?.id ?? '');
@@ -128,6 +169,34 @@ export function AdminReservationsCrmTab({
   const [notesDraft, setNotesDraft] = useState<string>('');
   const [archivistDraft, setArchivistDraft] = useState<string>('');
   const [savingNotes, setSavingNotes] = useState<boolean>(false);
+  const [confirmDeleteResId, setConfirmDeleteResId] = useState<string | null>(null);
+  const [deletingReservation, setDeletingReservation] = useState<boolean>(false);
+
+  const normalizedLockedInst = useMemo(() => {
+    if (hasGlobalInstitutionAccess) return '';
+    return currentUserInstitution && currentUserInstitution !== 'Todas las instituciones'
+      ? currentUserInstitution
+      : DEFAULT_FALLBACK_INSTITUTION;
+  }, [hasGlobalInstitutionAccess, currentUserInstitution]);
+
+  const effectiveInstitutionFilter = normalizedLockedInst || institutionFilter;
+
+  const institutionOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const inst of configuredInstitutions) {
+      if (inst && inst !== 'Todas las instituciones') unique.add(inst.trim());
+    }
+    for (const res of reservations) {
+      unique.add(getReservationInstitution(res));
+      for (const item of res.items) {
+        if (item.institution && item.institution.trim()) {
+          unique.add(item.institution.trim());
+        }
+      }
+    }
+    if (normalizedLockedInst) unique.add(normalizedLockedInst);
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [configuredInstitutions, reservations, normalizedLockedInst]);
 
   const filteredReservations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -141,11 +210,24 @@ export function AdminReservationsCrmTab({
         ) {
           return false;
         }
+        const resInst = getReservationInstitution(r);
+        if (
+          effectiveInstitutionFilter !== 'Todas' &&
+          resInst.toLowerCase() !== effectiveInstitutionFilter.toLowerCase() &&
+          !r.items.some(
+            (item) =>
+              ((item.institution || '').trim() || DEFAULT_FALLBACK_INSTITUTION).toLowerCase() ===
+              effectiveInstitutionFilter.toLowerCase()
+          )
+        ) {
+          return false;
+        }
         if (dateFrom && r.date < dateFrom) return false;
         if (dateTo && r.date > dateTo) return false;
         if (!q) return true;
         const haystack = [
           r.reservationCode,
+          resInst,
           r.visitorName,
           r.visitorIdNumber,
           r.visitorEmail,
@@ -153,7 +235,9 @@ export function AdminReservationsCrmTab({
           r.municipality ?? '',
           r.researchTopic,
           r.date,
-          ...r.items.map((i) => `${i.referenceCode} ${i.title}`),
+          ...r.items.map(
+            (i) => `${i.referenceCode} ${i.title} ${i.institution || ''}`
+          ),
         ]
           .join(' ')
           .toLowerCase();
@@ -166,6 +250,7 @@ export function AdminReservationsCrmTab({
     statusFilter,
     profileFilter,
     fundFilter,
+    effectiveInstitutionFilter,
     dateFrom,
     dateTo,
   ]);
@@ -179,6 +264,7 @@ export function AdminReservationsCrmTab({
   );
 
   useEffect(() => {
+    setConfirmDeleteResId(null);
     if (selectedReservation) {
       setNotesDraft(selectedReservation.internalNotes ?? '');
       setArchivistDraft(selectedReservation.assignedArchivist ?? '');
@@ -200,6 +286,7 @@ export function AdminReservationsCrmTab({
     statusFilter !== 'Todas' ||
     profileFilter !== 'Todos' ||
     fundFilter !== 'Todos' ||
+    (hasGlobalInstitutionAccess && institutionFilter !== 'Todas') ||
     Boolean(dateFrom) ||
     Boolean(dateTo) ||
     searchQuery.trim().length > 0;
@@ -209,6 +296,9 @@ export function AdminReservationsCrmTab({
     setStatusFilter('Todas');
     setProfileFilter('Todos');
     setFundFilter('Todos');
+    if (hasGlobalInstitutionAccess) {
+      setInstitutionFilter('Todas');
+    }
     setDateFrom('');
     setDateTo('');
   };
@@ -253,7 +343,7 @@ export function AdminReservationsCrmTab({
   );
 
   const handleSaveCrmMeta = async () => {
-    if (!selectedReservation) return;
+    if (!selectedReservation || !canCreateEdit) return;
     setSavingNotes(true);
     try {
       await onUpdateReservation(selectedReservation.id, {
@@ -265,8 +355,104 @@ export function AdminReservationsCrmTab({
     }
   };
 
+  const handleExportReservationsCsv = () => {
+    if (!canDeleteExport) return;
+    const headers = [
+      'ID_Reserva',
+      'Institucion_Solicitada',
+      'Fecha',
+      'Bloque',
+      'Estado',
+      'Investigador',
+      'Cedula',
+      'Correo',
+      'Perfil',
+      'Tema',
+      'Archivologo',
+      'Piezas',
+    ];
+    const rows = filteredReservations.map((r) =>
+      [
+        r.reservationCode,
+        getReservationInstitution(r),
+        r.date,
+        r.timeSlot,
+        r.status,
+        r.visitorName,
+        r.visitorIdNumber,
+        r.visitorEmail,
+        r.userProfile || 'Investigador',
+        r.researchTopic,
+        r.assignedArchivist || 'Sin asignar',
+        r.items.map((i) => `${i.referenceCode} (${i.title})`).join(' | '),
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows].join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `reservaciones_crm_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-5">
+      {/* Institutional Scope & Role Matrix Banner */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-2.5 text-xs text-[#1A1A1A]">
+          <Building2 className="w-4 h-4 text-[#B48A3E] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+          <div>
+            <span className="font-semibold text-[#0F2C59]">
+              {hasGlobalInstitutionAccess
+                ? 'Alcance global multi-institución:'
+                : `Institución asignada: ${normalizedLockedInst}`}
+            </span>{' '}
+            <span className="text-[#4A5568]">
+              {hasGlobalInstitutionAccess
+                ? 'Visualiza y gestiona solicitudes de reservación de todas las instituciones integradas.'
+                : 'Solo visualiza y atiende reservaciones solicitadas a su institución.'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
+          <span
+            className={`px-2 py-0.5 rounded border ${
+              canCreateEdit
+                ? 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]'
+                : 'bg-[#F1F5F9] text-[#4A5568] border-[#CBD5E1]'
+            }`}
+          >
+            {canCreateEdit ? 'Crear / Editar activo' : 'Solo lectura notas'}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded border ${
+              canApproveManage
+                ? 'bg-[#EFF6FF] text-[#0F2C59] border-[#BFDBFE]'
+                : 'bg-[#F1F5F9] text-[#4A5568] border-[#CBD5E1]'
+            }`}
+          >
+            {canApproveManage ? 'Aprobar / Gestionar activo' : 'Sin cambios de estado'}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded border ${
+              canDeleteExport
+                ? 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]'
+                : 'bg-[#F1F5F9] text-[#4A5568] border-[#CBD5E1]'
+            }`}
+          >
+            {canDeleteExport ? 'Exportar / Eliminar activo' : 'Sin exportación/eliminación'}
+          </span>
+        </div>
+      </div>
+
       {/* CRM Toolbar: Views + Search + Multi-criteria Filters */}
       <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -279,58 +465,72 @@ export function AdminReservationsCrmTab({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por código RES, investigador, cédula, signatura..."
+              placeholder="Buscar por código RES, institución, investigador, cédula..."
               className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
             />
           </div>
 
-          {/* CRM View Switcher */}
-          <div
-            role="group"
-            aria-label="Cambiar vista del CRM de reservaciones"
-            className="inline-flex items-center gap-1 p-1 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                viewMode === 'table'
-                  ? 'bg-[#0F2C59] text-white'
-                  : 'text-[#4A5568] hover:text-[#1A1A1A]'
-              }`}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {canDeleteExport && (
+              <button
+                type="button"
+                onClick={handleExportReservationsCsv}
+                disabled={filteredReservations.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Exportar CSV</span>
+              </button>
+            )}
+
+            {/* CRM View Switcher */}
+            <div
+              role="group"
+              aria-label="Cambiar vista del CRM de reservaciones"
+              className="inline-flex items-center gap-1 p-1 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md shrink-0"
             >
-              <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Tabla</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('kanban')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                viewMode === 'kanban'
-                  ? 'bg-[#0F2C59] text-white'
-                  : 'text-[#4A5568] hover:text-[#1A1A1A]'
-              }`}
-            >
-              <Columns3 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Tablero</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('calendar')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                viewMode === 'calendar'
-                  ? 'bg-[#0F2C59] text-white'
-                  : 'text-[#4A5568] hover:text-[#1A1A1A]'
-              }`}
-            >
-              <CalendarIcon className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Calendario</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  viewMode === 'table'
+                    ? 'bg-[#0F2C59] text-white'
+                    : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tabla</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('kanban')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  viewMode === 'kanban'
+                    ? 'bg-[#0F2C59] text-white'
+                    : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                }`}
+              >
+                <Columns3 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tablero</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('calendar')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  viewMode === 'calendar'
+                    ? 'bg-[#0F2C59] text-white'
+                    : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                }`}
+              >
+                <CalendarIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Calendario</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Advanced Filter Bar */}
-        <div className="pt-3 border-t border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+        <div className="pt-3 border-t border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <div>
             <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
               Estado de solicitud
@@ -365,6 +565,25 @@ export function AdminReservationsCrmTab({
               {PROFILE_FILTERS.map((p) => (
                 <option key={p} value={p}>
                   {p === 'Todos' ? 'Todos los perfiles' : p}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+              Institución {!hasGlobalInstitutionAccess ? '(bloqueada)' : ''}
+            </label>
+            <select
+              value={effectiveInstitutionFilter}
+              disabled={!hasGlobalInstitutionAccess}
+              onChange={(e) => setInstitutionFilter(e.target.value)}
+              className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] disabled:opacity-75 disabled:cursor-not-allowed"
+            >
+              {hasGlobalInstitutionAccess && <option value="Todas">Todas</option>}
+              {institutionOptions.map((inst) => (
+                <option key={inst} value={inst}>
+                  {inst}
                 </option>
               ))}
             </select>
@@ -612,6 +831,9 @@ export function AdminReservationsCrmTab({
                         <p className="mt-1 text-xs font-medium text-[#1A1A1A]">
                           {res.visitorName}
                         </p>
+                        <p className="text-[11px] font-medium text-[#0F2C59]">
+                          {getReservationInstitution(res)}
+                        </p>
                         <p className="text-[11px] text-[#4A5568]">
                           {res.items.length} piezas · {res.userProfile || 'Investigador'}
                         </p>
@@ -672,6 +894,10 @@ export function AdminReservationsCrmTab({
                           <p className="mt-0.5 text-xs font-semibold text-[#1A1A1A] leading-snug">
                             {res.visitorName}
                           </p>
+                          <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-[#0F2C59] bg-[#F8FAFC] border border-[#E2E8F0] rounded px-1.5 py-0.5 max-w-full truncate">
+                            <Building2 className="w-2.5 h-2.5 text-[#B48A3E] shrink-0" aria-hidden="true" />
+                            <span className="truncate">{getReservationInstitution(res)}</span>
+                          </p>
                           <p className="mt-1 font-mono text-[11px] text-[#4A5568] tabular-nums">
                             {res.date} · {res.timeSlot}
                           </p>
@@ -680,41 +906,43 @@ export function AdminReservationsCrmTab({
                           </p>
                         </button>
 
-                        <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap gap-1.5">
-                          {colStatus === 'Pendiente' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onUpdateReservation(res.id, { status: 'Confirmada' })
-                              }
-                              className="px-2 py-1 text-[11px] font-medium text-[#166534] bg-[#F0FDF4] border border-[#BBF7D0] rounded cursor-pointer"
-                            >
-                              Confirmar
-                            </button>
-                          )}
-                          {(colStatus === 'Pendiente' || colStatus === 'Confirmada') && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onUpdateReservation(res.id, { status: 'En sala' })
-                              }
-                              className="px-2 py-1 text-[11px] font-medium text-white bg-[#0F2C59] rounded cursor-pointer"
-                            >
-                              Check-in en sala
-                            </button>
-                          )}
-                          {colStatus === 'En sala' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onUpdateReservation(res.id, { status: 'Completada' })
-                              }
-                              className="px-2 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] rounded cursor-pointer"
-                            >
-                              Finalizar
-                            </button>
-                          )}
-                        </div>
+                        {canApproveManage && (
+                          <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap gap-1.5">
+                            {colStatus === 'Pendiente' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateReservation(res.id, { status: 'Confirmada' })
+                                }
+                                className="px-2 py-1 text-[11px] font-medium text-[#166534] bg-[#F0FDF4] border border-[#BBF7D0] rounded cursor-pointer"
+                              >
+                                Confirmar
+                              </button>
+                            )}
+                            {(colStatus === 'Pendiente' || colStatus === 'Confirmada') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateReservation(res.id, { status: 'En sala' })
+                                }
+                                className="px-2 py-1 text-[11px] font-medium text-white bg-[#0F2C59] rounded cursor-pointer"
+                              >
+                                Check-in en sala
+                              </button>
+                            )}
+                            {colStatus === 'En sala' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateReservation(res.id, { status: 'Completada' })
+                                }
+                                className="px-2 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] rounded cursor-pointer"
+                              >
+                                Finalizar
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -738,7 +966,7 @@ export function AdminReservationsCrmTab({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
-                      <th className="py-3 px-4">Código / Turno</th>
+                      <th className="py-3 px-4">Código / Institución</th>
                       <th className="py-3 px-4">Investigador</th>
                       <th className="py-3 px-3 text-right">Ítems</th>
                       <th className="py-3 px-4">Estado</th>
@@ -747,6 +975,7 @@ export function AdminReservationsCrmTab({
                   <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
                     {filteredReservations.map((res) => {
                       const isSelected = selectedReservation?.id === res.id;
+                      const resInstitution = getReservationInstitution(res);
                       return (
                         <tr
                           key={res.id}
@@ -755,12 +984,16 @@ export function AdminReservationsCrmTab({
                             isSelected ? 'bg-[#EFF6FF]/60' : 'hover:bg-[#F9F9F7]'
                           }`}
                         >
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <p className="font-mono font-medium text-[#0F2C59] text-xs">
+                          <td className="py-2.5 px-4">
+                            <p className="font-mono font-medium text-[#0F2C59] text-xs whitespace-nowrap">
                               {res.reservationCode}
                             </p>
-                            <p className="font-mono text-[11px] text-[#4A5568] tabular-nums">
+                            <p className="font-mono text-[11px] text-[#4A5568] tabular-nums whitespace-nowrap">
                               {res.date} · {res.timeSlot}
+                            </p>
+                            <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#0F2C59] bg-[#F8FAFC] border border-[#E2E8F0] rounded px-1.5 py-0.5 max-w-[210px] truncate">
+                              <Building2 className="w-3 h-3 text-[#B48A3E] shrink-0" aria-hidden="true" />
+                              <span className="truncate">{resInstitution}</span>
                             </p>
                           </td>
                           <td className="py-2.5 px-4">
@@ -825,6 +1058,12 @@ export function AdminReservationsCrmTab({
               </div>
 
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs sm:text-sm">
+                <div className="flex justify-between gap-2 sm:col-span-2 pb-1.5 border-b border-[#E2E8F0]/70">
+                  <dt className="text-[#4A5568]">Institución solicitada</dt>
+                  <dd className="text-[#0F2C59] font-semibold text-right">
+                    {getReservationInstitution(selectedReservation)}
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-[#4A5568]">Cita</dt>
                   <dd className="font-mono tabular-nums text-[#1A1A1A] font-medium">
@@ -893,15 +1132,18 @@ export function AdminReservationsCrmTab({
                 </div>
 
                 {linkedLoan ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenLoanById(linkedLoan.id)}
-                    className="px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Ver préstamo
-                  </button>
+                  canViewLoans && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLoanById(linkedLoan.id)}
+                      className="px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Ver préstamo
+                    </button>
+                  )
                 ) : (
-                  selectedReservation.status !== 'Cancelada' && (
+                  selectedReservation.status !== 'Cancelada' &&
+                  canCreateLoan && (
                     <button
                       type="button"
                       onClick={() => void onCreateLoanFromReservation(selectedReservation)}
@@ -925,12 +1167,15 @@ export function AdminReservationsCrmTab({
                         {item.referenceCode}
                       </span>
                       <span className="font-medium text-[#1A1A1A]">{item.title}</span>
+                      <span className="block text-[11px] text-[#4A5568] mt-0.5">
+                        {item.institution || 'Acervo Histórico'} · {item.fundName}
+                      </span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              {/* CRM Archivist Assignment & Internal Notes */}
+              {/* CRM Archivist Assignment & Internal Notes (requires reservations.createEdit) */}
               <div className="pt-3 border-t border-[#E2E8F0] space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -939,8 +1184,9 @@ export function AdminReservationsCrmTab({
                     </label>
                     <select
                       value={archivistDraft}
+                      disabled={!canCreateEdit}
                       onChange={(e) => setArchivistDraft(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A]"
+                      className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] disabled:opacity-75 disabled:cursor-not-allowed"
                     >
                       <option value="">Sin asignar</option>
                       {staffAccounts.map((st) => (
@@ -959,49 +1205,113 @@ export function AdminReservationsCrmTab({
                   <textarea
                     rows={2}
                     value={notesDraft}
+                    disabled={!canCreateEdit}
                     onChange={(e) => setNotesDraft(e.target.value)}
                     placeholder="Observaciones de verificación previa en bóveda, condiciones físicas o requisitos..."
-                    className="w-full px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] resize-y"
+                    className="w-full px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] resize-y disabled:opacity-75 disabled:cursor-not-allowed"
                   />
                 </div>
 
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={savingNotes}
-                    onClick={() => void handleSaveCrmMeta()}
-                    className="px-3.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors cursor-pointer"
-                  >
-                    {savingNotes ? 'Guardando...' : 'Guardar seguimiento CRM'}
-                  </button>
-                </div>
+                {canCreateEdit ? (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={savingNotes}
+                      onClick={() => void handleSaveCrmMeta()}
+                      className="px-3.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors cursor-pointer"
+                    >
+                      {savingNotes ? 'Guardando...' : 'Guardar seguimiento CRM'}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="inline-flex items-center gap-1.5 text-[11px] text-[#4A5568]">
+                    <Lock className="w-3 h-3 text-[#B48A3E]" aria-hidden="true" />
+                    <span>Edición de seguimiento y asignación restringida por su rol.</span>
+                  </p>
+                )}
               </div>
 
-              {/* Status transitions */}
-              <div className="pt-4 border-t border-[#E2E8F0] space-y-2">
-                <p className="text-xs font-medium text-[#4A5568]">
-                  Cambiar estado de solicitud
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {STATUS_LIST.map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      disabled={selectedReservation.status === st}
-                      onClick={() =>
-                        void onUpdateReservation(selectedReservation.id, { status: st })
-                      }
-                      className={`px-2.5 py-1.5 text-xs font-medium rounded border transition-colors ${
-                        selectedReservation.status === st
-                          ? 'bg-[#0F2C59] text-white border-[#0F2C59] cursor-default'
-                          : 'bg-white text-[#1A1A1A] border-[#E2E8F0] hover:border-[#0F2C59] cursor-pointer'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
+              {/* Status transitions (requires reservations.approveManage) */}
+              {canApproveManage ? (
+                <div className="pt-4 border-t border-[#E2E8F0] space-y-2">
+                  <p className="text-xs font-medium text-[#4A5568]">
+                    Cambiar estado de solicitud
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {STATUS_LIST.map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        disabled={selectedReservation.status === st}
+                        onClick={() =>
+                          void onUpdateReservation(selectedReservation.id, { status: st })
+                        }
+                        className={`px-2.5 py-1.5 text-xs font-medium rounded border transition-colors ${
+                          selectedReservation.status === st
+                            ? 'bg-[#0F2C59] text-white border-[#0F2C59] cursor-default'
+                            : 'bg-white text-[#1A1A1A] border-[#E2E8F0] hover:border-[#0F2C59] cursor-pointer'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="p-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded text-xs text-[#4A5568] flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-[#B48A3E] shrink-0" aria-hidden="true" />
+                  <span>
+                    Su rol no incluye el permiso «Aprobar / Gestionar» para cambiar el estado de reservaciones.
+                  </span>
+                </div>
+              )}
+
+              {/* Delete Reservation Action (requires reservations.exportDelete) */}
+              {canDeleteExport && onDeleteReservation && (
+                <div className="pt-3 border-t border-[#E2E8F0]">
+                  {confirmDeleteResId === selectedReservation.id ? (
+                    <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] rounded-md flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-[#991B1B] font-medium">
+                        ¿Eliminar la reservación {selectedReservation.reservationCode}?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteResId(null)}
+                          className="px-2.5 py-1 bg-white border border-[#E2E8F0] rounded text-[#4A5568] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingReservation}
+                          onClick={async () => {
+                            setDeletingReservation(true);
+                            try {
+                              await onDeleteReservation(selectedReservation.id);
+                              setConfirmDeleteResId(null);
+                            } finally {
+                              setDeletingReservation(false);
+                            }
+                          }}
+                          className="px-2.5 py-1 font-medium text-white bg-[#991B1B] hover:bg-[#7F1D1D] rounded cursor-pointer"
+                        >
+                          {deletingReservation ? 'Eliminando...' : 'Confirmar eliminación'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteResId(selectedReservation.id)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[#991B1B] hover:underline cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Eliminar reservación</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <p className="text-sm text-[#4A5568]">

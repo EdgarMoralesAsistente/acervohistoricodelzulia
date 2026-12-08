@@ -159,10 +159,11 @@ export async function generateQrLabelsPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(input.layout === 'grid-3col' ? 5.6 : 6.4);
     doc.setTextColor(255, 255, 255);
+    const instLabel = (record.institution || 'Acervo Histórico').trim();
     const headerLabel =
       input.layout === 'grid-3col'
-        ? `AHEZ · ${record.registroId}`
-        : `ACERVO HISTÓRICO DEL ZULIA · ${record.registroId}`;
+        ? `${instLabel.slice(0, 18).toUpperCase()} · ${record.registroId}`
+        : `${instLabel.toUpperCase()} · ${record.registroId}`;
     doc.text(
       truncateToWidth(doc, headerLabel, cellW - 4),
       x + 2.2,
@@ -186,7 +187,7 @@ export async function generateQrLabelsPdf(
       doc.text(
         `${record.registroId} · ${record.recordClass.toUpperCase()}`,
         textX,
-        y + 15.5
+        y + 15.0
       );
 
       doc.setFont('courier', 'bold');
@@ -195,38 +196,47 @@ export async function generateQrLabelsPdf(
       doc.text(
         truncateToWidth(doc, `Signatura: ${record.topographicSignature}`, textW),
         textX,
-        y + 21.5
+        y + 20.5
       );
 
       doc.setFont('times', 'bold');
       doc.setFontSize(11.5);
       doc.setTextColor(26, 26, 26);
       const titleLines = doc.splitTextToSize(record.title || 'Sin título', textW) as string[];
-      doc.text(titleLines.slice(0, 2), textX, y + 28);
+      doc.text(titleLines.slice(0, 2), textX, y + 26.5);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 44, 89);
+      doc.text(
+        truncateToWidth(doc, `Institución: ${instLabel}`, textW),
+        textX,
+        y + 39.0
+      );
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
+      doc.setFontSize(8.2);
       doc.setTextColor(74, 85, 104);
       doc.text(
         truncateToWidth(doc, `Autoría: ${record.authors || 'Institucional'}`, textW),
         textX,
-        y + 42.5
+        y + 44.0
       );
       doc.text(
         truncateToWidth(doc, `Colección: ${record.collection || 'General'}`, textW),
         textX,
-        y + 47.8
+        y + 49.0
       );
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(15, 44, 89);
       doc.text(
         truncateToWidth(doc, `Ubicación: ${record.location || 'Por asignar'}`, textW),
         textX,
-        y + 53.2
+        y + 54.0
       );
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.3);
       doc.setTextColor(100, 116, 139);
       doc.text(
         truncateToWidth(
@@ -235,7 +245,7 @@ export async function generateQrLabelsPdf(
           textW
         ),
         textX,
-        y + 59.5
+        y + 59.8
       );
     } else if (input.layout === 'grid-2col') {
       const qrSize = 31;
@@ -267,12 +277,12 @@ export async function generateQrLabelsPdf(
       doc.setFontSize(7);
       doc.setTextColor(74, 85, 104);
       doc.text(
-        truncateToWidth(doc, record.authors || record.collection || 'AHEZ', textW),
+        truncateToWidth(doc, record.authors || instLabel, textW),
         textX,
         y + 27.5
       );
       doc.text(
-        truncateToWidth(doc, record.collection || 'Fondo Documental', textW),
+        truncateToWidth(doc, `${instLabel} · ${record.collection || 'Fondo'}`, textW),
         textX,
         y + 31.8
       );

@@ -21,8 +21,11 @@ import {
   type GoogleSheetTableName,
 } from './googleSheets.ts';
 import {
+  ALL_INSTITUTIONS_VALUE,
   createFullAccessPermissions,
   createSuperAdminRole,
+  DEFAULT_INSTITUTION,
+  DEFAULT_INSTITUTION_OPTIONS,
   hashPasswordWithSalt,
 } from './seedData.ts';
 import {
@@ -113,10 +116,24 @@ const PERMISSION_MODULES: PermissionModuleKey[] = [
   'config',
 ];
 
-const ALLOWED_INVENTORY_CLASSES = new Set<InventoryClassType>([
-  'Fondo Documental',
-  'Colección',
-]);
+function sanitizeCatalogOptionList(
+  raw: unknown,
+  fallback: string[]
+): string[] {
+  if (!Array.isArray(raw)) return fallback;
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const entry of raw) {
+    const text = sanitizeText(entry, 80);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(text);
+    if (cleaned.length >= 60) break;
+  }
+  return cleaned;
+}
 
 const ALLOWED_NEWSLETTER_INTERESTS = new Set<NewsletterInterestArea>([
   'Boletín completo (artículos, noticias y eventos)',
@@ -564,8 +581,11 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
     category,
     fundId,
     fundName: item.collection || 'Acervo Histórico del Estado Zulia',
+    collection: item.collection.trim(),
+    institution: item.institution || DEFAULT_INSTITUTION,
     date: dateText || item.registrationDate,
     year: parsedYear,
+    authors: item.authors.trim(),
     authorOrIssuer:
       item.authors || item.publisher || 'Acervo Histórico del Estado Zulia',
     referenceCode: item.topographicSignature || item.registroId,
@@ -620,17 +640,170 @@ function resolveStaffSessionProfile(store: ArchiveStoreState, staff: StaffAccoun
   const permissions: RolePermissionsMatrix = isSuper
     ? createFullAccessPermissions()
     : matchedRole?.permissions ?? createFullAccessPermissions();
+  const institutionScope: 'assigned' | 'all' = isSuper
+    ? 'all'
+    : matchedRole?.institutionScope === 'all'
+      ? 'all'
+      : 'assigned';
+  const institution = isSuper
+    ? ALL_INSTITUTIONS_VALUE
+    : staff.institution ||
+      (staff.roleId === 'role-admin-general' ? ALL_INSTITUTIONS_VALUE : DEFAULT_INSTITUTION);
+  const hasGlobalInstitutionAccess =
+    isSuper || (institutionScope === 'all' && institution === ALL_INSTITUTIONS_VALUE);
 
   return {
     id: staff.id,
     fullName: staff.fullName,
     email: staff.email,
     department: staff.department,
+    institution,
+    institutionScope,
+    hasGlobalInstitutionAccess,
     roleId: staff.roleId,
     roleName: isSuper ? 'Superadministrador' : matchedRole?.name || 'Personal',
     isProtected: Boolean(staff.isProtected),
     permissions,
   };
+}
+
+function matchesStaffInstitution(
+  recordInstitution: string | undefined,
+  scopedInstitution: string,
+  hasGlobal: boolean
+): boolean {
+  if (hasGlobal) return true;
+  return (
+    (recordInstitution || DEFAULT_INSTITUTION).trim().toLowerCase() ===
+    scopedInstitution.trim().toLowerCase()
+  );
+}
+
+function resolveItemInstitution(
+  item: { id?: string; referenceCode?: string; institution?: string },
+  store: ArchiveStoreState
+): string {
+  if (item.institution) return item.institution;
+  const matched = store.inventory.find(
+    (inv) =>
+      (item.id && inv.id === item.id) ||
+      (item.referenceCode &&
+        inv.topographicSignature.toLowerCase() === item.referenceCode.toLowerCase())
+  );
+  return matched?.institution || DEFAULT_INSTITUTION;
+}
+
+function isCollectionInStaffScope(
+  items: Array<{ id?: string; referenceCode?: string; institution?: string }>,
+  store: ArchiveStoreState,
+  profile: ReturnType<typeof resolveStaffSessionProfile>
+): boolean {
+  if (profile.hasGlobalInstitutionAccess) return true;
+  return items.some((it) =>
+    matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+  );
+}
+
+function resolveReservationInstitution(
+  res: ReadingRoomReservation,
+  store: ArchiveStoreState
+): string {
+  if (res.institution && res.institution !== ALL_INSTITUTIONS_VALUE) {
+    return res.institution;
+  }
+  if (res.items.length > 0) {
+    return resolveItemInstitution(res.items[0], store);
+  }
+  return DEFAULT_INSTITUTION;
+}
+
+function isReservationInStaffScope(
+  res: ReadingRoomReservation,
+  store: ArchiveStoreState,
+  profile: ReturnType<typeof resolveStaffSessionProfile>
+): boolean {
+  if (profile.hasGlobalInstitutionAccess) return true;
+  if (
+    res.institution &&
+    res.institution !== ALL_INSTITUTIONS_VALUE &&
+    matchesStaffInstitution(res.institution, profile.institution, false)
+  ) {
+    return true;
+  }
+  return isCollectionInStaffScope(res.items, store, profile);
+}
+
+function resolveLoanInstitution(
+  loan: ReadingRoomLoan,
+  store: ArchiveStoreState
+): string {
+  if (loan.institution && loan.institution !== ALL_INSTITUTIONS_VALUE) {
+    return loan.institution;
+  }
+  if (loan.items.length > 0) {
+    return resolveItemInstitution(loan.items[0], store);
+  }
+  return DEFAULT_INSTITUTION;
+}
+
+function isLoanInStaffScope(
+  loan: ReadingRoomLoan,
+  store: ArchiveStoreState,
+  profile: ReturnType<typeof resolveStaffSessionProfile>
+): boolean {
+  if (profile.hasGlobalInstitutionAccess) return true;
+  if (
+    loan.institution &&
+    matchesStaffInstitution(loan.institution, profile.institution, false)
+  ) {
+    return true;
+  }
+  return loan.items.some((it) =>
+    matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+  );
+}
+
+function scopeLoanForProfile(
+  loan: ReadingRoomLoan,
+  store: ArchiveStoreState,
+  profile: ReturnType<typeof resolveStaffSessionProfile>
+): ReadingRoomLoan {
+  if (profile.hasGlobalInstitutionAccess) {
+    return {
+      ...loan,
+      institution: resolveLoanInstitution(loan, store),
+    };
+  }
+  const scopedItems = loan.items.filter((it) =>
+    matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+  );
+  return {
+    ...loan,
+    institution: profile.institution,
+    items: scopedItems.length > 0 ? scopedItems : loan.items,
+  };
+}
+
+function filterInventoryForProfile(
+  inventory: InventoryRecord[],
+  profile: ReturnType<typeof resolveStaffSessionProfile>
+): InventoryRecord[] {
+  if (profile.hasGlobalInstitutionAccess) return inventory;
+  return inventory.filter((item) =>
+    matchesStaffInstitution(item.institution, profile.institution, false)
+  );
+}
+
+function filterStaffForProfile(
+  staffAccounts: StaffAccount[],
+  profile: ReturnType<typeof resolveStaffSessionProfile>
+): Omit<StaffAccount, 'passwordSalt' | 'passwordHash'>[] {
+  const scoped = profile.hasGlobalInstitutionAccess
+    ? staffAccounts
+    : staffAccounts.filter((s) =>
+        matchesStaffInstitution(s.institution, profile.institution, false)
+      );
+  return scoped.map(sanitizeStaffForClient);
 }
 
 function signAdminToken(staff: StaffAccount): string {
@@ -825,6 +998,9 @@ export function createApiApp(): express.Express {
     res.json({
       blogPosts: publishedPosts,
       catalogDocuments: store.inventory.map(mapInventoryRecordToPublicDocument),
+      inventoryCollections: store.systemConfig.inventoryCollections ?? [],
+      inventoryInstitutions:
+        store.systemConfig.inventoryInstitutions ?? DEFAULT_INSTITUTION_OPTIONS,
       institution: {
         name: store.systemConfig.institutionName,
         subtitle: store.systemConfig.subtitle,
@@ -1066,18 +1242,60 @@ export function createApiApp(): express.Express {
     const items: ReservedItem[] = rawItems
       .map((item) => {
         const record = (item ?? {}) as Record<string, unknown>;
+        const id = sanitizeText(record.id, 80);
+        const referenceCode = sanitizeText(record.referenceCode, 60);
+        const matchedInv = store.inventory.find(
+          (inv) =>
+            (id && inv.id === id) ||
+            (referenceCode &&
+              inv.topographicSignature.toLowerCase() === referenceCode.toLowerCase())
+        );
         return {
-          id: sanitizeText(record.id, 80),
+          id,
           title: sanitizeText(record.title, 200),
-          referenceCode: sanitizeText(record.referenceCode, 60),
+          referenceCode,
           category: sanitizeText(record.category, 60),
           fundName: sanitizeText(record.fundName, 100),
+          institution:
+            matchedInv?.institution ||
+            sanitizeText(record.institution, 120) ||
+            DEFAULT_INSTITUTION,
         };
       })
       .filter((item) => item.id && item.title && item.referenceCode);
 
     if (items.length === 0 || items.length > maxItems) {
       res.status(400).json({ error: 'Lista de documentos seleccionados inválida.' });
+      return;
+    }
+
+    const uniqueItemInstitutions = new Map<string, string>();
+    for (const item of items) {
+      const displayInst = (item.institution || DEFAULT_INSTITUTION).trim() || DEFAULT_INSTITUTION;
+      const key = displayInst.toLowerCase();
+      if (!uniqueItemInstitutions.has(key)) {
+        uniqueItemInstitutions.set(key, displayInst);
+      }
+    }
+
+    if (uniqueItemInstitutions.size > 1) {
+      res.status(400).json({
+        error:
+          'Solo puede reservar documentos pertenecientes a una misma institución por cada reservación. Retire los ejemplares de otra institución para continuar.',
+      });
+      return;
+    }
+
+    const resolvedInstitution =
+      Array.from(uniqueItemInstitutions.values())[0] || DEFAULT_INSTITUTION;
+    const requestedInstitution = sanitizeText(body.institution, 120);
+    if (
+      requestedInstitution &&
+      requestedInstitution.toLowerCase() !== resolvedInstitution.toLowerCase()
+    ) {
+      res.status(400).json({
+        error: `La institución seleccionada («${requestedInstitution}») no coincide con la institución de los documentos solicitados («${resolvedInstitution}»).`,
+      });
       return;
     }
 
@@ -1104,6 +1322,7 @@ export function createApiApp(): express.Express {
     const newReservation: ReadingRoomReservation = {
       id: `res-${crypto.randomUUID()}`,
       reservationCode,
+      institution: resolvedInstitution,
       date,
       timeSlot,
       status: 'Pendiente',
@@ -1289,13 +1508,60 @@ export function createApiApp(): express.Express {
     const forceSheets = req.query.forceSheets === '1';
     const { store } = await ensureStoreHydratedFromSheets(forceSheets);
     const authReq = req as AuthenticatedRequest;
+    const profile = authReq.adminStaff
+      ? resolveStaffSessionProfile(store, authReq.adminStaff)
+      : null;
+
+    const isSuper = Boolean(
+      authReq.adminStaff?.isProtected || authReq.adminStaff?.roleId === 'role-superadmin'
+    );
+    const canSeeLoans =
+      !profile ||
+      isSuper ||
+      Boolean(
+        profile.permissions.loans?.view ||
+          profile.permissions.dashboard?.view ||
+          profile.permissions.reports?.view
+      );
+    const canSeeReservations =
+      !profile ||
+      isSuper ||
+      Boolean(
+        profile.permissions.reservations?.view ||
+          profile.permissions.loans?.createEdit ||
+          profile.permissions.dashboard?.view ||
+          profile.permissions.reports?.view
+      );
+
+    const scopedInventory = profile
+      ? filterInventoryForProfile(store.inventory, profile)
+      : store.inventory;
+    const scopedReservations = !canSeeReservations
+      ? []
+      : profile
+        ? store.reservations
+            .filter((r) => isReservationInStaffScope(r, store, profile))
+            .map((r) => ({ ...r, institution: resolveReservationInstitution(r, store) }))
+        : store.reservations.map((r) => ({
+            ...r,
+            institution: resolveReservationInstitution(r, store),
+          }));
+    const scopedLoans = !canSeeLoans
+      ? []
+      : profile
+        ? store.loans
+            .filter((l) => isLoanInStaffScope(l, store, profile))
+            .map((l) => scopeLoanForProfile(l, store, profile))
+        : store.loans;
+    const scopedStaff = profile
+      ? filterStaffForProfile(store.staffAccounts, profile)
+      : store.staffAccounts.map(sanitizeStaffForClient);
+
     res.json({
-      currentUser: authReq.adminStaff
-        ? resolveStaffSessionProfile(store, authReq.adminStaff)
-        : null,
-      reservations: store.reservations,
-      loans: store.loans,
-      inventory: store.inventory,
+      currentUser: profile,
+      reservations: scopedReservations,
+      loans: scopedLoans,
+      inventory: scopedInventory,
       registeredUsers: store.registeredUsers,
       availability: store.availability,
       systemConfig: store.systemConfig,
@@ -1304,17 +1570,33 @@ export function createApiApp(): express.Express {
       newsletterSubscribers: store.newsletterSubscribers,
       newsletterCampaigns: store.newsletterCampaigns,
       roles: store.roles,
-      staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+      staffAccounts: scopedStaff,
     });
   });
 
-  // Admin: Update reservation status, internal notes, or archivist assignment (and auto-create loan on check-in)
+  // Admin: Update reservation status (approveManage), internal notes or archivist assignment (createEdit)
   app.patch(
     '/api/admin/reservations/:id',
     requireAdminAuth,
-    requirePermission('reservations', 'approveManage'),
     async (req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+    const isSuper = Boolean(
+      authReq.adminStaff?.isProtected || authReq.adminStaff?.roleId === 'role-superadmin'
+    );
+    const canCreateEdit = isSuper || Boolean(profile.permissions.reservations?.createEdit);
+    const canApproveManage =
+      isSuper || Boolean(profile.permissions.reservations?.approveManage);
+
+    if (!canCreateEdit && !canApproveManage) {
+      res.status(403).json({
+        error:
+          'Su perfil actual no posee permisos para editar ni gestionar reservaciones en el CRM.',
+      });
+      return;
+    }
+
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
 
@@ -1323,6 +1605,38 @@ export function createApiApp(): express.Express {
       res.status(404).json({ error: 'Reservación no encontrada.' });
       return;
     }
+
+    if (!isReservationInStaffScope(target, store, profile)) {
+      res.status(403).json({
+        error: `Esta reservación no corresponde a la institución asignada a su cuenta (${profile.institution}).`,
+      });
+      return;
+    }
+
+    const wantsStatusUpdate =
+      body.status !== undefined && sanitizeText(body.status, 30) !== target.status;
+    if (wantsStatusUpdate && !canApproveManage) {
+      res.status(403).json({
+        error:
+          'Su perfil no posee el permiso «Aprobar / Gestionar» en Reservaciones (CRM) para cambiar el estado de la solicitud.',
+      });
+      return;
+    }
+
+    const wantsCrmMetaUpdate =
+      (body.internalNotes !== undefined &&
+        sanitizeText(body.internalNotes, 600) !== (target.internalNotes || '')) ||
+      (body.assignedArchivist !== undefined &&
+        sanitizeText(body.assignedArchivist, 120) !== (target.assignedArchivist || ''));
+    if (wantsCrmMetaUpdate && !canCreateEdit) {
+      res.status(403).json({
+        error:
+          'Su perfil no posee el permiso «Crear / Editar» en Reservaciones (CRM) para actualizar notas o archivólogo asignado.',
+      });
+      return;
+    }
+
+    target.institution = resolveReservationInstitution(target, store);
 
     let autoCreatedLoan: ReadingRoomLoan | null = null;
     if (body.status !== undefined) {
@@ -1349,11 +1663,26 @@ export function createApiApp(): express.Express {
           const matchingSlot = store.availability.timeSlots.find(
             (s) => s.time === target.timeSlot
           );
+          const scopedTargetItems = profile.hasGlobalInstitutionAccess
+            ? target.items
+            : target.items.filter((item) =>
+                matchesStaffInstitution(
+                  resolveItemInstitution(item, store),
+                  profile.institution,
+                  false
+                )
+              );
+          const loanItemsToCreate =
+            scopedTargetItems.length > 0 ? scopedTargetItems : target.items;
+          const loanInstitution = profile.hasGlobalInstitutionAccess
+            ? resolveReservationInstitution(target, store)
+            : profile.institution;
           const newLoan: ReadingRoomLoan = {
             id: `loan-${crypto.randomUUID()}`,
             loanCode: `PRE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
             reservationId: target.id,
             reservationCode: target.reservationCode,
+            institution: loanInstitution,
             date: target.date,
             timeSlot: target.timeSlot,
             tableNumber: 'Mesa 01 · Sala General',
@@ -1365,8 +1694,9 @@ export function createApiApp(): express.Express {
             checkedOutAt: nowTime,
             dueTime: matchingSlot?.endTime || '15:30',
             notes: `Préstamo iniciado automáticamente desde check-in de reservación ${target.reservationCode}.`,
-            items: target.items.map((item) => ({
+            items: loanItemsToCreate.map((item) => ({
               ...item,
+              institution: resolveItemInstitution(item, store),
               itemStatus: 'Entregado en sala',
             })),
             createdAt: new Date().toISOString(),
@@ -1377,11 +1707,11 @@ export function createApiApp(): express.Express {
       }
     }
 
-    if (body.internalNotes !== undefined) {
+    if (body.internalNotes !== undefined && canCreateEdit) {
       target.internalNotes = sanitizeText(body.internalNotes, 600);
     }
 
-    if (body.assignedArchivist !== undefined) {
+    if (body.assignedArchivist !== undefined && canCreateEdit) {
       target.assignedArchivist = sanitizeText(body.assignedArchivist, 120);
     }
 
@@ -1406,12 +1736,59 @@ export function createApiApp(): express.Express {
 
     writeStore(store);
     markStoreHydratedNow();
+    const scopedLoans = store.loans
+      .filter((l) => isLoanInStaffScope(l, store, profile))
+      .map((l) => scopeLoanForProfile(l, store, profile));
     res.json({
       reservation: target,
-      loans: store.loans,
+      loans: scopedLoans,
       googleSheets: store.googleSheets,
     });
   });
+
+  // Admin: Delete a reservation record (requires reservations.exportDelete + institutional scope)
+  app.delete(
+    '/api/admin/reservations/:id',
+    requireAdminAuth,
+    requirePermission('reservations', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const id = sanitizeText(req.params.id, 100);
+
+      const target = store.reservations.find((r) => r.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Reservación no encontrada.' });
+        return;
+      }
+
+      if (!isReservationInStaffScope(target, store, profile)) {
+        res.status(403).json({
+          error: `No puede eliminar reservaciones de otra institución (institución asignada: ${profile.institution}).`,
+        });
+        return;
+      }
+
+      store.reservations = store.reservations.filter((r) => r.id !== id);
+      writeStore(store);
+      markStoreHydratedNow();
+
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Reservaciones',
+        'ID_Reserva',
+        [target.reservationCode]
+      );
+
+      res.json({
+        deletedId: id,
+        reservationCode: target.reservationCode,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
 
   // Admin: Create loan linked to an existing reservation OR directly from Inventory QR scan
   app.post(
@@ -1420,6 +1797,8 @@ export function createApiApp(): express.Express {
     requirePermission('loans', 'createEdit'),
     async (req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
     const body = req.body as Record<string, unknown>;
     const reservationId = sanitizeText(body.reservationId, 100);
     const tableNumber = sanitizeText(body.tableNumber, 60) || 'Mesa 01 · Sala General';
@@ -1451,6 +1830,10 @@ export function createApiApp(): express.Express {
             sanitizeText(rec.fundName, 120) ||
             matchedInv?.collection ||
             'Inventario General',
+          institution:
+            sanitizeText(rec.institution, 120) ||
+            matchedInv?.institution ||
+            DEFAULT_INSTITUTION,
           itemStatus: deliverImmediately ? 'Entregado en sala' : 'En preparación',
           conservationNote:
             sanitizeText(rec.conservationNote, 240) ||
@@ -1465,10 +1848,19 @@ export function createApiApp(): express.Express {
     const nowTime = now.toTimeString().slice(0, 5);
     const todayIso = now.toISOString().slice(0, 10);
 
+    const requestedInstitution = sanitizeText(body.institution, 120);
+
     if (reservationId) {
       const reservation = store.reservations.find((r) => r.id === reservationId);
       if (!reservation) {
         res.status(404).json({ error: 'No se encontró la reservación vinculada.' });
+        return;
+      }
+
+      if (!isCollectionInStaffScope(reservation.items, store, profile)) {
+        res.status(403).json({
+          error: `No tiene acceso a reservaciones de otra institución (su institución asignada es ${profile.institution}).`,
+        });
         return;
       }
 
@@ -1489,19 +1881,50 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      if (
+        !profile.hasGlobalInstitutionAccess &&
+        customItems.some(
+          (it) =>
+            !matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+        )
+      ) {
+        res.status(403).json({
+          error: `Solo puede registrar préstamos con ejemplares pertenecientes a ${profile.institution}.`,
+        });
+        return;
+      }
+
+      const reservationItemsMapped: LoanItemRecord[] = reservation.items.map((item) => ({
+        ...item,
+        institution: resolveItemInstitution(item, store),
+        itemStatus: deliverImmediately ? 'Entregado en sala' : 'En preparación',
+      }));
+      const scopedReservationItems = profile.hasGlobalInstitutionAccess
+        ? reservationItemsMapped
+        : reservationItemsMapped.filter((it) =>
+            matchesStaffInstitution(it.institution, profile.institution, false)
+          );
+
       const itemsForLoan: LoanItemRecord[] =
-        customItems.length > 0
-          ? customItems
-          : reservation.items.map((item) => ({
-              ...item,
-              itemStatus: deliverImmediately ? 'Entregado en sala' : 'En preparación',
-            }));
+        customItems.length > 0 ? customItems : scopedReservationItems;
+
+      if (itemsForLoan.length === 0) {
+        res.status(403).json({
+          error: `Esta reservación no contiene piezas pertenecientes a ${profile.institution}.`,
+        });
+        return;
+      }
+
+      const loanInstitution = profile.hasGlobalInstitutionAccess
+        ? requestedInstitution || resolveItemInstitution(itemsForLoan[0], store)
+        : profile.institution;
 
       const loan: ReadingRoomLoan = {
         id: `loan-${crypto.randomUUID()}`,
         loanCode: `PRE-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
         reservationId: reservation.id,
         reservationCode: reservation.reservationCode,
+        institution: loanInstitution,
         date: reservation.date,
         timeSlot: reservation.timeSlot,
         tableNumber,
@@ -1532,7 +1955,7 @@ export function createApiApp(): express.Express {
       ]);
 
       res.status(201).json({
-        loan,
+        loan: scopeLoanForProfile(loan, store, profile),
         reservation,
         googleSheets: store.googleSheets,
         sheetsSync,
@@ -1559,11 +1982,28 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    if (
+      !profile.hasGlobalInstitutionAccess &&
+      customItems.some(
+        (it) => !matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+      )
+    ) {
+      res.status(403).json({
+        error: `Solo puede registrar préstamos de ejemplares pertenecientes a ${profile.institution}.`,
+      });
+      return;
+    }
+
+    const loanInstitution = profile.hasGlobalInstitutionAccess
+      ? requestedInstitution || resolveItemInstitution(customItems[0], store)
+      : profile.institution;
+
     const loan: ReadingRoomLoan = {
       id: `loan-${crypto.randomUUID()}`,
       loanCode: `PRE-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       reservationId: '',
       reservationCode: 'SALA-DIRECTO',
+      institution: loanInstitution,
       date: todayIso,
       timeSlot: nowTime,
       tableNumber,
@@ -1585,16 +2025,34 @@ export function createApiApp(): express.Express {
 
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [buildLoansSheet([loan])]);
 
-    res.status(201).json({ loan, googleSheets: store.googleSheets, sheetsSync });
+    res.status(201).json({
+      loan: scopeLoanForProfile(loan, store, profile),
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
   });
 
-  // Admin: Update loan status, item-level delivery/return, or conservation notes
+  // Admin: Edit registered loan (createEdit) or circulation workflow (approveManage)
   app.patch(
     '/api/admin/loans/:id',
     requireAdminAuth,
-    requirePermission('loans', 'createEdit'),
     async (req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+    const isSuper = Boolean(
+      authReq.adminStaff?.isProtected || authReq.adminStaff?.roleId === 'role-superadmin'
+    );
+    const canCreateEdit = isSuper || Boolean(profile.permissions.loans?.createEdit);
+    const canApproveManage = isSuper || Boolean(profile.permissions.loans?.approveManage);
+
+    if (!canCreateEdit && !canApproveManage) {
+      res.status(403).json({
+        error: 'Su perfil actual no posee permisos para editar ni gestionar préstamos en sala.',
+      });
+      return;
+    }
+
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
 
@@ -1604,40 +2062,288 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (body.tableNumber !== undefined) {
-      loan.tableNumber = sanitizeText(body.tableNumber, 60) || loan.tableNumber;
-    }
-    if (body.custodianName !== undefined) {
-      loan.custodianName = sanitizeText(body.custodianName, 120) || loan.custodianName;
-    }
-    if (body.dueTime !== undefined && /^\d{2}:\d{2}$/.test(sanitizeText(body.dueTime, 5))) {
-      loan.dueTime = sanitizeText(body.dueTime, 5);
-    }
-    if (body.notes !== undefined) {
-      loan.notes = sanitizeText(body.notes, 500);
+    if (!isLoanInStaffScope(loan, store, profile)) {
+      res.status(403).json({
+        error: `No tiene acceso a préstamos de otra institución (institución asignada: ${profile.institution}).`,
+      });
+      return;
     }
 
-    if (Array.isArray(body.items)) {
-      const updatesById = new Map<
-        string,
-        { itemStatus: LoanItemConditionStatus; conservationNote?: string }
-      >();
-      for (const rawItem of body.items) {
-        const rec = (rawItem ?? {}) as Record<string, unknown>;
-        const itemId = sanitizeText(rec.id, 80);
-        const itemStatus = sanitizeText(rec.itemStatus, 40) as LoanItemConditionStatus;
-        if (itemId && ALLOWED_LOAN_ITEM_STATUSES.has(itemStatus)) {
-          updatesById.set(itemId, {
-            itemStatus,
-            conservationNote: sanitizeText(rec.conservationNote, 240) || undefined,
-          });
-        }
+    const existingItemsMap = new Map(loan.items.map((it) => [it.id, it]));
+    const scopedExistingItems = profile.hasGlobalInstitutionAccess
+      ? loan.items
+      : loan.items.filter((it) =>
+          matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+        );
+    const hiddenOutOfScopeItems = profile.hasGlobalInstitutionAccess
+      ? []
+      : loan.items.filter(
+          (it) =>
+            !matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+        );
+
+    const rawItemsProvided = Array.isArray(body.items);
+    let wantsItemStructureOrNotesChange = false;
+    let wantsItemStatusTransition = false;
+
+    if (rawItemsProvided) {
+      const incomingIds = (body.items as unknown[])
+        .map((raw) => sanitizeText(((raw ?? {}) as Record<string, unknown>).id, 80))
+        .filter(Boolean);
+      const currentScopedIds = scopedExistingItems.map((it) => it.id);
+      if (
+        incomingIds.length !== currentScopedIds.length ||
+        incomingIds.some((itemId, idx) => itemId !== currentScopedIds[idx])
+      ) {
+        wantsItemStructureOrNotesChange = true;
       }
 
-      loan.items = loan.items.map((item) => {
-        const patch = updatesById.get(item.id);
-        return patch ? { ...item, ...patch } : item;
+      for (const rawItem of body.items as unknown[]) {
+        const rec = (rawItem ?? {}) as Record<string, unknown>;
+        const itemId = sanitizeText(rec.id, 80);
+        const existingItem = existingItemsMap.get(itemId);
+        if (!existingItem) {
+          wantsItemStructureOrNotesChange = true;
+          continue;
+        }
+        if (
+          !profile.hasGlobalInstitutionAccess &&
+          !matchesStaffInstitution(resolveItemInstitution(existingItem, store), profile.institution, false)
+        ) {
+          res.status(403).json({
+            error: `No puede modificar piezas pertenecientes a otra institución (su institución asignada: ${profile.institution}).`,
+          });
+          return;
+        }
+        const incomingNote =
+          rec.conservationNote !== undefined ? sanitizeText(rec.conservationNote, 240) : undefined;
+        if (
+          incomingNote !== undefined &&
+          incomingNote !== (existingItem.conservationNote || '')
+        ) {
+          wantsItemStructureOrNotesChange = true;
+        }
+        const itemStatus = sanitizeText(rec.itemStatus, 40) as LoanItemConditionStatus;
+        if (ALLOWED_LOAN_ITEM_STATUSES.has(itemStatus) && itemStatus !== existingItem.itemStatus) {
+          wantsItemStatusTransition = true;
+        }
+      }
+    }
+
+    const wantsMetadataUpdate =
+      (body.tableNumber !== undefined &&
+        sanitizeText(body.tableNumber, 60) !== '' &&
+        sanitizeText(body.tableNumber, 60) !== loan.tableNumber) ||
+      (body.custodianName !== undefined &&
+        sanitizeText(body.custodianName, 120) !== '' &&
+        sanitizeText(body.custodianName, 120) !== loan.custodianName) ||
+      (body.dueTime !== undefined &&
+        /^\d{2}:\d{2}$/.test(sanitizeText(body.dueTime, 5)) &&
+        sanitizeText(body.dueTime, 5) !== loan.dueTime) ||
+      (body.notes !== undefined && sanitizeText(body.notes, 500) !== (loan.notes || '')) ||
+      (body.visitorName !== undefined &&
+        sanitizeText(body.visitorName, 140) !== loan.visitorName) ||
+      (body.visitorIdNumber !== undefined &&
+        sanitizeText(body.visitorIdNumber, 40) !== loan.visitorIdNumber) ||
+      (body.visitorEmail !== undefined &&
+        sanitizeText(body.visitorEmail, 140) !== loan.visitorEmail) ||
+      (body.date !== undefined && sanitizeText(body.date, 10) !== loan.date) ||
+      (body.timeSlot !== undefined && sanitizeText(body.timeSlot, 5) !== loan.timeSlot) ||
+      (body.institution !== undefined &&
+        sanitizeText(body.institution, 120) !== resolveLoanInstitution(loan, store)) ||
+      wantsItemStructureOrNotesChange;
+
+    if (wantsMetadataUpdate && !canCreateEdit) {
+      res.status(403).json({
+        error:
+          'Su perfil no posee el permiso «Crear / Editar» en Préstamos en Sala para modificar datos o piezas del préstamo.',
       });
+      return;
+    }
+
+    const wantsLoanStatusTransition =
+      body.status !== undefined && sanitizeText(body.status, 40) !== loan.status;
+
+    if ((wantsLoanStatusTransition || wantsItemStatusTransition) && !canApproveManage) {
+      res.status(403).json({
+        error:
+          'Su perfil no posee el permiso «Aprobar / Gestionar» en Préstamos en Sala para registrar entregas, devoluciones o incidencias.',
+      });
+      return;
+    }
+
+    if (canCreateEdit) {
+      if (body.visitorName !== undefined) {
+        const nextVisitorName = sanitizeText(body.visitorName, 140);
+        if (!nextVisitorName) {
+          res.status(400).json({ error: 'El nombre del investigador no puede quedar vacío.' });
+          return;
+        }
+        loan.visitorName = nextVisitorName;
+      }
+      if (body.visitorIdNumber !== undefined) {
+        const nextCedula = sanitizeText(body.visitorIdNumber, 40);
+        if (!nextCedula) {
+          res.status(400).json({ error: 'La cédula del investigador no puede quedar vacía.' });
+          return;
+        }
+        loan.visitorIdNumber = nextCedula;
+      }
+      if (body.visitorEmail !== undefined) {
+        const nextEmail = sanitizeText(body.visitorEmail, 140);
+        if (nextEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+          res.status(400).json({ error: 'Ingrese un correo electrónico válido para el investigador.' });
+          return;
+        }
+        loan.visitorEmail = nextEmail || loan.visitorEmail;
+      }
+      if (body.date !== undefined) {
+        const nextDate = sanitizeText(body.date, 10);
+        if (!isIsoDateString(nextDate)) {
+          res.status(400).json({ error: 'Ingrese una fecha válida (AAAA-MM-DD).' });
+          return;
+        }
+        loan.date = nextDate;
+      }
+      if (body.timeSlot !== undefined) {
+        const nextTimeSlot = sanitizeText(body.timeSlot, 5);
+        if (!/^\d{2}:\d{2}$/.test(nextTimeSlot)) {
+          res.status(400).json({ error: 'Ingrese una hora de inicio válida (HH:MM).' });
+          return;
+        }
+        loan.timeSlot = nextTimeSlot;
+      }
+      if (body.tableNumber !== undefined) {
+        loan.tableNumber = sanitizeText(body.tableNumber, 60) || loan.tableNumber;
+      }
+      if (body.custodianName !== undefined) {
+        loan.custodianName = sanitizeText(body.custodianName, 120) || loan.custodianName;
+      }
+      if (body.dueTime !== undefined) {
+        const nextDue = sanitizeText(body.dueTime, 5);
+        if (!/^\d{2}:\d{2}$/.test(nextDue)) {
+          res.status(400).json({ error: 'Ingrese una hora límite válida (HH:MM).' });
+          return;
+        }
+        loan.dueTime = nextDue;
+      }
+      if (body.notes !== undefined) {
+        loan.notes = sanitizeText(body.notes, 500);
+      }
+      if (body.institution !== undefined) {
+        const nextInst = sanitizeText(body.institution, 120);
+        if (nextInst) {
+          if (
+            !profile.hasGlobalInstitutionAccess &&
+            !matchesStaffInstitution(nextInst, profile.institution, false)
+          ) {
+            res.status(403).json({
+              error: `Solo puede asignar el préstamo a su institución (${profile.institution}).`,
+            });
+            return;
+          }
+          loan.institution = nextInst;
+        }
+      }
+    }
+
+    if (rawItemsProvided) {
+      const maxLoanItems = Math.max(store.availability.maxItemsPerReservation || 5, 5);
+      const parsedItems: LoanItemRecord[] = [];
+      const seenIds = new Set<string>();
+
+      for (const rawItem of body.items as unknown[]) {
+        const rec = (rawItem ?? {}) as Record<string, unknown>;
+        const rawId = sanitizeText(rec.id, 100);
+        const existingItem = rawId ? existingItemsMap.get(rawId) : undefined;
+
+        if (existingItem) {
+          const itemStatus = sanitizeText(rec.itemStatus, 40) as LoanItemConditionStatus;
+          const nextNote =
+            canCreateEdit && rec.conservationNote !== undefined
+              ? sanitizeText(rec.conservationNote, 240) || undefined
+              : existingItem.conservationNote;
+          if (!seenIds.has(existingItem.id)) {
+            parsedItems.push({
+              ...existingItem,
+              institution: resolveItemInstitution(existingItem, store),
+              itemStatus:
+                canApproveManage && ALLOWED_LOAN_ITEM_STATUSES.has(itemStatus)
+                  ? itemStatus
+                  : existingItem.itemStatus,
+              conservationNote: nextNote,
+            });
+            seenIds.add(existingItem.id);
+          }
+          continue;
+        }
+
+        // Newly added item during loan edit (requires canCreateEdit)
+        const referenceCode = sanitizeText(rec.referenceCode, 80);
+        const title = sanitizeText(rec.title, 240);
+        const matchedInv = store.inventory.find(
+          (inv) =>
+            (rawId && inv.id === rawId) ||
+            (referenceCode &&
+              inv.topographicSignature.toLowerCase() === referenceCode.toLowerCase())
+        );
+        const resolvedId = rawId || matchedInv?.id || `loan-item-${Date.now()}-${parsedItems.length}`;
+        const resolvedTitle = matchedInv?.title || title;
+        const resolvedRef = matchedInv?.topographicSignature || referenceCode;
+        if (!resolvedTitle || !resolvedRef || seenIds.has(resolvedId)) continue;
+
+        const resolvedInst =
+          matchedInv?.institution ||
+          sanitizeText(rec.institution, 120) ||
+          DEFAULT_INSTITUTION;
+        if (
+          !profile.hasGlobalInstitutionAccess &&
+          !matchesStaffInstitution(resolvedInst, profile.institution, false)
+        ) {
+          res.status(403).json({
+            error: `El ejemplar «${resolvedTitle}» pertenece a «${resolvedInst}». Solo puede incorporar piezas de ${profile.institution}.`,
+          });
+          return;
+        }
+
+        const requestedStatus = sanitizeText(rec.itemStatus, 40) as LoanItemConditionStatus;
+        const defaultNewStatus: LoanItemConditionStatus =
+          loan.status === 'Activo en sala' ? 'Entregado en sala' : 'En preparación';
+
+        parsedItems.push({
+          id: resolvedId,
+          title: resolvedTitle,
+          referenceCode: resolvedRef,
+          category: sanitizeText(rec.category, 80) || matchedInv?.recordClass || 'Colección',
+          fundName:
+            sanitizeText(rec.fundName, 120) ||
+            matchedInv?.collection ||
+            'Inventario General',
+          institution: resolvedInst,
+          itemStatus:
+            canApproveManage && ALLOWED_LOAN_ITEM_STATUSES.has(requestedStatus)
+              ? requestedStatus
+              : defaultNewStatus,
+          conservationNote:
+            sanitizeText(rec.conservationNote, 240) ||
+            matchedInv?.observations ||
+            undefined,
+        });
+        seenIds.add(resolvedId);
+      }
+
+      if (parsedItems.length === 0) {
+        res.status(400).json({
+          error: 'El préstamo debe conservar al menos una pieza o documento.',
+        });
+        return;
+      }
+
+      const combinedItems = [
+        ...parsedItems.slice(0, maxLoanItems),
+        ...hiddenOutOfScopeItems,
+      ];
+      loan.items = combinedItems;
     }
 
     if (body.status !== undefined) {
@@ -1646,22 +2352,52 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Estado de préstamo inválido.' });
         return;
       }
-      loan.status = nextStatus;
 
       const nowTime = new Date().toTimeString().slice(0, 5);
       if (nextStatus === 'Activo en sala') {
         loan.checkedOutAt = loan.checkedOutAt || nowTime;
         loan.returnedAt = undefined;
-        loan.items = loan.items.map((it) =>
-          it.itemStatus === 'En preparación' ? { ...it, itemStatus: 'Entregado en sala' } : it
-        );
+        loan.items = loan.items.map((it) => {
+          const inScope =
+            profile.hasGlobalInstitutionAccess ||
+            matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false);
+          return inScope && it.itemStatus === 'En preparación'
+            ? { ...it, itemStatus: 'Entregado en sala' }
+            : it;
+        });
+        loan.status = nextStatus;
       } else if (nextStatus === 'Devuelto') {
         loan.checkedOutAt = loan.checkedOutAt || nowTime;
-        loan.returnedAt = nowTime;
-        loan.items = loan.items.map((it) =>
-          it.itemStatus === 'Con observación' ? it : { ...it, itemStatus: 'Devuelto' }
+        loan.items = loan.items.map((it) => {
+          const inScope =
+            profile.hasGlobalInstitutionAccess ||
+            matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false);
+          return !inScope || it.itemStatus === 'Con observación'
+            ? it
+            : { ...it, itemStatus: 'Devuelto' };
+        });
+        const allItemsReturned = loan.items.every(
+          (it) => it.itemStatus === 'Devuelto' || it.itemStatus === 'Con observación'
         );
+        if (allItemsReturned) {
+          loan.returnedAt = nowTime;
+          loan.status = 'Devuelto';
+        } else {
+          loan.status = 'Devolución parcial';
+        }
+      } else {
+        loan.status = nextStatus;
       }
+    }
+
+    if (
+      !(
+        profile.hasGlobalInstitutionAccess &&
+        body.institution !== undefined &&
+        sanitizeText(body.institution, 120) !== ''
+      )
+    ) {
+      loan.institution = resolveLoanInstitution(loan, store);
     }
 
     // Keep linked reservation in sync
@@ -1683,12 +2419,69 @@ export function createApiApp(): express.Express {
     const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
 
     res.json({
-      loan,
+      loan: scopeLoanForProfile(loan, store, profile),
       reservation: linkedReservation,
       googleSheets: store.googleSheets,
       sheetsSync,
     });
   });
+
+  // Admin: Delete a loan record (requires loans.exportDelete + institutional scope)
+  app.delete(
+    '/api/admin/loans/:id',
+    requireAdminAuth,
+    requirePermission('loans', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const id = sanitizeText(req.params.id, 100);
+
+      const target = store.loans.find((l) => l.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Registro de préstamo no encontrado.' });
+        return;
+      }
+
+      if (!isLoanInStaffScope(target, store, profile)) {
+        res.status(403).json({
+          error: `No puede eliminar préstamos de otra institución (institución asignada: ${profile.institution}).`,
+        });
+        return;
+      }
+
+      if (
+        !profile.hasGlobalInstitutionAccess &&
+        target.items.some(
+          (it) =>
+            !matchesStaffInstitution(resolveItemInstitution(it, store), profile.institution, false)
+        )
+      ) {
+        res.status(403).json({
+          error: 'Este préstamo incluye piezas custodiadas por otra institución y solo puede ser eliminado por una coordinación global.',
+        });
+        return;
+      }
+
+      store.loans = store.loans.filter((l) => l.id !== id);
+      writeStore(store);
+      markStoreHydratedNow();
+
+      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Prestamos',
+        'Codigo_Prestamo',
+        [target.loanCode]
+      );
+
+      res.json({
+        deletedId: id,
+        loanCode: target.loanCode,
+        googleSheets: store.googleSheets,
+        sheetsSync,
+      });
+    }
+  );
 
   // Admin: Update Calendly-style availability configuration
   app.put(
@@ -1841,8 +2634,10 @@ export function createApiApp(): express.Express {
     '/api/admin/sheets/pull',
     requireAdminAuth,
     requirePermission('config', 'approveManage'),
-    async (_req, res) => {
+    async (req, res) => {
       const store = readStore();
+      const authReq = req as AuthenticatedRequest;
+      const actorProfile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       if (!store.googleSheets.webhookUrl) {
         res.status(400).json({
           error: 'Configure primero la URL del Web App de Google Apps Script.',
@@ -1859,13 +2654,26 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const nextProfile = resolveStaffSessionProfile(result.store, authReq.adminStaff!);
       res.json({
         message: result.message,
         syncedFromSheets: result.syncedFromSheets,
         readSupported: true,
-        inventory: result.store.inventory,
-        reservations: result.store.reservations,
-        loans: result.store.loans,
+        inventory: filterInventoryForProfile(result.store.inventory, nextProfile),
+        reservations: nextProfile.hasGlobalInstitutionAccess
+          ? result.store.reservations.map((r) => ({
+              ...r,
+              institution: resolveReservationInstitution(r, result.store),
+            }))
+          : result.store.reservations
+              .filter((r) => isReservationInStaffScope(r, result.store, nextProfile))
+              .map((r) => ({
+                ...r,
+                institution: resolveReservationInstitution(r, result.store),
+              })),
+        loans: result.store.loans
+          .filter((l) => isLoanInStaffScope(l, result.store, nextProfile))
+          .map((l) => scopeLoanForProfile(l, result.store, nextProfile)),
         registeredUsers: result.store.registeredUsers,
         availability: result.store.availability,
         systemConfig: result.store.systemConfig,
@@ -1873,7 +2681,7 @@ export function createApiApp(): express.Express {
         newsletterSubscribers: result.store.newsletterSubscribers,
         newsletterCampaigns: result.store.newsletterCampaigns,
         roles: result.store.roles,
-        staffAccounts: result.store.staffAccounts.map(sanitizeStaffForClient),
+        staffAccounts: filterStaffForProfile(result.store.staffAccounts, actorProfile),
         googleSheets: result.store.googleSheets,
       });
     }
@@ -1886,6 +2694,8 @@ export function createApiApp(): express.Express {
     requirePermission('config', 'createEdit'),
     async (req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
     const body = req.body as Partial<SystemGeneralConfig>;
 
     const nextConfig: SystemGeneralConfig = {
@@ -1928,7 +2738,66 @@ export function createApiApp(): express.Express {
         body.publicReservationsEnabled !== undefined
           ? Boolean(body.publicReservationsEnabled)
           : store.systemConfig.publicReservationsEnabled,
+      inventoryClasses: (() => {
+        const current = store.systemConfig.inventoryClasses ?? [
+          'Fondo Documental',
+          'Colección',
+        ];
+        if (body.inventoryClasses === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.inventoryClasses, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      inventoryCollections: (() => {
+        const current = store.systemConfig.inventoryCollections ?? [
+          'Archivo Histórico',
+          'Biblioteca de Temas Zulianos',
+          'Hemeroteca y Gacetas Oficiales',
+          'Preservación y Digitalización',
+        ];
+        if (body.inventoryCollections === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.inventoryCollections, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      inventoryInstitutions: (() => {
+        const current =
+          store.systemConfig.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+        if (body.inventoryInstitutions === undefined) return current;
+        if (!profile.hasGlobalInstitutionAccess) return current;
+        const parsed = sanitizeCatalogOptionList(body.inventoryInstitutions, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
     };
+
+    if (
+      Array.isArray(body.inventoryClasses) &&
+      sanitizeCatalogOptionList(body.inventoryClasses, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Clase».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.inventoryCollections) &&
+      sanitizeCatalogOptionList(body.inventoryCollections, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Colección».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.inventoryInstitutions) &&
+      profile.hasGlobalInstitutionAccess &&
+      sanitizeCatalogOptionList(body.inventoryInstitutions, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Institución».',
+      });
+      return;
+    }
 
     store.systemConfig = nextConfig;
     writeStore(store);
@@ -2928,6 +3797,7 @@ export function createApiApp(): express.Express {
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const body = (req.body ?? {}) as {
         items?: unknown[];
         duplicateMode?: 'skip' | 'update';
@@ -2963,6 +3833,25 @@ export function createApiApp(): express.Express {
       let skippedCount = 0;
       const rowErrors: string[] = [];
 
+      const canonicalizeConfigOption = (
+        value: string,
+        configuredList?: string[]
+      ): string => {
+        const trimmed = value.trim();
+        if (!trimmed || !configuredList || configuredList.length === 0) {
+          return trimmed;
+        }
+        const norm = (v: string) =>
+          v
+            .trim()
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+/g, ' ');
+        const target = norm(trimmed);
+        return configuredList.find((opt) => norm(opt) === target) || trimmed;
+      };
+
       for (let i = 0; i < rawItems.length; i += 1) {
         const raw = (rawItems[i] ?? {}) as Record<string, unknown>;
         const rowLabel = `Fila ${i + 1}`;
@@ -2977,12 +3866,49 @@ export function createApiApp(): express.Express {
           continue;
         }
 
-        const rawClassNormalized = sanitizeText(raw.recordClass, 40)
+        const requestedInstitution = canonicalizeConfigOption(
+          sanitizeText(raw.institution, 120),
+          store.systemConfig.inventoryInstitutions
+        );
+        if (
+          !profile.hasGlobalInstitutionAccess &&
+          requestedInstitution &&
+          !matchesStaffInstitution(
+            requestedInstitution,
+            profile.institution,
+            false
+          )
+        ) {
+          skippedCount += 1;
+          rowErrors.push(
+            `${rowLabel}: institución «${requestedInstitution}» fuera de su alcance (${profile.institution}).`
+          );
+          continue;
+        }
+        const resolvedInstitution = profile.hasGlobalInstitutionAccess
+          ? requestedInstitution || DEFAULT_INSTITUTION
+          : profile.institution;
+
+        const rawClassText = sanitizeText(raw.recordClass, 80);
+        const rawClassNormalized = rawClassText
           .toLowerCase()
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '');
-        const recordClass: InventoryClassType =
-          rawClassNormalized.includes('fondo') ? 'Fondo Documental' : 'Colección';
+        const baseClass: InventoryClassType = !rawClassText
+          ? store.systemConfig.inventoryClasses?.[0] || 'Colección'
+          : rawClassNormalized === 'fondo documental'
+            ? 'Fondo Documental'
+            : rawClassNormalized === 'coleccion'
+              ? 'Colección'
+              : rawClassText;
+        const recordClass = canonicalizeConfigOption(
+          baseClass,
+          store.systemConfig.inventoryClasses
+        );
+        const requestedCollection = canonicalizeConfigOption(
+          sanitizeText(raw.collection, 140),
+          store.systemConfig.inventoryCollections
+        );
 
         let registroId = sanitizeText(raw.registroId, 60);
         if (!registroId) {
@@ -3015,6 +3941,19 @@ export function createApiApp(): express.Express {
             continue;
           }
           const existing = nextInventory[existingIndex];
+          if (
+            !matchesStaffInstitution(
+              existing.institution,
+              profile.institution,
+              profile.hasGlobalInstitutionAccess
+            )
+          ) {
+            skippedCount += 1;
+            rowErrors.push(
+              `${rowLabel} (${registroId}): pertenece a otra institución y no puede actualizarse desde esta cuenta.`
+            );
+            continue;
+          }
           const updatedRecord: InventoryRecord = {
             ...existing,
             registroId,
@@ -3025,11 +3964,14 @@ export function createApiApp(): express.Express {
               authReq.adminStaff?.fullName ||
               'Analista de Catalogación',
             recordClass,
+            institution: profile.hasGlobalInstitutionAccess
+              ? requestedInstitution || existing.institution || DEFAULT_INSTITUTION
+              : profile.institution,
             title,
             subtitle: sanitizeText(raw.subtitle, 280),
             edition: sanitizeText(raw.edition, 120),
             collection:
-              sanitizeText(raw.collection, 140) ||
+              requestedCollection ||
               existing.collection ||
               (recordClass === 'Fondo Documental'
                 ? 'Archivo Histórico'
@@ -3070,11 +4012,12 @@ export function createApiApp(): express.Express {
             authReq.adminStaff?.fullName ||
             'Analista de Catalogación',
           recordClass,
+          institution: resolvedInstitution,
           title,
           subtitle: sanitizeText(raw.subtitle, 280),
           edition: sanitizeText(raw.edition, 120),
           collection:
-            sanitizeText(raw.collection, 140) ||
+            requestedCollection ||
             (recordClass === 'Fondo Documental'
               ? 'Archivo Histórico'
               : 'Biblioteca de Temas Zulianos'),
@@ -3118,7 +4061,7 @@ export function createApiApp(): express.Express {
         updatedCount,
         skippedCount,
         errors: rowErrors.slice(0, 20),
-        inventory: store.inventory,
+        inventory: filterInventoryForProfile(store.inventory, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3133,11 +4076,13 @@ export function createApiApp(): express.Express {
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const body = (req.body ?? {}) as Record<string, unknown>;
 
       const title = sanitizeText(body.title, 260);
       const topographicSignature = sanitizeText(body.topographicSignature, 100);
-      const recordClass = sanitizeText(body.recordClass, 40) as InventoryClassType;
+      const recordClass = sanitizeText(body.recordClass, 80) as InventoryClassType;
+      const requestedInstitution = sanitizeText(body.institution, 120);
 
       if (!title || !topographicSignature) {
         res.status(400).json({
@@ -3146,12 +4091,27 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      if (!ALLOWED_INVENTORY_CLASSES.has(recordClass)) {
+      if (!recordClass) {
         res.status(400).json({
-          error: 'Seleccione una clase válida: Fondo Documental o Colección.',
+          error: 'Seleccione una clase válida para el registro.',
         });
         return;
       }
+
+      if (
+        !profile.hasGlobalInstitutionAccess &&
+        requestedInstitution &&
+        requestedInstitution.toLowerCase() !== profile.institution.toLowerCase()
+      ) {
+        res.status(403).json({
+          error: `Su cuenta solo puede registrar ejemplares para ${profile.institution}.`,
+        });
+        return;
+      }
+
+      const institution = profile.hasGlobalInstitutionAccess
+        ? requestedInstitution || DEFAULT_INSTITUTION
+        : profile.institution;
 
       let registroId = sanitizeText(body.registroId, 60);
       if (!registroId) {
@@ -3197,6 +4157,7 @@ export function createApiApp(): express.Express {
           authReq.adminStaff?.fullName ||
           'Analista de Catalogación',
         recordClass,
+        institution,
         title,
         subtitle: sanitizeText(body.subtitle, 280),
         edition: sanitizeText(body.edition, 120),
@@ -3232,7 +4193,7 @@ export function createApiApp(): express.Express {
       ]);
       res.status(201).json({
         record: newRecord,
-        inventory: store.inventory,
+        inventory: filterInventoryForProfile(store.inventory, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3245,6 +4206,8 @@ export function createApiApp(): express.Express {
     requirePermission('inventory', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const id = sanitizeText(req.params.id, 100);
       const body = (req.body ?? {}) as Record<string, unknown>;
       const idx = store.inventory.findIndex((item) => item.id === id);
@@ -3255,6 +4218,31 @@ export function createApiApp(): express.Express {
       }
 
       const existing = store.inventory[idx];
+      if (
+        !matchesStaffInstitution(
+          existing.institution,
+          profile.institution,
+          profile.hasGlobalInstitutionAccess
+        )
+      ) {
+        res.status(403).json({
+          error: `No tiene permisos para editar registros de ${existing.institution || DEFAULT_INSTITUTION}.`,
+        });
+        return;
+      }
+
+      if (
+        !profile.hasGlobalInstitutionAccess &&
+        body.institution !== undefined &&
+        sanitizeText(body.institution, 120).toLowerCase() !==
+          profile.institution.toLowerCase()
+      ) {
+        res.status(403).json({
+          error: `No puede reasignar este registro fuera de ${profile.institution}.`,
+        });
+        return;
+      }
+
       const title =
         body.title !== undefined ? sanitizeText(body.title, 260) : existing.title;
       const topographicSignature =
@@ -3263,7 +4251,7 @@ export function createApiApp(): express.Express {
           : existing.topographicSignature;
       const recordClass = (
         body.recordClass !== undefined
-          ? sanitizeText(body.recordClass, 40)
+          ? sanitizeText(body.recordClass, 80)
           : existing.recordClass
       ) as InventoryClassType;
 
@@ -3274,9 +4262,9 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      if (!ALLOWED_INVENTORY_CLASSES.has(recordClass)) {
+      if (!recordClass) {
         res.status(400).json({
-          error: 'Clase inválida. Debe ser Fondo Documental o Colección.',
+          error: 'Seleccione una clase válida para el registro.',
         });
         return;
       }
@@ -3313,6 +4301,11 @@ export function createApiApp(): express.Express {
             ? sanitizeText(body.analyst, 120) || existing.analyst
             : existing.analyst,
         recordClass,
+        institution: profile.hasGlobalInstitutionAccess
+          ? body.institution !== undefined
+            ? sanitizeText(body.institution, 120) || existing.institution || DEFAULT_INSTITUTION
+            : existing.institution || DEFAULT_INSTITUTION
+          : profile.institution,
         title,
         subtitle:
           body.subtitle !== undefined
@@ -3384,7 +4377,7 @@ export function createApiApp(): express.Express {
       ]);
       res.json({
         record: updated,
-        inventory: store.inventory,
+        inventory: filterInventoryForProfile(store.inventory, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3397,10 +4390,24 @@ export function createApiApp(): express.Express {
     requirePermission('inventory', 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const id = sanitizeText(req.params.id, 100);
       const target = store.inventory.find((item) => item.id === id);
       if (!target) {
         res.status(404).json({ error: 'Registro de inventario no encontrado.' });
+        return;
+      }
+      if (
+        !matchesStaffInstitution(
+          target.institution,
+          profile.institution,
+          profile.hasGlobalInstitutionAccess
+        )
+      ) {
+        res.status(403).json({
+          error: `No tiene permisos para eliminar registros de ${target.institution || DEFAULT_INSTITUTION}.`,
+        });
         return;
       }
       store.inventory = store.inventory.filter((item) => item.id !== id);
@@ -3413,7 +4420,7 @@ export function createApiApp(): express.Express {
         [target.registroId]
       );
       res.json({
-        inventory: store.inventory,
+        inventory: filterInventoryForProfile(store.inventory, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3426,6 +4433,8 @@ export function createApiApp(): express.Express {
     requirePermission('inventory', 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const body = (req.body ?? {}) as { ids?: unknown };
       const rawIds = Array.isArray(body.ids) ? body.ids : [];
 
@@ -3460,6 +4469,18 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      if (
+        !profile.hasGlobalInstitutionAccess &&
+        targets.some(
+          (item) => !matchesStaffInstitution(item.institution, profile.institution, false)
+        )
+      ) {
+        res.status(403).json({
+          error: `No tiene permisos para eliminar registros ajenos a ${profile.institution}.`,
+        });
+        return;
+      }
+
       store.inventory = store.inventory.filter((item) => !idSet.has(item.id));
       writeStore(store);
       markStoreHydratedNow();
@@ -3473,7 +4494,7 @@ export function createApiApp(): express.Express {
 
       res.json({
         deletedCount: targets.length,
-        inventory: store.inventory,
+        inventory: filterInventoryForProfile(store.inventory, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3605,6 +4626,16 @@ export function createApiApp(): express.Express {
     requirePermission('users', 'approveManage'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      if (!profile.hasGlobalInstitutionAccess) {
+        res.status(403).json({
+          error:
+            'Solo los perfiles rectores con alcance en todas las instituciones pueden modificar la matriz global de roles.',
+        });
+        return;
+      }
+
       const body = req.body as { roles?: unknown[] };
       if (!Array.isArray(body.roles) || body.roles.length === 0) {
         res.status(400).json({ error: 'Lista de roles y permisos inválida.' });
@@ -3632,12 +4663,16 @@ export function createApiApp(): express.Express {
             exportDelete: Boolean(p.exportDelete),
           };
         }
+        const institutionScope: 'assigned' | 'all' =
+          r.institutionScope === 'all' ? 'all' : 'assigned';
+
         sanitizedRoles.push({
           id,
           name,
           description: sanitizeText(r.description, 240),
           isSystemDefault: Boolean(r.isSystemDefault),
           isProtected: false,
+          institutionScope,
           permissions,
         });
       }
@@ -3673,11 +4708,14 @@ export function createApiApp(): express.Express {
     requirePermission('users', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const body = req.body as Record<string, unknown>;
       const fullName = sanitizeText(body.fullName, 120);
       const cedula = sanitizeText(body.cedula, 40);
       const email = sanitizeText(body.email, 140).toLowerCase();
       const department = sanitizeText(body.department, 120);
+      const requestedInstitution = sanitizeText(body.institution, 120);
       const roleId = sanitizeText(body.roleId, 60);
       const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
 
@@ -3693,10 +4731,40 @@ export function createApiApp(): express.Express {
         res.status(409).json({ error: 'Ya existe una cuenta registrada con ese correo.' });
         return;
       }
-      if (!store.roles.some((r) => r.id === roleId)) {
+      const targetRole = store.roles.find((r) => r.id === roleId);
+      if (!targetRole) {
         res.status(400).json({ error: 'El rol asignado no existe.' });
         return;
       }
+      if (!profile.hasGlobalInstitutionAccess) {
+        if (
+          targetRole.id === 'role-superadmin' ||
+          targetRole.institutionScope === 'all'
+        ) {
+          res.status(403).json({
+            error:
+              'No posee permisos para asignar roles globales o de ente rector.',
+          });
+          return;
+        }
+        if (
+          requestedInstitution &&
+          requestedInstitution.toLowerCase() !== profile.institution.toLowerCase()
+        ) {
+          res.status(403).json({
+            error: `Solo puede registrar funcionarios para su institución (${profile.institution}).`,
+          });
+          return;
+        }
+      }
+
+      const institution = profile.hasGlobalInstitutionAccess
+        ? requestedInstitution ||
+          (targetRole.institutionScope === 'all'
+            ? ALL_INSTITUTIONS_VALUE
+            : DEFAULT_INSTITUTION)
+        : profile.institution;
+
       if (rawPassword && rawPassword.length < 4) {
         res.status(400).json({
           error: 'La contraseña asignada debe tener al menos 4 caracteres.',
@@ -3714,6 +4782,7 @@ export function createApiApp(): express.Express {
         cedula,
         email,
         department,
+        institution,
         roleId,
         status: body.status === 'Suspendido' ? 'Suspendido' : 'Activo',
         isProtected: false,
@@ -3730,7 +4799,7 @@ export function createApiApp(): express.Express {
       ]);
       res.status(201).json({
         staff: sanitizeStaffForClient(staff),
-        staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+        staffAccounts: filterStaffForProfile(store.staffAccounts, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3743,12 +4812,27 @@ export function createApiApp(): express.Express {
     requirePermission('users', 'approveManage'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const id = sanitizeText(req.params.id, 100);
       const body = req.body as Record<string, unknown>;
       const target = store.staffAccounts.find((s) => s.id === id);
 
       if (!target) {
         res.status(404).json({ error: 'Cuenta de personal no encontrada.' });
+        return;
+      }
+
+      if (
+        !matchesStaffInstitution(
+          target.institution,
+          profile.institution,
+          profile.hasGlobalInstitutionAccess
+        )
+      ) {
+        res.status(403).json({
+          error: `No puede modificar cuentas de personal de otra institución (${target.institution || DEFAULT_INSTITUTION}).`,
+        });
         return;
       }
 
@@ -3761,11 +4845,13 @@ export function createApiApp(): express.Express {
       if (isProtectedTarget) {
         if (
           (body.roleId !== undefined && sanitizeText(body.roleId, 60) !== 'role-superadmin') ||
-          body.status === 'Suspendido'
+          body.status === 'Suspendido' ||
+          (body.institution !== undefined &&
+            sanitizeText(body.institution, 120) !== ALL_INSTITUTIONS_VALUE)
         ) {
           res.status(403).json({
             error:
-              'La cuenta del Superadministrador principal está protegida y no puede suspenderse ni cambiar de rol.',
+              'La cuenta del Superadministrador principal está protegida y mantiene acceso global permanente.',
           });
           return;
         }
@@ -3773,11 +4859,39 @@ export function createApiApp(): express.Express {
 
       if (body.roleId !== undefined) {
         const nextRole = sanitizeText(body.roleId, 60);
-        if (!store.roles.some((r) => r.id === nextRole)) {
+        const matchedNextRole = store.roles.find((r) => r.id === nextRole);
+        if (!matchedNextRole) {
           res.status(400).json({ error: 'Rol inválido.' });
           return;
         }
+        if (
+          !profile.hasGlobalInstitutionAccess &&
+          (matchedNextRole.id === 'role-superadmin' ||
+            matchedNextRole.institutionScope === 'all')
+        ) {
+          res.status(403).json({
+            error: 'No posee permisos para asignar roles de alcance global.',
+          });
+          return;
+        }
         target.roleId = nextRole;
+      }
+      if (body.institution !== undefined && !isProtectedTarget) {
+        const nextInst = sanitizeText(body.institution, 120);
+        if (!nextInst) {
+          res.status(400).json({ error: 'Indique una institución válida.' });
+          return;
+        }
+        if (
+          !profile.hasGlobalInstitutionAccess &&
+          nextInst.toLowerCase() !== profile.institution.toLowerCase()
+        ) {
+          res.status(403).json({
+            error: `Solo puede asignar cuentas a ${profile.institution}.`,
+          });
+          return;
+        }
+        target.institution = nextInst;
       }
       if (body.status === 'Activo' || body.status === 'Suspendido') {
         target.status = body.status;
@@ -3793,7 +4907,7 @@ export function createApiApp(): express.Express {
       ]);
       res.json({
         staff: sanitizeStaffForClient(target),
-        staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+        staffAccounts: filterStaffForProfile(store.staffAccounts, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3806,11 +4920,26 @@ export function createApiApp(): express.Express {
     requirePermission('users', 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
       const id = sanitizeText(req.params.id, 100);
       const target = store.staffAccounts.find((s) => s.id === id);
 
       if (!target) {
         res.status(404).json({ error: 'Cuenta de personal no encontrada.' });
+        return;
+      }
+
+      if (
+        !matchesStaffInstitution(
+          target.institution,
+          profile.institution,
+          profile.hasGlobalInstitutionAccess
+        )
+      ) {
+        res.status(403).json({
+          error: `No puede eliminar cuentas pertenecientes a ${target.institution || DEFAULT_INSTITUTION}.`,
+        });
         return;
       }
 
@@ -3839,7 +4968,7 @@ export function createApiApp(): express.Express {
         [id]
       );
       res.json({
-        staffAccounts: store.staffAccounts.map(sanitizeStaffForClient),
+        staffAccounts: filterStaffForProfile(store.staffAccounts, profile),
         googleSheets: store.googleSheets,
         sheetsSync,
       });

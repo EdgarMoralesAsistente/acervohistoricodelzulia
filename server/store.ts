@@ -16,6 +16,7 @@ import {
   validateGoogleSheetsWebhookUrl,
 } from './googleSheets.ts';
 import {
+  ALL_INSTITUTIONS_VALUE,
   createEdgarSuperAdminAccount,
   createFullAccessPermissions,
   createSeedBlogPosts,
@@ -24,6 +25,8 @@ import {
   createSeedRoles,
   createSeedStaffAccounts,
   createSuperAdminRole,
+  DEFAULT_INSTITUTION,
+  DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_SYSTEM_CONFIG,
 } from './seedData.ts';
 import type {
@@ -49,7 +52,7 @@ export function buildInventoryQrPayload(
     | 'recordClass'
     | 'collection'
     | 'location'
-  >
+  > & { institution?: string }
 ): string {
   return JSON.stringify({
     t: 'AHEZ-INV',
@@ -59,6 +62,7 @@ export function buildInventoryQrPayload(
     tit: item.title.slice(0, 120),
     aut: item.authors.slice(0, 80),
     cls: item.recordClass,
+    ins: (item.institution || DEFAULT_INSTITUTION).slice(0, 80),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   });
@@ -130,6 +134,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
     {
       id: 'res-seed-1',
       reservationCode: 'RES-2026-4108',
+      institution: 'Acervo Histórico',
       date: '2026-12-02',
       timeSlot: '08:30',
       status: 'Confirmada',
@@ -146,13 +151,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
           referenceCode: 'AHEZ-GOZ-1904-0842',
           category: 'Gacetas Oficiales',
           fundName: 'Hemeroteca y Gacetas Oficiales',
-        },
-        {
-          id: 'doc-cartografia-1922',
-          title: 'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo',
-          referenceCode: 'AHEZ-PD-CAR-1922-007',
-          category: 'Libros Zulianos',
-          fundName: 'Preservación y Digitalización',
+          institution: 'Acervo Histórico',
         },
         {
           id: 'doc-posta-1856',
@@ -160,6 +159,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
           referenceCode: 'AHEZ-HEM-POS-1856-0047',
           category: 'Prensa Histórica',
           fundName: 'Hemeroteca y Gacetas Oficiales',
+          institution: 'Acervo Histórico',
         },
       ],
       createdAt: '2026-11-28T14:20:00.000Z',
@@ -168,6 +168,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
     {
       id: 'res-seed-2',
       reservationCode: 'RES-2026-4114',
+      institution: 'Museo Histórico Rafael Urdaneta',
       date: '2026-12-03',
       timeSlot: '10:30',
       status: 'Pendiente',
@@ -184,13 +185,15 @@ function createSeedReservations(): ReadingRoomReservation[] {
           referenceCode: 'AHEZ-BTZ-0049-LUZ',
           category: 'Libros Zulianos',
           fundName: 'Biblioteca de Temas Zulianos',
+          institution: 'Museo Histórico Rafael Urdaneta',
         },
         {
-          id: 'doc-goz-1912',
-          title: 'Gaceta Oficial del Estado Zulia — Decreto de Fomento de la Escuela de Artes y Oficios',
-          referenceCode: 'AHEZ-GOZ-1912-1190',
-          category: 'Gacetas Oficiales',
-          fundName: 'Hemeroteca y Gacetas Oficiales',
+          id: 'doc-besson-1943',
+          title: 'Historia del Estado Zulia — Tomos I al IV',
+          referenceCode: 'AHEZ-BTZ-0108-BES',
+          category: 'Libros Zulianos',
+          fundName: 'Biblioteca de Temas Zulianos',
+          institution: 'Museo Histórico Rafael Urdaneta',
         },
       ],
       createdAt: '2026-11-29T10:05:00.000Z',
@@ -199,6 +202,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
     {
       id: 'res-seed-3',
       reservationCode: 'RES-2026-4119',
+      institution: 'Casa de la Capitulación',
       date: '2026-12-04',
       timeSlot: '08:30',
       status: 'Confirmada',
@@ -207,35 +211,23 @@ function createSeedReservations(): ReadingRoomReservation[] {
       visitorEmail: 'atencio.archivo@gmail.com',
       visitorPhone: '+58 424-608-3312',
       affiliation: 'Academia de Historia del Estado Zulia',
-      researchTopic: 'Actas provinciales y beneficencia sanitaria en Maracaibo del siglo XIX',
+      researchTopic: 'Correspondencia oficial del Ejecutivo y cartografía de la cuenca del Lago',
       items: [
-        {
-          id: 'doc-diputacion-1835',
-          title: 'Libro de Actas de la Diputación Provincial de Maracaibo (1831–1845)',
-          referenceCode: 'AHEZ-AH-DPM-1835-003',
-          category: 'Manuscritos',
-          fundName: 'Archivo Histórico',
-        },
-        {
-          id: 'doc-hospital-1884',
-          title: 'Expediente sobre el Hospital de Chiquinquirá y Juntas de Beneficencia',
-          referenceCode: 'AHEZ-AH-BEN-1884-042',
-          category: 'Manuscritos',
-          fundName: 'Archivo Histórico',
-        },
         {
           id: 'doc-correspondencia-1869',
           title: 'Copiador de Correspondencia Oficial del Ejecutivo Regional',
           referenceCode: 'AHEZ-AH-SEC-1869-019',
           category: 'Manuscritos',
           fundName: 'Archivo Histórico',
+          institution: 'Casa de la Capitulación',
         },
         {
-          id: 'doc-besson-1943',
-          title: 'Historia del Estado Zulia — Tomos I al IV',
-          referenceCode: 'AHEZ-BTZ-0108-BES',
-          category: 'Libros Zulianos',
-          fundName: 'Biblioteca de Temas Zulianos',
+          id: 'doc-cartografia-1922',
+          title: 'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo',
+          referenceCode: 'AHEZ-PD-CAR-1922-007',
+          category: 'Colección',
+          fundName: 'Preservación y Digitalización',
+          institution: 'Casa de la Capitulación',
         },
       ],
       createdAt: '2026-11-30T09:15:00.000Z',
@@ -244,6 +236,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
     {
       id: 'res-seed-4',
       reservationCode: 'RES-2026-4092',
+      institution: 'Casa de la Capitulación',
       date: '2026-11-27',
       timeSlot: '13:30',
       status: 'Completada',
@@ -252,21 +245,23 @@ function createSeedReservations(): ReadingRoomReservation[] {
       visitorEmail: 'mfuenmayor.arq@gmail.com',
       visitorPhone: '+58 414-690-2211',
       affiliation: 'Centro de Estudios Urbanos',
-      researchTopic: 'Prensa marabina y vida cívica de fin de siglo XIX',
+      researchTopic: 'Historiografía zuliana y cartografía histórica del puerto de Maracaibo',
       items: [
-        {
-          id: 'doc-fonografo-1898',
-          title: 'Diario El Fonógrafo — Edición Matutina de Maracaibo',
-          referenceCode: 'AHEZ-HEM-FON-1898-1024',
-          category: 'Prensa Histórica',
-          fundName: 'Hemeroteca y Gacetas Oficiales',
-        },
         {
           id: 'doc-baralt-1887',
           title: 'Resumen de la Historia de Venezuela (Edición de referencia zuliana)',
           referenceCode: 'AHEZ-BTZ-0014-BAR',
           category: 'Libros Zulianos',
           fundName: 'Biblioteca de Temas Zulianos',
+          institution: 'Casa de la Capitulación',
+        },
+        {
+          id: 'doc-cartografia-1922',
+          title: 'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo',
+          referenceCode: 'AHEZ-PD-CAR-1922-007',
+          category: 'Colección',
+          fundName: 'Preservación y Digitalización',
+          institution: 'Casa de la Capitulación',
         },
       ],
       createdAt: '2026-11-25T16:40:00.000Z',
@@ -275,6 +270,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
     {
       id: 'res-seed-5',
       reservationCode: 'RES-2026-4121',
+      institution: 'Acervo Histórico',
       date: '2026-12-01',
       timeSlot: '10:30',
       status: 'En sala',
@@ -291,6 +287,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
           referenceCode: 'AHEZ-HEM-PAN-1914-0001',
           category: 'Prensa Histórica',
           fundName: 'Preservación y Digitalización',
+          institution: 'Acervo Histórico',
         },
       ],
       createdAt: '2026-11-29T18:10:00.000Z',
@@ -398,13 +395,99 @@ function createInitialStore(): ArchiveStoreState {
 let memoryStore: ArchiveStoreState | null = null;
 
 function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState {
-  store.inventory = (store.inventory ?? []).map((item) => ({
-    ...item,
-    qrPayload: item.qrPayload || buildInventoryQrPayload(item),
-  }));
+  store.systemConfig = {
+    ...DEFAULT_SYSTEM_CONFIG,
+    ...(store.systemConfig ?? {}),
+    inventoryClasses:
+      store.systemConfig?.inventoryClasses &&
+      store.systemConfig.inventoryClasses.length > 0
+        ? store.systemConfig.inventoryClasses
+        : [...(DEFAULT_SYSTEM_CONFIG.inventoryClasses ?? ['Fondo Documental', 'Colección'])],
+    inventoryCollections:
+      store.systemConfig?.inventoryCollections &&
+      store.systemConfig.inventoryCollections.length > 0
+        ? store.systemConfig.inventoryCollections
+        : [
+            ...(DEFAULT_SYSTEM_CONFIG.inventoryCollections ?? [
+              'Archivo Histórico',
+              'Biblioteca de Temas Zulianos',
+              'Hemeroteca y Gacetas Oficiales',
+              'Preservación y Digitalización',
+            ]),
+          ],
+    inventoryInstitutions:
+      store.systemConfig?.inventoryInstitutions &&
+      store.systemConfig.inventoryInstitutions.length > 0
+        ? store.systemConfig.inventoryInstitutions
+        : [...DEFAULT_INSTITUTION_OPTIONS],
+  };
+
+  store.inventory = (store.inventory ?? []).map((item) => {
+    const normalizedItem: InventoryRecord = {
+      ...item,
+      institution: item.institution || DEFAULT_INSTITUTION,
+    };
+    return {
+      ...normalizedItem,
+      qrPayload: normalizedItem.qrPayload || buildInventoryQrPayload(normalizedItem),
+    };
+  });
+
+  const invByRef = new Map<string, InventoryRecord>();
+  for (const inv of store.inventory) {
+    if (inv.topographicSignature) {
+      invByRef.set(inv.topographicSignature.toLowerCase(), inv);
+    }
+    if (inv.id) {
+      invByRef.set(inv.id.toLowerCase(), inv);
+    }
+  }
+
+  store.reservations = (store.reservations ?? []).map((res) => {
+    const normalizedItems = (res.items ?? []).map((it) => ({
+      ...it,
+      institution:
+        it.institution ||
+        invByRef.get((it.referenceCode || '').toLowerCase())?.institution ||
+        invByRef.get((it.id || '').toLowerCase())?.institution ||
+        res.institution ||
+        DEFAULT_INSTITUTION,
+    }));
+    return {
+      ...res,
+      institution:
+        res.institution ||
+        normalizedItems[0]?.institution ||
+        DEFAULT_INSTITUTION,
+      items: normalizedItems,
+    };
+  });
+
+  store.loans = (store.loans ?? []).map((loan) => {
+    const normalizedItems = (loan.items ?? []).map((it) => ({
+      ...it,
+      institution:
+        it.institution ||
+        invByRef.get((it.referenceCode || '').toLowerCase())?.institution ||
+        invByRef.get((it.id || '').toLowerCase())?.institution ||
+        DEFAULT_INSTITUTION,
+    }));
+    return {
+      ...loan,
+      institution:
+        loan.institution ||
+        normalizedItems[0]?.institution ||
+        DEFAULT_INSTITUTION,
+      items: normalizedItems,
+    };
+  });
 
   store.roles = store.roles.map((r) => ({
     ...r,
+    institutionScope:
+      r.id === 'role-superadmin'
+        ? 'all'
+        : r.institutionScope ?? (r.id === 'role-admin-general' ? 'all' : 'assigned'),
     permissions: {
       ...r.permissions,
       inventory: r.permissions.inventory ?? {
@@ -427,11 +510,21 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
             name: 'Superadministrador',
             isSystemDefault: true,
             isProtected: true,
+            institutionScope: 'all',
             permissions: createFullAccessPermissions(),
           }
         : r
     );
   }
+
+  store.staffAccounts = (store.staffAccounts ?? []).map((s) => ({
+    ...s,
+    institution:
+      s.isProtected || s.roleId === 'role-superadmin'
+        ? ALL_INSTITUTIONS_VALUE
+        : s.institution ||
+          (s.roleId === 'role-admin-general' ? ALL_INSTITUTIONS_VALUE : DEFAULT_INSTITUTION),
+  }));
 
   const edgarIdx = store.staffAccounts.findIndex(
     (s) => s.id === 'stf-superadmin-edgar' || s.email.toLowerCase() === 'edgar@morales.com'
@@ -448,6 +541,7 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
       ...existingEdgar,
       id: existingEdgar.id || 'stf-superadmin-edgar',
       email: 'edgar@morales.com',
+      institution: ALL_INSTITUTIONS_VALUE,
       roleId: 'role-superadmin',
       status: 'Activo',
       isProtected: true,

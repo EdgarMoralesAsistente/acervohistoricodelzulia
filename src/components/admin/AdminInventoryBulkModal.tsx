@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -27,6 +27,11 @@ interface AdminInventoryBulkModalProps {
   isOpen: boolean;
   existingInventory: InventoryRecord[];
   analystName: string;
+  defaultInstitution?: string;
+  isInstitutionLocked?: boolean;
+  configuredInstitutions?: string[];
+  configuredClasses?: string[];
+  configuredCollections?: string[];
   onClose: () => void;
   onBulkImport: (
     items: InventoryImportRowPayload[],
@@ -38,13 +43,20 @@ export function AdminInventoryBulkModal({
   isOpen,
   existingInventory,
   analystName,
+  defaultInstitution = 'Acervo Histórico',
+  isInstitutionLocked = false,
+  configuredInstitutions = [],
+  configuredClasses = [],
+  configuredCollections = [],
   onClose,
   onBulkImport,
 }: AdminInventoryBulkModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rawText, setRawText] = useState<string>('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState<string>('');
   const [fileParsed, setFileParsed] = useState<ParsedInventorySheetResult | null>(null);
+  const [fallbackInstitution, setFallbackInstitution] = useState<string>(defaultInstitution);
   const [readingFile, setReadingFile] = useState<boolean>(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState<boolean>(false);
   const [skipSampleRows, setSkipSampleRows] = useState<boolean>(true);
@@ -52,11 +64,59 @@ export function AdminInventoryBulkModal({
   const [importing, setImporting] = useState<boolean>(false);
   const [importResult, setImportResult] = useState<BulkImportSummary | null>(null);
 
+  useEffect(() => {
+    setFallbackInstitution(defaultInstitution);
+  }, [defaultInstitution, isOpen]);
+
+  const activeDefaultInstitution = isInstitutionLocked
+    ? defaultInstitution
+    : fallbackInstitution || defaultInstitution;
+
+  const parseOptions = useMemo(
+    () => ({
+      configuredInstitutions,
+      configuredClasses,
+      configuredCollections,
+      lockToDefaultInstitution: isInstitutionLocked,
+    }),
+    [
+      configuredInstitutions,
+      configuredClasses,
+      configuredCollections,
+      isInstitutionLocked,
+    ]
+  );
+
+  useEffect(() => {
+    if (!selectedFile) return;
+    let cancelled = false;
+    setReadingFile(true);
+    void parseInventoryImportFile(
+      selectedFile,
+      analystName,
+      activeDefaultInstitution,
+      parseOptions
+    ).then((result) => {
+      if (!cancelled) {
+        setFileParsed(result);
+        setReadingFile(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFile, analystName, activeDefaultInstitution, parseOptions]);
+
   const parsed = useMemo<ParsedInventorySheetResult>(() => {
     if (fileParsed) return fileParsed;
     if (!rawText.trim()) return { rows: [] };
-    return parseGoogleSheetsImportText(rawText, analystName);
-  }, [fileParsed, rawText, analystName]);
+    return parseGoogleSheetsImportText(
+      rawText,
+      analystName,
+      activeDefaultInstitution,
+      parseOptions
+    );
+  }, [fileParsed, rawText, analystName, activeDefaultInstitution, parseOptions]);
 
   const existingRegistroSet = useMemo(
     () => new Set(existingInventory.map((item) => item.registroId.toLowerCase())),
@@ -87,7 +147,15 @@ export function AdminInventoryBulkModal({
   const handleDownloadTemplate = async () => {
     setDownloadingTemplate(true);
     try {
-      await downloadGoogleSheetsTemplateXlsx(analystName);
+      await downloadGoogleSheetsTemplateXlsx(analystName, {
+        defaultInstitution: activeDefaultInstitution,
+        institutions: isInstitutionLocked
+          ? [defaultInstitution]
+          : configuredInstitutions,
+        classes: configuredClasses,
+        collections: configuredCollections,
+        hasGlobalInstitutionAccess: !isInstitutionLocked,
+      });
     } finally {
       setDownloadingTemplate(false);
     }
@@ -99,18 +167,13 @@ export function AdminInventoryBulkModal({
     if (!file) return;
 
     setImportResult(null);
-    setReadingFile(true);
+    setSelectedFile(file);
     setFileName(file.name);
     setRawText('');
-    try {
-      const result = await parseInventoryImportFile(file, analystName);
-      setFileParsed(result);
-    } finally {
-      setReadingFile(false);
-    }
   };
 
   const handleClearFile = () => {
+    setSelectedFile(null);
     setFileName('');
     setFileParsed(null);
     setImportResult(null);
@@ -174,10 +237,10 @@ export function AdminInventoryBulkModal({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 space-y-2.5">
             <p className="text-xs font-semibold text-[#0F2C59]">
-              Paso 1 · Plantilla en formato .XLSX
+              Paso 1 · Plantilla multi-institución (.XLSX)
             </p>
             <p className="text-xs text-[#4A5568] leading-relaxed">
-              Descargue el libro <strong>.xlsx</strong> con las 23 columnas del inventario y su hoja de guía. Puede editarlo en Microsoft Excel, LibreOffice o Google Sheets (<em>Archivo → Descargar → .xlsx</em>).
+              Descargue el libro <strong>.xlsx</strong> con las 24 columnas del inventario (incluyendo <strong>Institución</strong>), la guía de llenado y la hoja <strong>Catalogo_Configuracion</strong> con las instituciones, clases y colecciones activas.
             </p>
             <button
               type="button"
@@ -248,13 +311,41 @@ export function AdminInventoryBulkModal({
             value={rawText}
             onChange={(e) => {
               setRawText(e.target.value);
+              setSelectedFile(null);
               setFileParsed(null);
               setFileName('');
               setImportResult(null);
             }}
-            placeholder="ID o Registro	Fecha de registro	Analista	Clase	Título ..."
+            placeholder="ID o Registro	Fecha de registro	Analista	Clase	Institución	Título ..."
             className="w-full px-3 py-2 text-xs font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
           />
+          {isInstitutionLocked ? (
+            <p className="text-[11px] text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] rounded px-3 py-1.5">
+              Los registros cargados bajo su perfil institucional quedarán asignados exclusivamente a{' '}
+              <strong>{defaultInstitution}</strong>.
+            </p>
+          ) : configuredInstitutions.length > 0 ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#F9F9F7] border border-[#E2E8F0] rounded px-3 py-2">
+              <label
+                htmlFor="bulk-fallback-institution"
+                className="text-[11px] text-[#4A5568]"
+              >
+                Institución por defecto si la columna <strong className="text-[#1A1A1A]">Institución</strong> viene vacía en el archivo:
+              </label>
+              <select
+                id="bulk-fallback-institution"
+                value={activeDefaultInstitution}
+                onChange={(e) => setFallbackInstitution(e.target.value)}
+                className="px-2.5 py-1 text-xs bg-white border border-[#E2E8F0] rounded text-[#0F2C59] font-medium"
+              >
+                {configuredInstitutions.map((inst) => (
+                  <option key={inst} value={inst}>
+                    {inst}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
         </div>
 
         {/* Options */}
@@ -314,7 +405,7 @@ export function AdminInventoryBulkModal({
                     <th className="py-2 px-3">Fila</th>
                     <th className="py-2 px-3">ID / Signatura</th>
                     <th className="py-2 px-3">Título</th>
-                    <th className="py-2 px-3">Clase / Colección</th>
+                    <th className="py-2 px-3">Institución / Clase / Colección</th>
                     <th className="py-2 px-3">Estado</th>
                   </tr>
                 </thead>
@@ -340,7 +431,12 @@ export function AdminInventoryBulkModal({
                           {row.payload.title || '—'}
                         </td>
                         <td className="py-2 px-3 text-[11px] text-[#4A5568]">
-                          {row.payload.recordClass} · {row.payload.collection}
+                          <span className="block font-medium text-[#0F2C59]">
+                            {row.payload.institution || activeDefaultInstitution}
+                          </span>
+                          <span>
+                            {row.payload.recordClass} · {row.payload.collection}
+                          </span>
                         </td>
                         <td className="py-2 px-3 whitespace-nowrap">
                           {!row.isValid ? (

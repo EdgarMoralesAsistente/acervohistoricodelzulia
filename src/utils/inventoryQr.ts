@@ -8,6 +8,7 @@ export interface ParsedInventoryQrPayload {
   tit: string;
   aut: string;
   cls: string;
+  ins?: string;
   col: string;
   ubi: string;
 }
@@ -20,6 +21,7 @@ export interface ScannedInventoryBookResult {
   title: string;
   authors: string;
   recordClass: string;
+  institution: string;
   collection: string;
   location: string;
   observations: string;
@@ -37,7 +39,7 @@ export function buildInventoryQrPayload(
     | 'recordClass'
     | 'collection'
     | 'location'
-  >
+  > & { institution?: string }
 ): string {
   const payload: ParsedInventoryQrPayload = {
     t: 'AHEZ-INV',
@@ -47,6 +49,7 @@ export function buildInventoryQrPayload(
     tit: item.title.slice(0, 120),
     aut: item.authors.slice(0, 80),
     cls: item.recordClass,
+    ins: (item.institution || 'Acervo Histórico').slice(0, 80),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   };
@@ -98,6 +101,7 @@ export function parseInventoryQrScan(
           title: matched.title,
           authors: matched.authors,
           recordClass: matched.recordClass,
+          institution: matched.institution || 'Acervo Histórico',
           collection: matched.collection,
           location: matched.location,
           observations: matched.observations,
@@ -114,6 +118,7 @@ export function parseInventoryQrScan(
           title: String(parsed.tit),
           authors: String(parsed.aut || ''),
           recordClass: String(parsed.cls || 'Colección'),
+          institution: String(parsed.ins || 'Acervo Histórico'),
           collection: String(parsed.col || 'Inventario General'),
           location: String(parsed.ubi || ''),
           observations: '',
@@ -143,6 +148,7 @@ export function parseInventoryQrScan(
     title: matched.title,
     authors: matched.authors,
     recordClass: matched.recordClass,
+    institution: matched.institution || 'Acervo Histórico',
     collection: matched.collection,
     location: matched.location,
     observations: matched.observations,

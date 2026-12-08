@@ -15,6 +15,7 @@ import { notifySyncChange } from '../utils/syncChannel';
 
 interface BulletinModalProps {
   entry: BulletinEntry | null;
+  basketWarning?: string;
   onClose: () => void;
   onSelectTag: (tag: string) => void;
   onRequestConsultation: (referenceCode: string) => void;
@@ -33,6 +34,7 @@ function isValidEmail(value: string): boolean {
 
 export function BulletinModal({
   entry,
+  basketWarning,
   onClose,
   onSelectTag,
   onRequestConsultation,
@@ -187,6 +189,15 @@ export function BulletinModal({
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
+
+        {basketWarning && (
+          <div
+            role="alert"
+            className="mx-6 sm:mx-8 mt-4 px-4 py-2.5 text-xs text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-md"
+          >
+            {basketWarning}
+          </div>
+        )}
 
         {/* Asymmetric 2-Column Editorial Layout */}
         <div className="p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">

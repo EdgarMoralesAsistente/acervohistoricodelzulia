@@ -4,6 +4,7 @@ import {
   Download,
   FileCode2,
   FileSpreadsheet,
+  Lock,
   Printer,
   QrCode,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import {
   type ReportSummaryTableRowMeta,
 } from '../../utils/reportPdf';
 import { AdminQrReportPanel } from './AdminQrReportPanel';
+import { InstitutionMultiSelect } from './InstitutionMultiSelect';
 import { ReportChartsSection } from './ReportChartsSection';
 import { ReportPdfPreviewModal } from './ReportPdfPreviewModal';
 
@@ -35,10 +37,15 @@ interface AdminReportsTabProps {
   blogPosts: BlogArticleRecord[];
   inventory?: InventoryRecord[];
   systemConfig: SystemGeneralConfig;
+  currentUserInstitution?: string;
+  hasGlobalInstitutionAccess?: boolean;
+  canExportDelete?: boolean;
 }
 
 type ReportsWorkspaceSection = 'management' | 'qr';
-type ReportType = 'general' | 'loans' | 'funds' | 'users' | 'blog';
+type ReportType = 'general' | 'loans' | 'funds' | 'inventory' | 'users' | 'blog';
+
+const DEFAULT_FALLBACK_INSTITUTION = 'Acervo Histórico';
 
 const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }> = [
   {
@@ -55,6 +62,11 @@ const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }
     id: 'funds',
     label: 'Informe de Demanda por Fondos y Obras Top',
     description: 'Frecuencia de uso por fondo documental, categoría y signaturas más consultadas.',
+  },
+  {
+    id: 'inventory',
+    label: 'Informe de Inventario Patrimonial por Institución',
+    description: 'Catálogo consolidado de registros, ejemplares físicos, clases y colecciones.',
   },
   {
     id: 'users',
@@ -88,6 +100,13 @@ function triggerFileDownload(filename: string, content: string, mimeType: string
   URL.revokeObjectURL(url);
 }
 
+function normalizeInst(value?: string): string {
+  const trimmed = (value || '').trim();
+  return !trimmed || trimmed === 'Todas las instituciones'
+    ? DEFAULT_FALLBACK_INSTITUTION
+    : trimmed;
+}
+
 export function AdminReportsTab({
   reservations,
   loans,
@@ -95,6 +114,9 @@ export function AdminReportsTab({
   blogPosts,
   inventory = [],
   systemConfig,
+  currentUserInstitution = DEFAULT_FALLBACK_INSTITUTION,
+  hasGlobalInstitutionAccess = true,
+  canExportDelete = true,
 }: AdminReportsTabProps) {
   const [activeSection, setActiveSection] =
     useState<ReportsWorkspaceSection>('management');
@@ -106,6 +128,7 @@ export function AdminReportsTab({
   const [dateTo, setDateTo] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'Todos' | ReservationStatus>('Todos');
   const [profileFilter, setProfileFilter] = useState<'Todos' | UserProfileType>('Todos');
+  const [selectedInstitutions, setSelectedInstitutions] = useState<string[]>([]);
   const [includeKpis, setIncludeKpis] = useState<boolean>(true);
   const [includeCharts, setIncludeCharts] = useState<boolean>(true);
   const [includeTable, setIncludeTable] = useState<boolean>(true);
@@ -115,30 +138,134 @@ export function AdminReportsTab({
   const [previewPdf, setPreviewPdf] = useState<GeneratedReportPdf | null>(null);
   const [previewPdfTitle, setPreviewPdfTitle] = useState<string>('');
 
+  const lockedInstitution = useMemo(() => {
+    if (hasGlobalInstitutionAccess) return '';
+    return currentUserInstitution && currentUserInstitution !== 'Todas las instituciones'
+      ? currentUserInstitution
+      : DEFAULT_FALLBACK_INSTITUTION;
+  }, [hasGlobalInstitutionAccess, currentUserInstitution]);
+
+  const effectiveInstitutions = useMemo(() => {
+    if (!hasGlobalInstitutionAccess && lockedInstitution) {
+      return [lockedInstitution];
+    }
+    return selectedInstitutions;
+  }, [hasGlobalInstitutionAccess, lockedInstitution, selectedInstitutions]);
+
+  const effectiveInstitutionSet = useMemo(
+    () => new Set(effectiveInstitutions.map((i) => i.trim().toLowerCase())),
+    [effectiveInstitutions]
+  );
+
+  const matchesSelectedInstitution = useMemo(() => {
+    return (inst?: string): boolean => {
+      if (effectiveInstitutionSet.size === 0) return true;
+      return effectiveInstitutionSet.has(normalizeInst(inst).toLowerCase());
+    };
+  }, [effectiveInstitutionSet]);
+
+  const institutionsSummaryLabel = useMemo(() => {
+    if (effectiveInstitutions.length === 0) return 'Todas las instituciones';
+    return effectiveInstitutions.join(', ');
+  }, [effectiveInstitutions]);
+
+  const institutionOptions = useMemo(() => {
+    const unique = new Set<string>(
+      systemConfig.inventoryInstitutions && systemConfig.inventoryInstitutions.length > 0
+        ? systemConfig.inventoryInstitutions
+        : ['Acervo Histórico', 'Casa de la Capitulación', 'Museo Histórico Rafael Urdaneta']
+    );
+    for (const inv of inventory) {
+      const inst = (inv.institution || '').trim();
+      if (inst) unique.add(inst);
+    }
+    for (const res of reservations) {
+      for (const item of res.items) {
+        const inst = (item.institution || '').trim();
+        if (inst) unique.add(inst);
+      }
+    }
+    for (const loan of loans) {
+      if (loan.institution && loan.institution !== 'Todas las instituciones') {
+        unique.add(loan.institution.trim());
+      }
+      for (const item of loan.items) {
+        const inst = (item.institution || '').trim();
+        if (inst) unique.add(inst);
+      }
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [systemConfig.inventoryInstitutions, inventory, reservations, loans]);
+
+  const filteredInventory = useMemo(() => {
+    return inventory.filter((item) => matchesSelectedInstitution(item.institution));
+  }, [inventory, matchesSelectedInstitution]);
+
   const filteredReservations = useMemo(() => {
     return reservations.filter((r) => {
       if (dateFrom && r.date < dateFrom) return false;
       if (dateTo && r.date > dateTo) return false;
       if (statusFilter !== 'Todos' && r.status !== statusFilter) return false;
       if (profileFilter !== 'Todos' && r.userProfile !== profileFilter) return false;
+      if (effectiveInstitutionSet.size > 0) {
+        return r.items.some((item) => matchesSelectedInstitution(item.institution));
+      }
       return true;
     });
-  }, [reservations, dateFrom, dateTo, statusFilter, profileFilter]);
+  }, [
+    reservations,
+    dateFrom,
+    dateTo,
+    statusFilter,
+    profileFilter,
+    effectiveInstitutionSet,
+    matchesSelectedInstitution,
+  ]);
 
   const filteredLoans = useMemo(() => {
     return loans.filter((l) => {
       if (dateFrom && l.date < dateFrom) return false;
       if (dateTo && l.date > dateTo) return false;
+      if (effectiveInstitutionSet.size > 0) {
+        const loanMatch =
+          Boolean(l.institution && l.institution !== 'Todas las instituciones') &&
+          matchesSelectedInstitution(l.institution);
+        const itemMatch = l.items.some((item) =>
+          matchesSelectedInstitution(item.institution)
+        );
+        return loanMatch || itemMatch;
+      }
       return true;
     });
-  }, [loans, dateFrom, dateTo]);
+  }, [loans, dateFrom, dateTo, effectiveInstitutionSet, matchesSelectedInstitution]);
 
   const filteredUsers = useMemo(() => {
     return registeredUsers.filter((u) => {
       if (profileFilter !== 'Todos' && u.profile !== profileFilter) return false;
+      if (effectiveInstitutionSet.size > 0) {
+        const userDigits = u.cedula.replace(/\D/g, '');
+        const userEmail = u.email.trim().toLowerCase();
+        const inRes = filteredReservations.some(
+          (r) =>
+            (userDigits && r.visitorIdNumber.replace(/\D/g, '') === userDigits) ||
+            (userEmail && r.visitorEmail.trim().toLowerCase() === userEmail)
+        );
+        const inLoans = filteredLoans.some(
+          (l) =>
+            (userDigits && l.visitorIdNumber.replace(/\D/g, '') === userDigits) ||
+            (userEmail && l.visitorEmail.trim().toLowerCase() === userEmail)
+        );
+        return inRes || inLoans;
+      }
       return true;
     });
-  }, [registeredUsers, profileFilter]);
+  }, [
+    registeredUsers,
+    profileFilter,
+    effectiveInstitutionSet,
+    filteredReservations,
+    filteredLoans,
+  ]);
 
   const reportPayload = useMemo<{
     generatedAt: string;
@@ -149,6 +276,13 @@ export function AdminReportsTab({
     supplementaryTables?: ReportSummaryTable[];
   }>(() => {
     const generatedAt = new Date().toISOString();
+    const palette = ['#0F2C59', '#B48A3E', '#166534', '#1D4ED8', '#0E7490', '#475569'];
+
+    const scopeItems = <T extends { institution?: string }>(items: T[]): T[] => {
+      if (effectiveInstitutionSet.size === 0) return items;
+      const matched = items.filter((it) => matchesSelectedInstitution(it.institution));
+      return matched;
+    };
 
     if (reportType === 'loans') {
       const headers = [
@@ -160,25 +294,41 @@ export function AdminReportsTab({
         'Investigador',
         'Cedula',
         'Custodio',
+        'Instituciones',
         'Piezas',
         'Estado',
         'Entrega',
         'Devolucion',
       ];
-      const rows = filteredLoans.map((l) => [
-        l.loanCode,
-        l.reservationCode,
-        l.date,
-        l.timeSlot,
-        l.tableNumber,
-        l.visitorName,
-        l.visitorIdNumber,
-        l.custodianName,
-        l.items.length,
-        l.status,
-        l.checkedOutAt ?? 'Pendiente',
-        l.returnedAt ?? 'En curso',
-      ]);
+      const rows = filteredLoans.map((l) => {
+        const itemsInScope = scopeItems(l.items);
+        const insts = Array.from(
+          new Set(
+            (itemsInScope.length > 0 ? itemsInScope : [{ institution: l.institution }]).map((i) =>
+              normalizeInst(i.institution)
+            )
+          )
+        );
+        return [
+          l.loanCode,
+          l.reservationCode,
+          l.date,
+          l.timeSlot,
+          l.tableNumber,
+          l.visitorName,
+          l.visitorIdNumber,
+          l.custodianName,
+          insts.join(' | '),
+          itemsInScope.length,
+          l.status,
+          l.checkedOutAt ?? 'Pendiente',
+          l.returnedAt ?? 'En curso',
+        ];
+      });
+      const totalPieces = filteredLoans.reduce(
+        (s, l) => s + scopeItems(l.items).length,
+        0
+      );
       const kpis = [
         { label: 'Préstamos en período', value: String(filteredLoans.length) },
         {
@@ -193,7 +343,7 @@ export function AdminReportsTab({
         },
         {
           label: 'Piezas circuladas',
-          value: String(filteredLoans.reduce((s, l) => s + l.items.length, 0)),
+          value: String(totalPieces),
         },
       ];
       const statusPalette: Array<{ status: ReadingRoomLoan['status']; color: string }> = [
@@ -211,15 +361,31 @@ export function AdminReportsTab({
 
       const tableMap = new Map<string, { loans: number; items: number }>();
       const custodianMap = new Map<string, number>();
+      const instLoansMap = new Map<string, { loans: number; items: number }>();
       for (const l of filteredLoans) {
+        const itemsInScope = scopeItems(l.items);
         const tableKey = l.tableNumber || 'Sin mesa';
         const prevT = tableMap.get(tableKey) ?? { loans: 0, items: 0 };
         prevT.loans += 1;
-        prevT.items += l.items.length;
+        prevT.items += itemsInScope.length;
         tableMap.set(tableKey, prevT);
 
         const custKey = l.custodianName || 'Sin asignar';
         custodianMap.set(custKey, (custodianMap.get(custKey) ?? 0) + 1);
+
+        const loanInsts = new Set(
+          (itemsInScope.length > 0 ? itemsInScope : [{ institution: l.institution }]).map((i) =>
+            normalizeInst(i.institution)
+          )
+        );
+        for (const instName of loanInsts) {
+          const prevI = instLoansMap.get(instName) ?? { loans: 0, items: 0 };
+          prevI.loans += 1;
+          prevI.items += itemsInScope.filter(
+            (it) => normalizeInst(it.institution) === instName
+          ).length;
+          instLoansMap.set(instName, prevI);
+        }
       }
 
       const tableBars = Array.from(tableMap.entries())
@@ -237,6 +403,15 @@ export function AdminReportsTab({
           label: name,
           value: count,
           color: idx % 2 === 0 ? '#0F2C59' : '#B48A3E',
+        }));
+
+      const instBars = Array.from(instLoansMap.entries())
+        .sort((a, b) => b[1].loans - a[1].loans)
+        .map(([instName, info], idx) => ({
+          label: instName,
+          value: info.loans,
+          hint: `${info.items} piezas`,
+          color: palette[idx % palette.length],
         }));
 
       const returnedCount = filteredLoans.filter((l) => l.status === 'Devuelto').length;
@@ -282,24 +457,46 @@ export function AdminReportsTab({
         },
       ];
 
+      if (effectiveInstitutions.length !== 1 && instBars.length > 0) {
+        charts.push({
+          id: 'loans-institution-hbar',
+          title: 'Comparativa de Préstamos por Institución',
+          subtitle: 'Distribución multi-institucional de expedientes y piezas prestadas',
+          kind: 'hbar',
+          unitLabel: 'préstamos',
+          insight: `Institución con mayor circulación: ${instBars[0].label} (${instBars[0].value} préstamos).`,
+          data: instBars,
+        });
+      }
+
       return { generatedAt, headers, rows, kpis, charts };
     }
 
     if (reportType === 'funds') {
       const counts = new Map<
         string,
-        { code: string; title: string; fund: string; category: string; requests: number }
+        {
+          code: string;
+          title: string;
+          institution: string;
+          fund: string;
+          category: string;
+          requests: number;
+        }
       >();
       for (const res of filteredReservations) {
         if (res.status === 'Cancelada') continue;
-        for (const item of res.items) {
-          const prev = counts.get(item.referenceCode);
+        for (const item of scopeItems(res.items)) {
+          const itemInst = normalizeInst(item.institution);
+          const key = `${item.referenceCode}|||${itemInst}`;
+          const prev = counts.get(key);
           if (prev) {
             prev.requests += 1;
           } else {
-            counts.set(item.referenceCode, {
+            counts.set(key, {
               code: item.referenceCode,
               title: item.title,
+              institution: itemInst,
               fund: item.fundName,
               category: item.category,
               requests: 1,
@@ -308,8 +505,22 @@ export function AdminReportsTab({
         }
       }
       const ranked = Array.from(counts.values()).sort((a, b) => b.requests - a.requests);
-      const headers = ['Signatura', 'Titulo', 'Fondo_Documental', 'Categoria', 'Solicitudes'];
-      const rows = ranked.map((r) => [r.code, r.title, r.fund, r.category, r.requests]);
+      const headers = [
+        'Signatura',
+        'Titulo',
+        'Institucion',
+        'Fondo_Documental',
+        'Categoria',
+        'Solicitudes',
+      ];
+      const rows = ranked.map((r) => [
+        r.code,
+        r.title,
+        r.institution,
+        r.fund,
+        r.category,
+        r.requests,
+      ]);
       const totalHits = ranked.reduce((s, r) => s + r.requests, 0);
       const kpis = [
         { label: 'Signaturas distintas consultadas', value: String(ranked.length) },
@@ -319,12 +530,13 @@ export function AdminReportsTab({
       ];
       const fundMap = new Map<string, number>();
       const catMap = new Map<string, number>();
+      const instMap = new Map<string, number>();
       for (const r of ranked) {
         fundMap.set(r.fund, (fundMap.get(r.fund) ?? 0) + r.requests);
         catMap.set(r.category, (catMap.get(r.category) ?? 0) + r.requests);
+        instMap.set(r.institution, (instMap.get(r.institution) ?? 0) + r.requests);
       }
 
-      const palette = ['#0F2C59', '#B48A3E', '#166534', '#1D4ED8', '#0E7490', '#475569'];
       const fundBars = Array.from(fundMap.entries())
         .sort((a, b) => b[1] - a[1])
         .map(([fund, count], idx) => ({
@@ -348,6 +560,15 @@ export function AdminReportsTab({
         hint: r.category,
         color: idx === 0 ? '#B48A3E' : '#0F2C59',
       }));
+
+      const instBars = Array.from(instMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([instName, count], idx) => ({
+          label: instName,
+          value: count,
+          hint: totalHits > 0 ? `${Math.round((count / totalHits) * 100)}%` : undefined,
+          color: palette[idx % palette.length],
+        }));
 
       const charts: ReportChartSpec[] = [
         {
@@ -387,6 +608,142 @@ export function AdminReportsTab({
         },
       ];
 
+      if (effectiveInstitutions.length !== 1 && instBars.length > 0) {
+        charts.push({
+          id: 'funds-institution-hbar',
+          title: 'Demanda Comparativa por Institución',
+          subtitle: 'Solicitudes acumuladas en las instituciones integradas',
+          kind: 'hbar',
+          unitLabel: 'solicitudes',
+          insight: `Institución con mayor demanda: ${instBars[0].label} (${instBars[0].value} solicitudes).`,
+          data: instBars,
+        });
+      }
+
+      return { generatedAt, headers, rows, kpis, charts };
+    }
+
+    if (reportType === 'inventory') {
+      const headers = [
+        'Registro_ID',
+        'Signatura',
+        'Institucion',
+        'Clase',
+        'Coleccion',
+        'Titulo',
+        'Autores',
+        'Ubicacion_Fisica',
+        'Ejemplares',
+      ];
+      const rows = filteredInventory.map((item) => [
+        item.registroId,
+        item.topographicSignature,
+        normalizeInst(item.institution),
+        item.recordClass,
+        item.collection,
+        item.title,
+        item.authors || 'No especificado',
+        item.location || 'Por asignar',
+        item.copiesCount || 1,
+      ]);
+
+      const totalCopies = filteredInventory.reduce(
+        (sum, item) => sum + (item.copiesCount || 1),
+        0
+      );
+      const distinctLocations = new Set(
+        filteredInventory.map((item) => (item.location || '').trim()).filter(Boolean)
+      );
+      const distinctInsts = new Set(
+        filteredInventory.map((item) => normalizeInst(item.institution))
+      );
+
+      const kpis = [
+        { label: 'Títulos / Registros catalogados', value: String(filteredInventory.length) },
+        { label: 'Total ejemplares físicos', value: String(totalCopies) },
+        { label: 'Instituciones representadas', value: String(distinctInsts.size) },
+        { label: 'Estanterías / Ubicaciones', value: String(distinctLocations.size) },
+      ];
+
+      const instMap = new Map<string, { titles: number; copies: number }>();
+      const classMap = new Map<string, number>();
+      const colMap = new Map<string, number>();
+
+      for (const item of filteredInventory) {
+        const inst = normalizeInst(item.institution);
+        const prevI = instMap.get(inst) ?? { titles: 0, copies: 0 };
+        prevI.titles += 1;
+        prevI.copies += item.copiesCount || 1;
+        instMap.set(inst, prevI);
+
+        const cls = item.recordClass || 'Sin clase';
+        classMap.set(cls, (classMap.get(cls) ?? 0) + 1);
+
+        const col = item.collection || 'Sin colección';
+        colMap.set(col, (colMap.get(col) ?? 0) + 1);
+      }
+
+      const instBars = Array.from(instMap.entries())
+        .sort((a, b) => b[1].titles - a[1].titles)
+        .map(([instName, info], idx) => ({
+          label: instName,
+          value: info.titles,
+          hint: `${info.copies} ej.`,
+          color: palette[idx % palette.length],
+        }));
+
+      const classDonut = Array.from(classMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([cls, count], idx) => ({
+          label: cls,
+          value: count,
+          color: palette[idx % palette.length],
+        }));
+
+      const colBars = Array.from(colMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([col, count], idx) => ({
+          label: col,
+          value: count,
+          color: palette[idx % palette.length],
+        }));
+
+      const charts: ReportChartSpec[] = [
+        {
+          id: 'inventory-institution-hbar',
+          title: 'Distribución del Inventario por Institución',
+          subtitle: 'Cantidad de registros catalogados y ejemplares físicos por sede',
+          kind: 'hbar',
+          unitLabel: 'registros',
+          insight: instBars[0]
+            ? `Mayor acervo en ${instBars[0].label} (${instBars[0].value} registros · ${instBars[0].hint}).`
+            : undefined,
+          data: instBars,
+        },
+        {
+          id: 'inventory-class-donut',
+          title: 'Composición por Clase Documental',
+          subtitle: 'Proporción entre Fondos Documentales, Colecciones y otras clases',
+          kind: 'donut',
+          unitLabel: 'registros',
+          insight: classDonut[0]
+            ? `Clase predominante: ${classDonut[0].label} (${classDonut[0].value} registros).`
+            : undefined,
+          data: classDonut,
+        },
+        {
+          id: 'inventory-collection-vbar',
+          title: 'Registros por Colección / Fondo',
+          subtitle: 'Volumen catalogado en cada colección institucional',
+          kind: 'vbar',
+          unitLabel: 'registros',
+          insight: colBars[0]
+            ? `Colección más nutrida: ${colBars[0].label} (${colBars[0].value} registros).`
+            : undefined,
+          data: colBars,
+        },
+      ];
+
       return { generatedAt, headers, rows, kpis, charts };
     }
 
@@ -415,7 +772,7 @@ export function AdminReportsTab({
       ]);
       const munSet = new Set(filteredUsers.map((u) => u.municipality));
       const kpis = [
-        { label: 'Usuarios registrados', value: String(filteredUsers.length) },
+        { label: 'Usuarios en alcance', value: String(filteredUsers.length) },
         {
           label: 'Historiadores e Investigadores',
           value: String(
@@ -547,7 +904,10 @@ export function AdminReportsTab({
         {
           id: 'users-profile-donut',
           title: 'Segmentación por Perfil Académico',
-          subtitle: 'Composición de usuarios según nivel o línea de investigación',
+          subtitle:
+            effectiveInstitutions.length > 0
+              ? `Investigadores con actividad en: ${institutionsSummaryLabel}`
+              : 'Composición de usuarios según nivel o línea de investigación',
           kind: 'donut',
           unitLabel: 'usuarios',
           insight: profileDonut.some((p) => p.value > 0)
@@ -703,21 +1063,32 @@ export function AdminReportsTab({
       'Cedula',
       'Perfil',
       'Municipio',
+      'Instituciones',
       'Piezas',
       'Signaturas',
     ];
-    const rows = filteredReservations.map((r) => [
-      r.reservationCode,
-      r.date,
-      r.timeSlot,
-      r.status,
-      r.visitorName,
-      r.visitorIdNumber,
-      r.userProfile ?? 'No especificado',
-      r.municipality ?? 'Maracaibo',
-      r.items.length,
-      r.items.map((i) => i.referenceCode).join(' | '),
-    ]);
+    const rows = filteredReservations.map((r) => {
+      const itemsInScope = scopeItems(r.items);
+      return [
+        r.reservationCode,
+        r.date,
+        r.timeSlot,
+        r.status,
+        r.visitorName,
+        r.visitorIdNumber,
+        r.userProfile ?? 'No especificado',
+        r.municipality ?? 'Maracaibo',
+        Array.from(
+          new Set(itemsInScope.map((i) => normalizeInst(i.institution)))
+        ).join(' | '),
+        itemsInScope.length,
+        itemsInScope.map((i) => i.referenceCode).join(' | '),
+      ];
+    });
+    const totalRequestedItems = filteredReservations.reduce(
+      (sum, r) => sum + scopeItems(r.items).length,
+      0
+    );
     const kpis = [
       { label: 'Turnos en período', value: String(filteredReservations.length) },
       {
@@ -728,9 +1099,7 @@ export function AdminReportsTab({
       },
       {
         label: 'Piezas solicitadas',
-        value: String(
-          filteredReservations.reduce((sum, r) => sum + r.items.length, 0)
-        ),
+        value: String(totalRequestedItems),
       },
       {
         label: 'Préstamos registrados',
@@ -767,11 +1136,24 @@ export function AdminReportsTab({
 
     const slotMap = new Map<string, number>();
     const profileMap = new Map<string, number>();
+    const instRequestsMap = new Map<string, { turns: number; pieces: number }>();
+
     for (const r of filteredReservations) {
       const slot = r.timeSlot || 'Sin horario';
       slotMap.set(slot, (slotMap.get(slot) ?? 0) + 1);
       const prof = r.userProfile ?? 'No especificado';
       profileMap.set(prof, (profileMap.get(prof) ?? 0) + 1);
+
+      const itemsInScope = scopeItems(r.items);
+      const instsInTurn = new Set(itemsInScope.map((it) => normalizeInst(it.institution)));
+      for (const instName of instsInTurn) {
+        const prev = instRequestsMap.get(instName) ?? { turns: 0, pieces: 0 };
+        prev.turns += 1;
+        prev.pieces += itemsInScope.filter(
+          (it) => normalizeInst(it.institution) === instName
+        ).length;
+        instRequestsMap.set(instName, prev);
+      }
     }
 
     const slotBars = Array.from(slotMap.entries())
@@ -783,7 +1165,6 @@ export function AdminReportsTab({
       }));
 
     const peakSlot = [...slotBars].sort((a, b) => b.value - a.value)[0];
-    const profilePalette = ['#0F2C59', '#B48A3E', '#1D4ED8', '#166534', '#0E7490', '#475569'];
     const profileBars = Array.from(profileMap.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([profile, count], idx) => ({
@@ -793,7 +1174,16 @@ export function AdminReportsTab({
           filteredReservations.length > 0
             ? `${Math.round((count / filteredReservations.length) * 100)}%`
             : undefined,
-        color: profilePalette[idx % profilePalette.length],
+        color: palette[idx % palette.length],
+      }));
+
+    const instBars = Array.from(instRequestsMap.entries())
+      .sort((a, b) => b[1].pieces - a[1].pieces)
+      .map(([instName, info], idx) => ({
+        label: instName,
+        value: info.pieces,
+        hint: `${info.turns} turnos`,
+        color: palette[idx % palette.length],
       }));
 
     const completedOrActive = filteredReservations.filter(
@@ -841,10 +1231,34 @@ export function AdminReportsTab({
       },
     ];
 
+    if (effectiveInstitutions.length !== 1 && instBars.length > 0) {
+      charts.push({
+        id: 'general-institution-hbar',
+        title: 'Piezas Solicitadas por Institución',
+        subtitle: 'Consolidado comparativo multi-institucional de consultas',
+        kind: 'hbar',
+        unitLabel: 'piezas',
+        insight: `Institución con mayor demanda: ${instBars[0].label} (${instBars[0].value} piezas · ${instBars[0].hint}).`,
+        data: instBars,
+      });
+    }
+
     return { generatedAt, headers, rows, kpis, charts };
-  }, [reportType, filteredReservations, filteredLoans, filteredUsers, blogPosts]);
+  }, [
+    reportType,
+    filteredReservations,
+    filteredLoans,
+    filteredInventory,
+    filteredUsers,
+    blogPosts,
+    effectiveInstitutions,
+    effectiveInstitutionSet,
+    matchesSelectedInstitution,
+    institutionsSummaryLabel,
+  ]);
 
   const handleDownloadCsv = () => {
+    if (!canExportDelete) return;
     const csvLines = [
       reportPayload.headers.join(','),
       ...reportPayload.rows.map((row) => row.map(escapeCsvCell).join(',')),
@@ -857,11 +1271,19 @@ export function AdminReportsTab({
   };
 
   const handleDownloadJson = () => {
+    if (!canExportDelete) return;
     const doc = {
       institution: systemConfig.institutionName,
       reportType,
       title: reportTitle,
-      filters: { dateFrom: dateFrom || null, dateTo: dateTo || null, statusFilter, profileFilter },
+      filters: {
+        dateFrom: dateFrom || null,
+        dateTo: dateTo || null,
+        statusFilter,
+        profileFilter,
+        institutions:
+          effectiveInstitutions.length === 0 ? 'Todas' : effectiveInstitutions,
+      },
       generatedAt: reportPayload.generatedAt,
       kpis: includeKpis ? reportPayload.kpis : undefined,
       summaryTables:
@@ -880,11 +1302,17 @@ export function AdminReportsTab({
   };
 
   const handleOpenPdfPreview = () => {
+    if (!canExportDelete) return;
     const activeReportMeta = REPORT_TYPES.find((t) => t.id === reportType);
     const filterParts: string[] = [];
     if (dateFrom || dateTo) {
       filterParts.push(`Período: ${dateFrom || 'Inicio'} a ${dateTo || 'Actual'}`);
     }
+    filterParts.push(
+      `Instituciones (${
+        effectiveInstitutions.length === 0 ? 'Todas' : effectiveInstitutions.length
+      }): ${institutionsSummaryLabel}`
+    );
     if (statusFilter !== 'Todos') {
       filterParts.push(`Estado: ${statusFilter}`);
     }
@@ -898,8 +1326,7 @@ export function AdminReportsTab({
       reportTypeLabel: activeReportMeta?.label ?? reportTitle,
       reportType,
       generatedAt: reportPayload.generatedAt,
-      filtersSummary:
-        filterParts.length > 0 ? filterParts.join(' · ') : 'Sin filtros adicionales',
+      filtersSummary: filterParts.join(' · '),
       includeKpis,
       kpis: reportPayload.kpis,
       includeCharts,
@@ -950,7 +1377,7 @@ export function AdminReportsTab({
                   : 'bg-[#F1F5F9] text-[#0F2C59]'
               }`}
             >
-              {inventory.length}
+              {filteredInventory.length}
             </span>
           </button>
         </div>
@@ -958,7 +1385,7 @@ export function AdminReportsTab({
         <p className="text-xs text-[#4A5568]">
           {activeSection === 'qr'
             ? 'Planillas imprimibles para rotular libros, auditar estanterías y agilizar Préstamos en Sala'
-            : 'Reportes estadísticos, históricos y demográficos exportables en CSV, JSON y PDF'}
+            : 'Reportes estadísticos, de inventario y demográficos para 1, varias o todas las instituciones'}
         </p>
       </div>
 
@@ -966,6 +1393,9 @@ export function AdminReportsTab({
         <AdminQrReportPanel
           inventory={inventory}
           systemConfig={systemConfig}
+          currentUserInstitution={currentUserInstitution}
+          hasGlobalInstitutionAccess={hasGlobalInstitutionAccess}
+          canExportDelete={canExportDelete}
           onOpenPdfPreview={(pdf, title) => {
             setPreviewPdfTitle(title);
             setPreviewPdf(pdf);
@@ -975,392 +1405,419 @@ export function AdminReportsTab({
         <>
           {/* Report Configurator */}
           <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5 print:hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
-          <div>
-            <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
-              Generador Configurable de Informes de Gestión
-            </h2>
-            <p className="mt-1 text-xs sm:text-sm text-[#4A5568]">
-              Seleccione el tipo de reporte archivístico o bibliotecológico, defina rango de fechas y descargue en CSV, JSON o versión imprimible PDF.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleDownloadCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Descargar CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadJson}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <FileCode2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Descargar JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenPdfPreview}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Printer className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-              <span>Imprimir / PDF</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-              Tipo de informe institucional
-            </label>
-            <select
-              value={reportType}
-              onChange={(e) => {
-                const nextType = e.target.value as ReportType;
-                setReportType(nextType);
-                const found = REPORT_TYPES.find((t) => t.id === nextType);
-                if (found) setReportTitle(found.label);
-              }}
-              className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-            >
-              {REPORT_TYPES.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-              Fecha desde
-            </label>
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-              Fecha hasta
-            </label>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-            />
-          </div>
-
-          <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-              Título del encabezado del informe
-            </label>
-            <input
-              type="text"
-              value={reportTitle}
-              onChange={(e) => setReportTitle(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-              Filtrar estado de reserva
-            </label>
-            <select
-              value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as 'Todos' | ReservationStatus)
-              }
-              className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-            >
-              <option value="Todos">Todos</option>
-              <option value="Pendiente">Pendiente</option>
-              <option value="Confirmada">Confirmada</option>
-              <option value="En sala">En sala</option>
-              <option value="Completada">Completada</option>
-              <option value="Cancelada">Cancelada</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-              Filtrar perfil de usuario
-            </label>
-            <select
-              value={profileFilter}
-              onChange={(e) =>
-                setProfileFilter(e.target.value as 'Todos' | UserProfileType)
-              }
-              className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-            >
-              <option value="Todos">Todos</option>
-              <option value="Historiador">Historiador</option>
-              <option value="Investigador">Investigador</option>
-              <option value="Estudiante universitario">Estudiante universitario</option>
-              <option value="Estudiante de secundaria">Estudiante de secundaria</option>
-              <option value="Estudiante de primaria">Estudiante de primaria</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-6 pt-2 text-xs sm:text-sm">
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeKpis}
-              onChange={(e) => setIncludeKpis(e.target.checked)}
-              className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
-            />
-            <span>Incluir resumen de indicadores (KPIs)</span>
-          </label>
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeCharts}
-              onChange={(e) => setIncludeCharts(e.target.checked)}
-              className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
-            />
-            <span>Incluir gráficos analíticos</span>
-          </label>
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeTable}
-              onChange={(e) => setIncludeTable(e.target.checked)}
-              className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
-            />
-            <span>Incluir tabla de registros detallados</span>
-          </label>
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
-            Nota de cierre / pie institucional
-          </label>
-          <input
-            type="text"
-            value={signerNote}
-            onChange={(e) => setSignerNote(e.target.value)}
-            className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-          />
-        </div>
-      </div>
-
-      {/* Live Preview Sheet */}
-      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 sm:p-8 space-y-6">
-        <div className="pb-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
-              {systemConfig.institutionName} · Reporte Oficial
-            </p>
-            <h3 className="mt-1 font-serif text-2xl font-semibold text-[#1A1A1A]">
-              {reportTitle}
-            </h3>
-            <p className="mt-1 text-xs text-[#4A5568] font-mono tabular-nums">
-              Generado: {reportPayload.generatedAt.slice(0, 16).replace('T', ' ')} UTC ·
-              Registros: {reportPayload.rows.length}
-            </p>
-          </div>
-          <div className="text-xs text-[#4A5568] sm:text-right print:hidden">
-            <span className="inline-flex items-center gap-1.5 text-[#0F2C59] font-medium">
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Vista previa en tiempo real</span>
-            </span>
-          </div>
-        </div>
-
-        {includeKpis && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {reportPayload.kpis.map((kpi) => (
-              <div
-                key={kpi.label}
-                className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4"
-              >
-                <p className="text-xs text-[#4A5568]">{kpi.label}</p>
-                <p className="mt-1 font-mono text-xl font-semibold text-[#0F2C59] tabular-nums">
-                  {kpi.value}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
+                  Generador Configurable de Informes de Gestión
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-[#4A5568]">
+                  Seleccione el tipo de reporte, integre datos de una, varias o todas las instituciones autorizadas y descargue en CSV, JSON o PDF.
                 </p>
               </div>
-            ))}
-          </div>
-        )}
 
-        {includeCharts && (
-          <ReportChartsSection charts={reportPayload.charts} />
-        )}
-
-        {includeCharts &&
-          reportPayload.supplementaryTables &&
-          reportPayload.supplementaryTables.map((summaryTable) => (
-            <div
-              key={summaryTable.id}
-              className="border border-[#E2E8F0] rounded-md overflow-hidden"
-            >
-              <div className="px-4 py-3 bg-[#F9F9F7] border-b border-[#E2E8F0] space-y-1.5">
-                <h4 className="font-serif text-base font-semibold text-[#0F2C59]">
-                  {summaryTable.title}
-                </h4>
-                {summaryTable.subtitle && (
-                  <p className="text-xs text-[#4A5568]">
-                    {summaryTable.subtitle}
-                  </p>
-                )}
-                {summaryTable.legend && summaryTable.legend.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-4 pt-1">
-                    {summaryTable.legend.map((entry) => (
-                      <span
-                        key={entry.label}
-                        className="inline-flex items-center gap-1.5 text-[11px] text-[#4A5568]"
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-xs shrink-0"
-                          style={{ backgroundColor: entry.color }}
-                          aria-hidden="true"
-                        />
-                        <span>{entry.label}</span>
-                      </span>
-                    ))}
-                  </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {canExportDelete ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadCsv}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Descargar CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadJson}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Descargar JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenPdfPreview}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Imprimir / PDF</span>
+                    </button>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-[#4A5568] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md">
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Descarga y exportación restringida por rol</span>
+                  </span>
                 )}
               </div>
-              <div className="overflow-x-auto">
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                  Tipo de informe institucional
+                </label>
+                <select
+                  value={reportType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as ReportType;
+                    setReportType(nextType);
+                    const found = REPORT_TYPES.find((t) => t.id === nextType);
+                    if (found) setReportTitle(found.label);
+                  }}
+                  className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                >
+                  {REPORT_TYPES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                  Fecha desde
+                </label>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                  Fecha hasta
+                </label>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                  Título del encabezado del informe
+                </label>
+                <input
+                  type="text"
+                  value={reportTitle}
+                  onChange={(e) => setReportTitle(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                  Filtrar estado de reserva
+                </label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as 'Todos' | ReservationStatus)
+                  }
+                  className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                >
+                  <option value="Todos">Todos</option>
+                  <option value="Pendiente">Pendiente</option>
+                  <option value="Confirmada">Confirmada</option>
+                  <option value="En sala">En sala</option>
+                  <option value="Completada">Completada</option>
+                  <option value="Cancelada">Cancelada</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                  Filtrar perfil de usuario
+                </label>
+                <select
+                  value={profileFilter}
+                  onChange={(e) =>
+                    setProfileFilter(e.target.value as 'Todos' | UserProfileType)
+                  }
+                  className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                >
+                  <option value="Todos">Todos</option>
+                  <option value="Historiador">Historiador</option>
+                  <option value="Investigador">Investigador</option>
+                  <option value="Estudiante universitario">Estudiante universitario</option>
+                  <option value="Estudiante de secundaria">Estudiante de secundaria</option>
+                  <option value="Estudiante de primaria">Estudiante de primaria</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-2 lg:col-span-4">
+                <InstitutionMultiSelect
+                  id="reports-institution-multi-select"
+                  label="Instituciones incluidas en el informe"
+                  helperText="Seleccione 1, varias o todas las instituciones"
+                  options={institutionOptions}
+                  selectedInstitutions={selectedInstitutions}
+                  onChange={setSelectedInstitutions}
+                  hasGlobalAccess={hasGlobalInstitutionAccess}
+                  lockedInstitution={lockedInstitution}
+                  allLabel="Todas las instituciones"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-6 pt-2 text-xs sm:text-sm">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeKpis}
+                  onChange={(e) => setIncludeKpis(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                />
+                <span>Incluir resumen de indicadores (KPIs)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeCharts}
+                  onChange={(e) => setIncludeCharts(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                />
+                <span>Incluir gráficos analíticos</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeTable}
+                  onChange={(e) => setIncludeTable(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                />
+                <span>Incluir tabla de registros detallados</span>
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
+                Nota de cierre / pie institucional
+              </label>
+              <input
+                type="text"
+                value={signerNote}
+                onChange={(e) => setSignerNote(e.target.value)}
+                className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+              />
+            </div>
+          </div>
+
+          {/* Live Preview Sheet */}
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 sm:p-8 space-y-6">
+            <div className="pb-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                  {systemConfig.institutionName} · Reporte Oficial
+                </p>
+                <h3 className="mt-1 font-serif text-2xl font-semibold text-[#1A1A1A]">
+                  {reportTitle}
+                </h3>
+                <p className="mt-1 text-xs text-[#4A5568]">
+                  Alcance: <strong className="text-[#0F2C59]">{institutionsSummaryLabel}</strong>
+                </p>
+                <p className="mt-0.5 text-xs text-[#4A5568] font-mono tabular-nums">
+                  Generado: {reportPayload.generatedAt.slice(0, 16).replace('T', ' ')} UTC ·
+                  Registros: {reportPayload.rows.length}
+                </p>
+              </div>
+              <div className="text-xs text-[#4A5568] sm:text-right print:hidden">
+                <span className="inline-flex items-center gap-1.5 text-[#0F2C59] font-medium">
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Vista previa en tiempo real</span>
+                </span>
+              </div>
+            </div>
+
+            {includeKpis && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {reportPayload.kpis.map((kpi) => (
+                  <div
+                    key={kpi.label}
+                    className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4"
+                  >
+                    <p className="text-xs text-[#4A5568]">{kpi.label}</p>
+                    <p className="mt-1 font-mono text-xl font-semibold text-[#0F2C59] tabular-nums">
+                      {kpi.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {includeCharts && <ReportChartsSection charts={reportPayload.charts} />}
+
+            {includeCharts &&
+              reportPayload.supplementaryTables &&
+              reportPayload.supplementaryTables.map((summaryTable) => (
+                <div
+                  key={summaryTable.id}
+                  className="border border-[#E2E8F0] rounded-md overflow-hidden"
+                >
+                  <div className="px-4 py-3 bg-[#F9F9F7] border-b border-[#E2E8F0] space-y-1.5">
+                    <h4 className="font-serif text-base font-semibold text-[#0F2C59]">
+                      {summaryTable.title}
+                    </h4>
+                    {summaryTable.subtitle && (
+                      <p className="text-xs text-[#4A5568]">{summaryTable.subtitle}</p>
+                    )}
+                    {summaryTable.legend && summaryTable.legend.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-4 pt-1">
+                        {summaryTable.legend.map((entry) => (
+                          <span
+                            key={entry.label}
+                            className="inline-flex items-center gap-1.5 text-[11px] text-[#4A5568]"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-xs shrink-0"
+                              style={{ backgroundColor: entry.color }}
+                              aria-hidden="true"
+                            />
+                            <span>{entry.label}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-[#0F2C59] text-[11px] font-semibold uppercase tracking-wider text-white">
+                          {summaryTable.headers.map((col) => (
+                            <th key={col} className="py-2.5 px-3 whitespace-nowrap">
+                              {col}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0] text-xs">
+                        {summaryTable.rows.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={summaryTable.headers.length}
+                              className="py-6 text-center text-[#4A5568]"
+                            >
+                              Sin datos disponibles para el criterio seleccionado.
+                            </td>
+                          </tr>
+                        ) : (
+                          summaryTable.rows.map((row, idx) => {
+                            const meta = summaryTable.rowMeta?.[idx];
+                            const isGroup = Boolean(meta?.isGroupHeader);
+                            return (
+                              <tr
+                                key={idx}
+                                className={
+                                  isGroup
+                                    ? 'bg-[#EFF6FF]/75 hover:bg-[#EFF6FF]'
+                                    : 'bg-white hover:bg-[#F9F9F7]'
+                                }
+                              >
+                                {row.map((cell, cIdx) => {
+                                  if (cIdx === summaryTable.barColumnIndex && meta) {
+                                    const pctWidth = Math.max(
+                                      0,
+                                      Math.min(100, Math.round((meta.barRatio ?? 0) * 100))
+                                    );
+                                    return (
+                                      <td key={cIdx} className="py-2 px-3 min-w-[160px]">
+                                        <div className="h-2.5 w-full bg-[#E2E8F0] rounded overflow-hidden">
+                                          <div
+                                            className="h-full rounded transition-all duration-300"
+                                            style={{
+                                              width: `${
+                                                pctWidth > 0 ? Math.max(4, pctWidth) : 0
+                                              }%`,
+                                              backgroundColor: meta.barColor || '#0F2C59',
+                                            }}
+                                          />
+                                        </div>
+                                      </td>
+                                    );
+                                  }
+
+                                  return (
+                                    <td
+                                      key={cIdx}
+                                      className={`py-2 px-3 ${
+                                        cIdx === 0
+                                          ? isGroup
+                                            ? 'font-semibold text-[#0F2C59] whitespace-nowrap'
+                                            : 'pl-6 text-[#1A1A1A] whitespace-nowrap'
+                                          : cIdx === 2 || cIdx === 3
+                                            ? `font-mono tabular-nums whitespace-nowrap ${
+                                                isGroup
+                                                  ? 'font-semibold text-[#0F2C59]'
+                                                  : 'text-[#1A1A1A]'
+                                              }`
+                                            : 'text-[#4A5568]'
+                                      }`}
+                                    >
+                                      {String(cell)}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+
+            {includeTable && (
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-md">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="bg-[#0F2C59] text-[11px] font-semibold uppercase tracking-wider text-white">
-                      {summaryTable.headers.map((col) => (
+                    <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                      {reportPayload.headers.map((col) => (
                         <th key={col} className="py-2.5 px-3 whitespace-nowrap">
-                          {col}
+                          {col.replace(/_/g, ' ')}
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0] text-xs">
-                    {summaryTable.rows.length === 0 ? (
+                    {reportPayload.rows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={summaryTable.headers.length}
-                          className="py-6 text-center text-[#4A5568]"
+                          colSpan={reportPayload.headers.length}
+                          className="py-8 text-center text-[#4A5568]"
                         >
-                          Sin datos disponibles para el criterio seleccionado.
+                          Sin registros para el criterio seleccionado.
                         </td>
                       </tr>
                     ) : (
-                      summaryTable.rows.map((row, idx) => {
-                        const meta = summaryTable.rowMeta?.[idx];
-                        const isGroup = Boolean(meta?.isGroupHeader);
-                        return (
-                          <tr
-                            key={idx}
-                            className={
-                              isGroup
-                                ? 'bg-[#EFF6FF]/75 hover:bg-[#EFF6FF]'
-                                : 'bg-white hover:bg-[#F9F9F7]'
-                            }
-                          >
-                            {row.map((cell, cIdx) => {
-                              if (cIdx === summaryTable.barColumnIndex && meta) {
-                                const pctWidth = Math.max(
-                                  0,
-                                  Math.min(100, Math.round((meta.barRatio ?? 0) * 100))
-                                );
-                                return (
-                                  <td key={cIdx} className="py-2 px-3 min-w-[160px]">
-                                    <div className="h-2.5 w-full bg-[#E2E8F0] rounded overflow-hidden">
-                                      <div
-                                        className="h-full rounded transition-all duration-300"
-                                        style={{
-                                          width: `${pctWidth > 0 ? Math.max(4, pctWidth) : 0}%`,
-                                          backgroundColor: meta.barColor || '#0F2C59',
-                                        }}
-                                      />
-                                    </div>
-                                  </td>
-                                );
-                              }
-
-                              return (
-                                <td
-                                  key={cIdx}
-                                  className={`py-2 px-3 ${
-                                    cIdx === 0
-                                      ? isGroup
-                                        ? 'font-semibold text-[#0F2C59] whitespace-nowrap'
-                                        : 'pl-6 text-[#1A1A1A] whitespace-nowrap'
-                                      : cIdx === 2 || cIdx === 3
-                                        ? `font-mono tabular-nums whitespace-nowrap ${
-                                            isGroup
-                                              ? 'font-semibold text-[#0F2C59]'
-                                              : 'text-[#1A1A1A]'
-                                          }`
-                                        : 'text-[#4A5568]'
-                                  }`}
-                                >
-                                  {String(cell)}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        );
-                      })
+                      reportPayload.rows.map((row, idx) => (
+                        <tr key={idx} className="hover:bg-[#F9F9F7]">
+                          {row.map((cell, cIdx) => (
+                            <td
+                              key={cIdx}
+                              className="py-2 px-3 text-[#1A1A1A] max-w-xs truncate"
+                            >
+                              {String(cell)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
               </div>
-            </div>
-          ))}
+            )}
 
-        {includeTable && (
-          <div className="overflow-x-auto border border-[#E2E8F0] rounded-md">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
-                  {reportPayload.headers.map((col) => (
-                    <th key={col} className="py-2.5 px-3 whitespace-nowrap">
-                      {col.replace(/_/g, ' ')}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0] text-xs">
-                {reportPayload.rows.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={reportPayload.headers.length}
-                      className="py-8 text-center text-[#4A5568]"
-                    >
-                      Sin registros para el criterio seleccionado.
-                    </td>
-                  </tr>
-                ) : (
-                  reportPayload.rows.map((row, idx) => (
-                    <tr key={idx} className="hover:bg-[#F9F9F7]">
-                      {row.map((cell, cIdx) => (
-                        <td key={cIdx} className="py-2 px-3 text-[#1A1A1A] max-w-xs truncate">
-                          {String(cell)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+            <p className="pt-4 border-t border-[#E2E8F0] text-xs text-[#4A5568]">
+              {signerNote}
+            </p>
           </div>
-        )}
-
-        <p className="pt-4 border-t border-[#E2E8F0] text-xs text-[#4A5568]">
-          {signerNote}
-        </p>
-      </div>
         </>
       )}
 

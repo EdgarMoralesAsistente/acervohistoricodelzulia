@@ -28,11 +28,15 @@ import {
   type QrLabelPrintEntry,
 } from '../../utils/qrLabelsPdf';
 import type { GeneratedReportPdf } from '../../utils/reportPdf';
+import { InstitutionMultiSelect } from './InstitutionMultiSelect';
 import { QrScannerBox } from './QrScannerBox';
 
 interface AdminQrReportPanelProps {
   inventory: InventoryRecord[];
   systemConfig: SystemGeneralConfig;
+  currentUserInstitution?: string;
+  hasGlobalInstitutionAccess?: boolean;
+  canExportDelete?: boolean;
   onOpenPdfPreview: (pdf: GeneratedReportPdf, title: string) => void;
 }
 
@@ -73,6 +77,9 @@ const UNASSIGNED_LOCATION_KEY = '__UNASSIGNED__';
 export function AdminQrReportPanel({
   inventory,
   systemConfig,
+  currentUserInstitution = 'Acervo Histórico',
+  hasGlobalInstitutionAccess = true,
+  canExportDelete = true,
   onOpenPdfPreview,
 }: AdminQrReportPanelProps) {
   const [selectionMode, setSelectionMode] = useState<QrSelectionMode>('location');
@@ -81,6 +88,7 @@ export function AdminQrReportPanel({
   const [locationOptionSearch, setLocationOptionSearch] = useState<string>('');
   const locationPickerRef = useRef<HTMLDivElement | null>(null);
   const [classFilter, setClassFilter] = useState<'Todas' | InventoryClassType>('Todas');
+  const [selectedInstitutions, setSelectedInstitutions] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
   const [singleSearch, setSingleSearch] = useState<string>('');
@@ -101,12 +109,59 @@ export function AdminQrReportPanel({
   const [auditLogs, setAuditLogs] = useState<AuditScanLog[]>([]);
   const [auditNotice, setAuditNotice] = useState<string>('');
 
+  const lockedInstitution = useMemo(() => {
+    if (hasGlobalInstitutionAccess) return '';
+    return currentUserInstitution && currentUserInstitution !== 'Todas las instituciones'
+      ? currentUserInstitution
+      : 'Acervo Histórico';
+  }, [hasGlobalInstitutionAccess, currentUserInstitution]);
+
+  const effectiveInstitutions = useMemo(() => {
+    if (!hasGlobalInstitutionAccess && lockedInstitution) {
+      return [lockedInstitution];
+    }
+    return selectedInstitutions;
+  }, [hasGlobalInstitutionAccess, lockedInstitution, selectedInstitutions]);
+
+  const effectiveInstitutionSet = useMemo(
+    () => new Set(effectiveInstitutions.map((i) => i.trim().toLowerCase())),
+    [effectiveInstitutions]
+  );
+
+  const qrInstitutionOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    const configured =
+      systemConfig.inventoryInstitutions && systemConfig.inventoryInstitutions.length > 0
+        ? systemConfig.inventoryInstitutions
+        : ['Acervo Histórico', 'Casa de la Capitulación', 'Museo Histórico Rafael Urdaneta'];
+    for (const inst of configured) {
+      if (inst && inst !== 'Todas las instituciones') {
+        counts.set(inst, 0);
+      }
+    }
+    for (const item of inventory) {
+      const inst = (item.institution || '').trim() || 'Acervo Histórico';
+      counts.set(inst, (counts.get(inst) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }, [systemConfig.inventoryInstitutions, inventory]);
+
+  const institutionScopedInventory = useMemo(() => {
+    if (effectiveInstitutionSet.size === 0) return inventory;
+    return inventory.filter((item) => {
+      const inst = ((item.institution || '').trim() || 'Acervo Histórico').toLowerCase();
+      return effectiveInstitutionSet.has(inst);
+    });
+  }, [inventory, effectiveInstitutionSet]);
+
   // Extract distinct physical shelf values strictly from Inventario "ubicación" (location) field
   const locationOptions = useMemo(() => {
     const counts = new Map<string, number>();
     let unassignedCount = 0;
 
-    for (const item of inventory) {
+    for (const item of institutionScopedInventory) {
       const loc = (item.location || '').trim();
       if (!loc) {
         unassignedCount += 1;
@@ -122,7 +177,7 @@ export function AdminQrReportPanel({
       );
 
     return { sorted, unassignedCount };
-  }, [inventory]);
+  }, [institutionScopedInventory]);
 
   // Prune any selected shelf if inventory updates and a shelf no longer exists
   useEffect(() => {
@@ -173,6 +228,18 @@ export function AdminQrReportPanel({
     }
   }, [inventory, singleRecordId]);
 
+  const qrClassOptions = useMemo(() => {
+    const unique = new Set<string>(
+      systemConfig.inventoryClasses && systemConfig.inventoryClasses.length > 0
+        ? systemConfig.inventoryClasses
+        : ['Colección', 'Fondo Documental']
+    );
+    for (const item of inventory) {
+      if (item.recordClass.trim()) unique.add(item.recordClass.trim());
+    }
+    return Array.from(unique);
+  }, [systemConfig.inventoryClasses, inventory]);
+
   const filteredLocationChoices = useMemo(() => {
     const q = locationOptionSearch.trim().toLowerCase();
     if (!q) return locationOptions.sorted;
@@ -187,7 +254,7 @@ export function AdminQrReportPanel({
   );
 
   const selectedLocationsRecordCount = useMemo(() => {
-    if (selectedLocations.length === 0) return inventory.length;
+    if (selectedLocations.length === 0) return institutionScopedInventory.length;
     let total = 0;
     for (const opt of locationOptions.sorted) {
       if (selectedLocationsSet.has(opt.location)) {
@@ -198,11 +265,11 @@ export function AdminQrReportPanel({
       total += locationOptions.unassignedCount;
     }
     return total;
-  }, [inventory.length, locationOptions, selectedLocations.length, selectedLocationsSet]);
+  }, [institutionScopedInventory.length, locationOptions, selectedLocations.length, selectedLocationsSet]);
 
   const locationMatchedRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return inventory
+    return institutionScopedInventory
       .filter((item) => {
         const loc = (item.location || '').trim();
         if (selectedLocationsSet.size > 0) {
@@ -221,6 +288,7 @@ export function AdminQrReportPanel({
           item.topographicSignature,
           item.title,
           item.authors,
+          item.institution,
           item.collection,
           item.location,
         ]
@@ -233,28 +301,32 @@ export function AdminQrReportPanel({
         if (locCmp !== 0) return locCmp;
         return a.topographicSignature.localeCompare(b.topographicSignature, 'es');
       });
-  }, [inventory, selectedLocationsSet, classFilter, searchQuery]);
+  }, [institutionScopedInventory, selectedLocationsSet, classFilter, searchQuery]);
 
   const singleFilteredList = useMemo(() => {
     const q = singleSearch.trim().toLowerCase();
-    if (!q) return inventory;
-    return inventory.filter((item) =>
+    if (!q) return institutionScopedInventory;
+    return institutionScopedInventory.filter((item) =>
       [
         item.registroId,
         item.topographicSignature,
         item.title,
         item.authors,
+        item.institution,
         item.location,
       ]
         .join(' ')
         .toLowerCase()
         .includes(q)
     );
-  }, [inventory, singleSearch]);
+  }, [institutionScopedInventory, singleSearch]);
 
   const selectedSingleRecord = useMemo(
-    () => inventory.find((i) => i.id === singleRecordId) ?? singleFilteredList[0] ?? null,
-    [inventory, singleRecordId, singleFilteredList]
+    () =>
+      institutionScopedInventory.find((i) => i.id === singleRecordId) ??
+      singleFilteredList[0] ??
+      null,
+    [institutionScopedInventory, singleRecordId, singleFilteredList]
   );
 
   // Build final list of print entries
@@ -420,6 +492,7 @@ export function AdminQrReportPanel({
       'Signatura_Topografica',
       'Titulo',
       'Autores',
+      'Institucion',
       'Clase',
       'Coleccion',
       'Ubicacion',
@@ -432,6 +505,7 @@ export function AdminQrReportPanel({
         record.topographicSignature,
         record.title,
         record.authors,
+        record.institution || 'Acervo Histórico',
         record.recordClass,
         record.collection,
         record.location || 'Por asignar',
@@ -573,37 +647,41 @@ export function AdminQrReportPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={printEntries.length === 0}
-              onClick={handleExportLabelsCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Exportar CSV</span>
-            </button>
-            <button
-              type="button"
-              disabled={printEntries.length === 0}
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Imprimir directo</span>
-            </button>
-            <button
-              type="button"
-              disabled={printEntries.length === 0 || generatingPdf}
-              onClick={() => void handleGeneratePdf()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <QrCode className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-              <span>
-                {generatingPdf
-                  ? 'Generando PDF...'
-                  : `Generar PDF de Etiquetas (${expandedPreviewLabels.length})`}
-              </span>
-            </button>
+            {canExportDelete && (
+              <>
+                <button
+                  type="button"
+                  disabled={printEntries.length === 0}
+                  onClick={handleExportLabelsCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Exportar CSV</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={printEntries.length === 0}
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Imprimir directo</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={printEntries.length === 0 || generatingPdf}
+                  onClick={() => void handleGeneratePdf()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                  <span>
+                    {generatingPdf
+                      ? 'Generando PDF...'
+                      : `Generar PDF de Etiquetas (${expandedPreviewLabels.length})`}
+                  </span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -689,7 +767,7 @@ export function AdminQrReportPanel({
         {selectionMode === 'location' && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <div className="md:col-span-5" ref={locationPickerRef}>
+              <div className="md:col-span-4" ref={locationPickerRef}>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label
                     htmlFor="qr-location-select"
@@ -698,7 +776,7 @@ export function AdminQrReportPanel({
                     Ubicación Física / Estantería *
                   </label>
                   <span className="text-[11px] text-[#4A5568]">
-                    Origen: Inventario (ubicación) · 1 o varios estantes
+                    Origen: Inventario · 1 o varios estantes
                   </span>
                 </div>
 
@@ -712,7 +790,7 @@ export function AdminQrReportPanel({
                   >
                     <span className="truncate">
                       {selectedLocations.length === 0
-                        ? `Todas las ubicaciones (${inventory.length} registros · ${locationOptions.sorted.length} estantes)`
+                        ? `Todas las ubicaciones (${institutionScopedInventory.length} reg. · ${locationOptions.sorted.length} est.)`
                         : selectedLocations.length === 1
                           ? `${
                               selectedLocations[0] === UNASSIGNED_LOCATION_KEY
@@ -793,7 +871,7 @@ export function AdminQrReportPanel({
                         >
                           <span>Todas las ubicaciones de Inventario</span>
                           <span className="font-mono text-[11px] text-[#4A5568] tabular-nums">
-                            {inventory.length}
+                            {institutionScopedInventory.length}
                           </span>
                         </button>
 
@@ -944,11 +1022,25 @@ export function AdminQrReportPanel({
               </div>
 
               <div className="md:col-span-3">
+                <InstitutionMultiSelect
+                  id="qr-institution-filter"
+                  label="Institución(es)"
+                  helperText="1, varias o todas"
+                  options={qrInstitutionOptions}
+                  selectedInstitutions={selectedInstitutions}
+                  onChange={setSelectedInstitutions}
+                  hasGlobalAccess={hasGlobalInstitutionAccess}
+                  lockedInstitution={lockedInstitution}
+                  allLabel="Todas las instituciones"
+                />
+              </div>
+
+              <div className="md:col-span-2">
                 <label
                   htmlFor="qr-class-filter"
                   className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
                 >
-                  Clase de registro
+                  Clase
                 </label>
                 <select
                   id="qr-class-filter"
@@ -956,15 +1048,18 @@ export function AdminQrReportPanel({
                   onChange={(e) =>
                     setClassFilter(e.target.value as 'Todas' | InventoryClassType)
                   }
-                  className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                  className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                 >
-                  <option value="Todas">Todas las clases</option>
-                  <option value="Colección">Colección (Libros / Hemeroteca)</option>
-                  <option value="Fondo Documental">Fondo Documental</option>
+                  <option value="Todas">Todas</option>
+                  {qrClassOptions.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
                 </select>
               </div>
 
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
                 <label
                   htmlFor="qr-batch-search"
                   className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
@@ -981,7 +1076,7 @@ export function AdminQrReportPanel({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Ej. INV-2026, AHEZ-BTZ, Estante..."
+                    placeholder="Ej. INV-2026, AHEZ-BTZ..."
                     className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                   />
                 </div>
@@ -1059,6 +1154,9 @@ export function AdminQrReportPanel({
                               Auditado
                             </span>
                           )}
+                          <span className="text-[#0F2C59] font-medium hidden md:inline truncate max-w-[140px]">
+                            {item.institution || 'Acervo Histórico'}
+                          </span>
                           <span className="text-[#4A5568] truncate max-w-[180px]">
                             {item.location || 'Por asignar'}
                           </span>
@@ -1183,15 +1281,17 @@ export function AdminQrReportPanel({
               <span className="font-mono tabular-nums px-2.5 py-1 bg-[#F0FDF4] text-[#166534] border border-[#BBF7D0] rounded">
                 {auditVerifiedCount}/{auditExpectedCount} verificados
               </span>
-              <button
-                type="button"
-                onClick={handleExportAuditCsv}
-                disabled={auditExpectedCount === 0}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Exportar acta de auditoría CSV</span>
-              </button>
+              {canExportDelete && (
+                <button
+                  type="button"
+                  onClick={handleExportAuditCsv}
+                  disabled={auditExpectedCount === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Exportar acta de auditoría CSV</span>
+                </button>
+              )}
               {auditLogs.length > 0 && (
                 <button
                   type="button"
@@ -1296,7 +1396,7 @@ export function AdminQrReportPanel({
                 >
                   <div className="bg-[#0F2C59] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-white flex items-center justify-between gap-2">
                     <span className="truncate">
-                      {systemConfig.institutionName}
+                      {record.institution || systemConfig.institutionName}
                     </span>
                     <span className="font-mono text-[#E6C98F] shrink-0">
                       {record.registroId}
@@ -1357,7 +1457,8 @@ export function AdminQrReportPanel({
                       </p>
                       {layoutFormat === 'single-detail' && (
                         <p className="text-[11px] text-[#4A5568]">
-                          Clase: {record.recordClass}
+                          Institución: {record.institution || systemConfig.institutionName} · Clase:{' '}
+                          {record.recordClass}
                           {record.publicationDate ? ` · Año: ${record.publicationDate}` : ''} · Ejemplares:{' '}
                           {record.copiesCount ?? 1}
                         </p>

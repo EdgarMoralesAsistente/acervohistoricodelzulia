@@ -26,11 +26,12 @@ import type {
 interface ReservationModalProps {
   isOpen: boolean;
   catalogDocuments?: ArchivalDocument[];
+  configuredInstitutions?: string[];
   publicReservationsEnabled?: boolean;
   basketItems: ReservedItem[];
   maxItems: number;
   onRemoveItem: (id: string) => void;
-  onAddItem: (item: ReservedItem) => void;
+  onAddItem: (item: ReservedItem) => boolean;
   onClearBasket: () => void;
   onReservationCreated?: () => void;
   onClose: () => void;
@@ -139,6 +140,7 @@ function formatSlot12h(hhmm: string): string {
 export function ReservationModal({
   isOpen,
   catalogDocuments = ARCHIVAL_DOCUMENTS,
+  configuredInstitutions = [],
   publicReservationsEnabled = true,
   basketItems,
   maxItems,
@@ -162,6 +164,7 @@ export function ReservationModal({
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedTime, setSelectedTime] = useState<string>('');
   const [quickAddId, setQuickAddId] = useState<string>('');
+  const [selectedInstitution, setSelectedInstitution] = useState<string>('');
 
   const [userMode, setUserMode] = useState<'registered' | 'unregistered'>('registered');
 
@@ -202,6 +205,44 @@ export function ReservationModal({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  const institutionOptions = useMemo(() => {
+    const unique = new Map<string, string>();
+    const addInst = (raw?: string) => {
+      const clean = (raw || '').trim();
+      if (!clean || clean === 'Todas las instituciones') return;
+      const key = clean.toLowerCase();
+      if (!unique.has(key)) unique.set(key, clean);
+    };
+    for (const inst of configuredInstitutions) addInst(inst);
+    for (const doc of catalogDocuments) addInst(doc.institution || 'Acervo Histórico');
+    for (const item of basketItems) addInst(item.institution || 'Acervo Histórico');
+    if (unique.size === 0) {
+      addInst('Acervo Histórico');
+      addInst('Casa de la Capitulación');
+      addInst('Museo Histórico Rafael Urdaneta');
+    }
+    return Array.from(unique.values()).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [configuredInstitutions, catalogDocuments, basketItems]);
+
+  const lockedBasketInstitution = useMemo(() => {
+    if (basketItems.length === 0) return '';
+    return (basketItems[0].institution || 'Acervo Histórico').trim() || 'Acervo Histórico';
+  }, [basketItems]);
+
+  const activeInstitution =
+    lockedBasketInstitution ||
+    selectedInstitution ||
+    institutionOptions[0] ||
+    'Acervo Histórico';
+
+  useEffect(() => {
+    if (lockedBasketInstitution) {
+      setSelectedInstitution(lockedBasketInstitution);
+    } else if (!selectedInstitution && institutionOptions[0]) {
+      setSelectedInstitution(institutionOptions[0]);
+    }
+  }, [lockedBasketInstitution, selectedInstitution, institutionOptions]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -360,21 +401,32 @@ export function ReservationModal({
   // Convert Sunday=0..Saturday=6 into Monday-first offset 0..6
   const leadingEmptyCells = firstDayOfMonth === 0 ? 6 : firstDayOfMonth - 1;
 
-  const availableToQuickAdd = catalogDocuments.filter(
-    (doc) => !basketItems.some((item) => item.id === doc.id)
-  );
+  const availableToQuickAdd = catalogDocuments.filter((doc) => {
+    const alreadyInBasket = basketItems.some((item) => item.id === doc.id);
+    if (alreadyInBasket) return false;
+    const docInst = (doc.institution || 'Acervo Histórico').trim().toLowerCase();
+    return docInst === activeInstitution.trim().toLowerCase();
+  });
 
   const handleQuickAdd = (docId: string) => {
     setQuickAddId('');
     const found = catalogDocuments.find((d) => d.id === docId);
     if (!found) return;
-    onAddItem({
+    const ok = onAddItem({
       id: found.id,
       title: found.title,
       referenceCode: found.referenceCode,
       category: found.category,
       fundName: found.fundName,
+      institution: (found.institution || '').trim() || 'Acervo Histórico',
     });
+    if (!ok) {
+      setErrorMsg(
+        `Solo puede reservar documentos pertenecientes a una misma institución por cada reserva («${activeInstitution}»).`
+      );
+    } else {
+      setErrorMsg('');
+    }
   };
 
   const handlePrevMonth = () => {
@@ -409,6 +461,19 @@ export function ReservationModal({
       setErrorMsg('Debe seleccionar al menos un documento o libro para reservar su turno.');
       return;
     }
+
+    const uniqueBasketInstitutions = new Set(
+      basketItems.map((it) =>
+        ((it.institution || 'Acervo Histórico').trim() || 'Acervo Histórico').toLowerCase()
+      )
+    );
+    if (uniqueBasketInstitutions.size > 1) {
+      setErrorMsg(
+        'Solo puede reservar documentos pertenecientes a una misma institución por cada reserva. Retire las piezas de otra institución antes de confirmar.'
+      );
+      return;
+    }
+
     if (!selectedDate || !selectedTime) {
       setErrorMsg('Seleccione una fecha y un bloque horario disponible en el calendario.');
       return;
@@ -450,6 +515,7 @@ export function ReservationModal({
       const payload =
         userMode === 'registered'
           ? {
+              institution: activeInstitution,
               date: selectedDate,
               timeSlot: selectedTime,
               registrationMode: 'registered',
@@ -458,6 +524,7 @@ export function ReservationModal({
               items: basketItems,
             }
           : {
+              institution: activeInstitution,
               date: selectedDate,
               timeSlot: selectedTime,
               registrationMode: 'unregistered',
@@ -562,6 +629,14 @@ export function ReservationModal({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
+                  <dt className="text-[#4A5568]">Institución solicitada</dt>
+                  <dd className="font-medium text-[#0F2C59] text-right">
+                    {confirmedReservation.institution ||
+                      confirmedReservation.items[0]?.institution ||
+                      'Acervo Histórico'}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-4">
                   <dt className="text-[#4A5568]">Fecha programada</dt>
                   <dd className="font-mono tabular-nums text-[#1A1A1A]">
                     {confirmedReservation.date}
@@ -611,6 +686,9 @@ export function ReservationModal({
                         {item.referenceCode}
                       </span>
                       <span className="text-[#1A1A1A] font-medium">{item.title}</span>
+                      <span className="block text-[11px] text-[#4A5568]">
+                        {item.institution || 'Acervo Histórico'} · {item.fundName}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -645,9 +723,41 @@ export function ReservationModal({
                 </span>
               </div>
 
+              {/* Single-Institution Field & Guardrail */}
+              <div className="bg-white border border-[#E2E8F0] rounded-md p-3.5 space-y-1.5">
+                <label
+                  htmlFor="reservation-institution-select"
+                  className="block text-xs font-medium text-[#1A1A1A]"
+                >
+                  Institución a la que pertenece el documento *
+                </label>
+                <select
+                  id="reservation-institution-select"
+                  value={activeInstitution}
+                  disabled={Boolean(lockedBasketInstitution)}
+                  onChange={(e) => {
+                    setSelectedInstitution(e.target.value);
+                    setQuickAddId('');
+                    setErrorMsg('');
+                  }}
+                  className="w-full px-3 py-2 text-xs sm:text-sm font-medium bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#0F2C59] disabled:opacity-85 disabled:cursor-not-allowed"
+                >
+                  {institutionOptions.map((inst) => (
+                    <option key={inst} value={inst}>
+                      {inst}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-[#4A5568] leading-snug">
+                  {lockedBasketInstitution
+                    ? `Bloqueado a «${lockedBasketInstitution}». Solo puede reservar documentos de una misma institución por cada reserva (vacíe la carpeta si desea cambiar de institución).`
+                    : 'Solo podrá incluir documentos pertenecientes a la institución seleccionada en esta reserva.'}
+                </p>
+              </div>
+
               {basketItems.length === 0 ? (
                 <div className="bg-white border border-[#E2E8F0] rounded-md p-4 text-xs sm:text-sm text-[#4A5568]">
-                  Su carpeta de consulta está vacía. Agregue documentos desde el catálogo o seleccione uno a continuación.
+                  Su carpeta de consulta está vacía. Agregue documentos de <strong className="text-[#0F2C59]">{activeInstitution}</strong> desde el catálogo o seleccione uno a continuación.
                 </div>
               ) : (
                 <ul className="bg-white border border-[#E2E8F0] rounded-md divide-y divide-[#E2E8F0]">
@@ -664,7 +774,7 @@ export function ReservationModal({
                           {item.title}
                         </p>
                         <p className="text-[11px] text-[#4A5568] mt-0.5">
-                          {item.fundName}
+                          {item.institution || 'Acervo Histórico'} · {item.fundName}
                         </p>
                       </div>
                       <button
@@ -680,27 +790,33 @@ export function ReservationModal({
                 </ul>
               )}
 
-              {basketItems.length < maxItems && availableToQuickAdd.length > 0 && (
+              {basketItems.length < maxItems && (
                 <div>
                   <label
                     htmlFor="quick-add-document"
                     className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
                   >
-                    Añadir pieza adicional del catálogo
+                    Añadir pieza de «{activeInstitution}»
                   </label>
-                  <select
-                    id="quick-add-document"
-                    value={quickAddId}
-                    onChange={(e) => handleQuickAdd(e.target.value)}
-                    className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
-                  >
-                    <option value="">Seleccionar documento o libro...</option>
-                    {availableToQuickAdd.map((doc) => (
-                      <option key={doc.id} value={doc.id}>
-                        {doc.referenceCode} — {doc.title}
-                      </option>
-                    ))}
-                  </select>
+                  {availableToQuickAdd.length > 0 ? (
+                    <select
+                      id="quick-add-document"
+                      value={quickAddId}
+                      onChange={(e) => handleQuickAdd(e.target.value)}
+                      className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                    >
+                      <option value="">Seleccionar documento o libro...</option>
+                      {availableToQuickAdd.map((doc) => (
+                        <option key={doc.id} value={doc.id}>
+                          {doc.referenceCode} — {doc.title} ({doc.institution || 'Acervo Histórico'})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="text-[11px] text-[#4A5568] bg-white border border-[#E2E8F0] rounded-md px-3 py-2">
+                      No hay más piezas disponibles en «{activeInstitution}» para agregar a esta solicitud.
+                    </p>
+                  )}
                 </div>
               )}
             </div>

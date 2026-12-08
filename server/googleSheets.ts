@@ -1,3 +1,8 @@
+import {
+  ALL_INSTITUTIONS_VALUE,
+  DEFAULT_INSTITUTION,
+  DEFAULT_INSTITUTION_OPTIONS,
+} from './seedData.ts';
 import type {
   ArchiveStoreState,
   AvailabilityConfig,
@@ -105,6 +110,7 @@ export interface GoogleSheetRowPayload {
   Perfil_Usuario: string;
   Tipo_Registro: string;
   Institucion: string;
+  Institucion_Solicitada: string;
   Tema_Consulta: string;
   Cantidad_Items: number;
   Signaturas_Solicitadas: string;
@@ -128,6 +134,7 @@ export const RESERVATIONS_HEADERS: string[] = [
   'Perfil_Usuario',
   'Tipo_Registro',
   'Institucion',
+  'Institucion_Solicitada',
   'Tema_Consulta',
   'Cantidad_Items',
   'Signaturas_Solicitadas',
@@ -140,6 +147,10 @@ export const RESERVATIONS_HEADERS: string[] = [
 export function mapReservationToSheetRow(
   reservation: ReadingRoomReservation
 ): GoogleSheetRowPayload {
+  const requestedInstitution =
+    reservation.institution ||
+    reservation.items.find((it) => Boolean(it.institution))?.institution ||
+    DEFAULT_INSTITUTION;
   return {
     ID_Reserva: sanitizeSheetCell(reservation.reservationCode),
     Fecha_Cita: sanitizeSheetCell(reservation.date),
@@ -156,6 +167,7 @@ export function mapReservationToSheetRow(
       reservation.registrationType || 'Usuario No Registrado'
     ),
     Institucion: sanitizeSheetCell(reservation.affiliation || 'Investigador independiente'),
+    Institucion_Solicitada: sanitizeSheetCell(requestedInstitution),
     Tema_Consulta: sanitizeSheetCell(reservation.researchTopic),
     Cantidad_Items: reservation.items.length,
     Signaturas_Solicitadas: sanitizeSheetCell(
@@ -189,6 +201,7 @@ export const INVENTORY_HEADERS: string[] = [
   'Fecha_Registro',
   'Analista',
   'Clase',
+  'Institucion',
   'Titulo',
   'Subtitulo',
   'Edicion',
@@ -215,6 +228,7 @@ export const INVENTORY_HEADERS: string[] = [
 export function mapInventoryToSheetRow(
   item: InventoryRecord
 ): Record<string, string | number | boolean> {
+  const institution = item.institution || DEFAULT_INSTITUTION;
   const fallbackQr = JSON.stringify({
     t: 'AHEZ-INV',
     id: item.id,
@@ -223,6 +237,7 @@ export function mapInventoryToSheetRow(
     tit: item.title.slice(0, 120),
     aut: item.authors.slice(0, 80),
     cls: item.recordClass,
+    ins: institution.slice(0, 80),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   });
@@ -233,6 +248,7 @@ export function mapInventoryToSheetRow(
     Fecha_Registro: sanitizeSheetCell(item.registrationDate),
     Analista: sanitizeSheetCell(item.analyst),
     Clase: sanitizeSheetCell(item.recordClass),
+    Institucion: sanitizeSheetCell(institution),
     Titulo: sanitizeSheetCell(item.title),
     Subtitulo: sanitizeSheetCell(item.subtitle),
     Edicion: sanitizeSheetCell(item.edition),
@@ -277,6 +293,7 @@ export const LOANS_HEADERS: string[] = [
   'Codigo_Prestamo',
   'Codigo_Reserva',
   'ID_Reserva_Interno',
+  'Institucion',
   'Fecha',
   'Hora_Turno',
   'Mesa_Sala',
@@ -307,6 +324,9 @@ export function buildLoansSheet(
       Codigo_Prestamo: sanitizeSheetCell(loan.loanCode),
       Codigo_Reserva: sanitizeSheetCell(loan.reservationCode || 'SALA-DIRECTO'),
       ID_Reserva_Interno: sanitizeSheetCell(loan.reservationId || ''),
+      Institucion: sanitizeSheetCell(
+        loan.institution || loan.items[0]?.institution || DEFAULT_INSTITUTION
+      ),
       Fecha: sanitizeSheetCell(loan.date),
       Hora_Turno: sanitizeSheetCell(loan.timeSlot),
       Mesa_Sala: sanitizeSheetCell(loan.tableNumber),
@@ -441,6 +461,7 @@ export const STAFF_HEADERS: string[] = [
   'Cedula',
   'Correo',
   'Departamento',
+  'Institucion',
   'Rol',
   'Estado',
   'Ultima_Actividad',
@@ -462,6 +483,7 @@ export function buildStaffSheet(
       Cedula: sanitizeSheetCell(s.cedula),
       Correo: sanitizeSheetCell(s.email),
       Departamento: sanitizeSheetCell(s.department),
+      Institucion: sanitizeSheetCell(s.institution || DEFAULT_INSTITUTION),
       Rol: sanitizeSheetCell(roleNameMap.get(s.roleId) || s.roleId),
       Estado: sanitizeSheetCell(s.status),
       Ultima_Actividad: sanitizeSheetCell(s.lastActiveAt),
@@ -475,6 +497,7 @@ export const ROLES_HEADERS: string[] = [
   'Nombre',
   'Descripcion',
   'Es_Sistema',
+  'Alcance_Institucional',
   'Permisos_Resumen',
   'Permisos_JSON',
 ];
@@ -507,6 +530,10 @@ export function buildRolesSheet(
         Nombre: sanitizeSheetCell(role.name),
         Descripcion: sanitizeSheetCell(role.description),
         Es_Sistema: role.isSystemDefault ? 'Sí' : 'No',
+        Alcance_Institucional:
+          role.institutionScope === 'all' || role.id === 'role-superadmin'
+            ? ALL_INSTITUTIONS_VALUE
+            : 'Solo institución asignada',
         Permisos_Resumen: sanitizeSheetCell(enabledModules),
         Permisos_JSON: sanitizeSheetCell(JSON.stringify(role.permissions || {})),
       };
@@ -561,6 +588,32 @@ export function buildConfigSheet(
       availability.blockedDates
         .map((b) => `${b.date}: ${b.reason}`)
         .join(' | ') || 'Ninguna',
+    ],
+    [
+      'Clases_Inventario',
+      (systemConfig.inventoryClasses && systemConfig.inventoryClasses.length > 0
+        ? systemConfig.inventoryClasses
+        : ['Fondo Documental', 'Colección']
+      ).join(' | '),
+    ],
+    [
+      'Colecciones_Inventario',
+      (systemConfig.inventoryCollections && systemConfig.inventoryCollections.length > 0
+        ? systemConfig.inventoryCollections
+        : [
+            'Archivo Histórico',
+            'Biblioteca de Temas Zulianos',
+            'Hemeroteca y Gacetas Oficiales',
+            'Preservación y Digitalización',
+          ]
+      ).join(' | '),
+    ],
+    [
+      'Instituciones_Inventario',
+      (systemConfig.inventoryInstitutions && systemConfig.inventoryInstitutions.length > 0
+        ? systemConfig.inventoryInstitutions
+        : DEFAULT_INSTITUTION_OPTIONS
+      ).join(' | '),
     ],
   ];
 
@@ -1113,11 +1166,18 @@ export function parseInventorySheetRows(
     if (seenRegIds.has(regKey)) continue;
     seenRegIds.add(regKey);
 
-    const rawClass = getRowCell(row, 'Clase', 'recordClass')
+    const rawClassText = getRowCell(row, 'Clase', 'recordClass').trim();
+    const rawClassNorm = rawClassText
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
-    const recordClass = rawClass.includes('fondo') ? 'Fondo Documental' : 'Colección';
+    const recordClass = !rawClassText
+      ? 'Colección'
+      : rawClassNorm === 'fondo documental'
+        ? 'Fondo Documental'
+        : rawClassNorm === 'coleccion'
+          ? 'Colección'
+          : rawClassText;
 
     const rawDate = getRowCell(row, 'Fecha_Registro', 'Fecha de registro');
     const registrationDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
@@ -1145,6 +1205,8 @@ export function parseInventorySheetRows(
       registrationDate,
       analyst: getRowCell(row, 'Analista') || 'Analista de Catalogación',
       recordClass,
+      institution:
+        getRowCell(row, 'Institucion', 'Institución', 'institution') || DEFAULT_INSTITUTION,
       title,
       subtitle: getRowCell(row, 'Subtitulo', 'Sub-Título'),
       edition: getRowCell(row, 'Edicion', 'Edición'),
@@ -1292,6 +1354,7 @@ export function parseReservationsSheetRows(
         referenceCode: refCode,
         category: matched?.recordClass || 'Documento',
         fundName: matched?.collection || 'Acervo Histórico del Estado Zulia',
+        institution: matched?.institution || DEFAULT_INSTITUTION,
       });
     }
 
@@ -1301,9 +1364,15 @@ export function parseReservationsSheetRows(
         ? rawRegType
         : undefined;
 
+    const requestedInstitution =
+      getRowCell(row, 'Institucion_Solicitada', 'Institución_Solicitada') ||
+      items.find((it) => Boolean(it.institution))?.institution ||
+      DEFAULT_INSTITUTION;
+
     reservations.push({
       id: `res-gs-${reservationCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       reservationCode,
+      institution: requestedInstitution,
       date,
       timeSlot: getRowCell(row, 'Hora_Cita') || '08:30',
       status,
@@ -1319,7 +1388,10 @@ export function parseReservationsSheetRows(
       assignedArchivist: getRowCell(row, 'Archivologo_Asignado') || undefined,
       internalNotes: getRowCell(row, 'Notas_Internas') || undefined,
       researchTopic: getRowCell(row, 'Tema_Consulta') || 'Consulta histórica en sala',
-      items,
+      items: items.map((it) => ({
+        ...it,
+        institution: it.institution || requestedInstitution,
+      })),
       createdAt: getRowCell(row, 'Fecha_Creacion') || new Date().toISOString(),
       sheetsSyncStatus: 'Sincronizado',
       sheetsSyncedAt: new Date().toISOString(),
@@ -1395,16 +1467,23 @@ export function parseLoansSheetRows(
           referenceCode: refCode,
           category: invMatch?.recordClass || 'Colección',
           fundName: invMatch?.collection || 'Inventario General',
+          institution: invMatch?.institution || DEFAULT_INSTITUTION,
           itemStatus: (itemStatusRaw as ReadingRoomLoan['items'][number]['itemStatus']),
         };
       });
     }
+
+    const loanInstitution =
+      getRowCell(row, 'Institucion', 'Institución') ||
+      items[0]?.institution ||
+      DEFAULT_INSTITUTION;
 
     loans.push({
       id: getRowCell(row, 'ID_Interno') || `loan-gs-${loanCode.toLowerCase()}`,
       loanCode,
       reservationId,
       reservationCode,
+      institution: loanInstitution,
       date,
       timeSlot: getRowCell(row, 'Hora_Turno') || '08:30',
       tableNumber: getRowCell(row, 'Mesa_Sala') || 'Mesa 01 · Sala General',
@@ -1602,6 +1681,55 @@ export function parseSystemConfigFromConfigRows(
       'Reservas_Publicas_Habilitadas',
       current.publicReservationsEnabled
     ),
+    inventoryClasses: (() => {
+      const raw = byKey.get('Clases_Inventario');
+      if (!raw) return current.inventoryClasses ?? ['Fondo Documental', 'Colección'];
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.inventoryClasses ?? ['Fondo Documental', 'Colección'];
+    })(),
+    inventoryCollections: (() => {
+      const raw = byKey.get('Colecciones_Inventario');
+      if (!raw) {
+        return (
+          current.inventoryCollections ?? [
+            'Archivo Histórico',
+            'Biblioteca de Temas Zulianos',
+            'Hemeroteca y Gacetas Oficiales',
+            'Preservación y Digitalización',
+          ]
+        );
+      }
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.inventoryCollections ?? [
+            'Archivo Histórico',
+            'Biblioteca de Temas Zulianos',
+            'Hemeroteca y Gacetas Oficiales',
+            'Preservación y Digitalización',
+          ];
+    })(),
+    inventoryInstitutions: (() => {
+      const raw = byKey.get('Instituciones_Inventario');
+      if (!raw) {
+        return current.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+      }
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+    })(),
   };
 }
 
@@ -1634,6 +1762,16 @@ export function parseRolesSheetRows(
     }
     if (!permissions) continue;
 
+    const rawScope = getRowCell(row, 'Alcance_Institucional').toLowerCase();
+    const institutionScope: 'assigned' | 'all' =
+      id === 'role-superadmin'
+        ? 'all'
+        : rawScope
+          ? rawScope.includes('todas') || rawScope === 'all'
+            ? 'all'
+            : 'assigned'
+          : existing?.institutionScope ?? (id === 'role-admin-general' ? 'all' : 'assigned');
+
     parsed.push({
       id,
       name,
@@ -1642,6 +1780,7 @@ export function parseRolesSheetRows(
         getRowCell(row, 'Es_Sistema').toLowerCase() === 'sí' ||
         Boolean(existing?.isSystemDefault),
       isProtected: existing?.isProtected,
+      institutionScope,
       permissions,
     });
   }
@@ -1679,12 +1818,21 @@ export function parseStaffSheetRows(
     const statusRaw = getRowCell(row, 'Estado');
     const status = statusRaw === 'Suspendido' ? 'Suspendido' : 'Activo';
 
+    const rawInst = getRowCell(row, 'Institucion', 'Institución', 'institution');
+    const institution =
+      resolvedRoleId === 'role-superadmin'
+        ? ALL_INSTITUTIONS_VALUE
+        : rawInst ||
+          existing?.institution ||
+          (resolvedRoleId === 'role-admin-general' ? ALL_INSTITUTIONS_VALUE : DEFAULT_INSTITUTION);
+
     next.push({
       id,
       fullName,
       cedula: getRowCell(row, 'Cedula') || existing?.cedula || '',
       email,
       department: getRowCell(row, 'Departamento') || existing?.department || 'Archivo General',
+      institution,
       roleId: resolvedRoleId,
       status,
       isProtected: existing?.isProtected,

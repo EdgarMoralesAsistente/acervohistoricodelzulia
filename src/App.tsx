@@ -15,6 +15,7 @@ import { ReservationModal } from './components/ReservationModal';
 import {
   ARCHIVAL_DOCUMENTS,
   BULLETIN_ENTRIES,
+  DEFAULT_INSTITUTIONS,
   FEATURED_PIECE,
   INSTITUTION_INFO,
 } from './data/collections';
@@ -22,7 +23,6 @@ import type {
   ArchivalDocument,
   BulletinEntry,
   CollectionFund,
-  DocumentCategory,
   FundId,
   InstitutionInfo,
   ReservedItem,
@@ -43,6 +43,7 @@ function toReservedItem(doc: ArchivalDocument): ReservedItem {
     referenceCode: doc.referenceCode,
     category: doc.category,
     fundName: doc.fundName,
+    institution: (doc.institution || '').trim() || 'Acervo Histórico',
   };
 }
 
@@ -51,7 +52,8 @@ export default function App() {
     window.location.hash === '#admin' ? 'admin' : 'public'
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<DocumentCategory>('Todo');
+  const [selectedInstitution, setSelectedInstitution] = useState<string>('Todas');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Todo');
   const [selectedFundId, setSelectedFundId] = useState<FundId | null>(null);
   const [inspectableRecord, setInspectableRecord] = useState<InspectableRecord | null>(null);
   const [selectedBulletin, setSelectedBulletin] = useState<BulletinEntry | null>(null);
@@ -60,6 +62,9 @@ export default function App() {
     useState<BulletinEntry[]>(BULLETIN_ENTRIES);
   const [catalogDocuments, setCatalogDocuments] =
     useState<ArchivalDocument[]>(ARCHIVAL_DOCUMENTS);
+  const [configuredCollections, setConfiguredCollections] = useState<string[]>([]);
+  const [configuredInstitutions, setConfiguredInstitutions] =
+    useState<string[]>(DEFAULT_INSTITUTIONS);
   const [institutionInfo, setInstitutionInfo] = useState<
     InstitutionInfo & { publicReservationsEnabled?: boolean }
   >(INSTITUTION_INFO);
@@ -98,6 +103,8 @@ export default function App() {
         const contentData = (await contentRes.json()) as {
           blogPosts?: BulletinEntry[];
           catalogDocuments?: ArchivalDocument[];
+          inventoryCollections?: string[];
+          inventoryInstitutions?: string[];
           institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
         };
         if (Array.isArray(contentData.blogPosts)) {
@@ -105,6 +112,15 @@ export default function App() {
         }
         if (Array.isArray(contentData.catalogDocuments)) {
           setCatalogDocuments(contentData.catalogDocuments);
+        }
+        if (Array.isArray(contentData.inventoryCollections)) {
+          setConfiguredCollections(contentData.inventoryCollections);
+        }
+        if (
+          Array.isArray(contentData.inventoryInstitutions) &&
+          contentData.inventoryInstitutions.length > 0
+        ) {
+          setConfiguredInstitutions(contentData.inventoryInstitutions);
         }
         if (contentData.institution) {
           setInstitutionInfo(contentData.institution);
@@ -149,11 +165,102 @@ export default function App() {
     };
   }, [viewMode, reservationOpen, loadPublicState]);
 
+  const availableInstitutions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const doc of catalogDocuments) {
+      const inst = (doc.institution || 'Acervo Histórico').trim() || 'Acervo Histórico';
+      counts.set(inst, (counts.get(inst) ?? 0) + 1);
+    }
+
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+
+    for (const configured of configuredInstitutions) {
+      const clean = configured.trim();
+      if (!clean) continue;
+      const matchedKey = Array.from(counts.keys()).find(
+        (key) => key.toLowerCase() === clean.toLowerCase()
+      );
+      if (matchedKey && (counts.get(matchedKey) ?? 0) > 0 && !seen.has(matchedKey)) {
+        ordered.push(matchedKey);
+        seen.add(matchedKey);
+      }
+    }
+
+    const extras = Array.from(counts.entries())
+      .filter(([inst, count]) => count > 0 && !seen.has(inst))
+      .map(([inst]) => inst)
+      .sort((a, b) => a.localeCompare(b, 'es'));
+
+    return [...ordered, ...extras];
+  }, [catalogDocuments, configuredInstitutions]);
+
+  useEffect(() => {
+    if (
+      selectedInstitution !== 'Todas' &&
+      !availableInstitutions.includes(selectedInstitution)
+    ) {
+      setSelectedInstitution('Todas');
+    }
+  }, [availableInstitutions, selectedInstitution]);
+
+  const availableCollections = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const doc of catalogDocuments) {
+      const col = (
+        doc.collection !== undefined ? doc.collection : doc.fundName
+      ).trim();
+      if (!col) continue;
+      counts.set(col, (counts.get(col) ?? 0) + 1);
+    }
+
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+
+    for (const configured of configuredCollections) {
+      const clean = configured.trim();
+      if (!clean) continue;
+      const matchedKey = Array.from(counts.keys()).find(
+        (key) => key.toLowerCase() === clean.toLowerCase()
+      );
+      if (matchedKey && (counts.get(matchedKey) ?? 0) > 0 && !seen.has(matchedKey)) {
+        ordered.push(matchedKey);
+        seen.add(matchedKey);
+      }
+    }
+
+    for (const [col, count] of counts.entries()) {
+      if (count > 0 && !seen.has(col)) {
+        ordered.push(col);
+        seen.add(col);
+      }
+    }
+
+    return ordered;
+  }, [catalogDocuments, configuredCollections]);
+
+  useEffect(() => {
+    if (
+      selectedCategory !== 'Todo' &&
+      !availableCollections.includes(selectedCategory)
+    ) {
+      setSelectedCategory('Todo');
+    }
+  }, [availableCollections, selectedCategory]);
+
   const filteredDocuments = useMemo(() => {
     const query = normalizeText(searchQuery.trim());
 
     return catalogDocuments.filter((doc) => {
-      if (selectedCategory !== 'Todo' && doc.category !== selectedCategory) {
+      const docInstitution =
+        (doc.institution || 'Acervo Histórico').trim() || 'Acervo Histórico';
+      const docCollection = (
+        doc.collection !== undefined ? doc.collection : doc.fundName
+      ).trim();
+      if (selectedInstitution !== 'Todas' && docInstitution !== selectedInstitution) {
+        return false;
+      }
+      if (selectedCategory !== 'Todo' && docCollection !== selectedCategory) {
         return false;
       }
       if (selectedFundId && doc.fundId !== selectedFundId) {
@@ -166,17 +273,26 @@ export default function App() {
       const searchable = normalizeText(
         [
           doc.title,
+          doc.authors || '',
           doc.authorOrIssuer,
           doc.date,
           doc.referenceCode,
+          docInstitution,
           doc.fundName,
+          docCollection,
           doc.category,
           doc.summary,
         ].join(' ')
       );
       return searchable.includes(query);
     });
-  }, [catalogDocuments, searchQuery, selectedCategory, selectedFundId]);
+  }, [
+    catalogDocuments,
+    searchQuery,
+    selectedInstitution,
+    selectedCategory,
+    selectedFundId,
+  ]);
 
   const handleOpenCatalog = () => {
     const catalogElement = document.getElementById('catalogo');
@@ -197,6 +313,7 @@ export default function App() {
 
   const handleExploreFund = (fund: CollectionFund) => {
     setSelectedFundId(fund.id);
+    setSelectedInstitution('Todas');
     setSelectedCategory('Todo');
     setSearchQuery('');
     const catalogElement = document.getElementById('catalogo');
@@ -205,11 +322,31 @@ export default function App() {
     }
   };
 
+  const handleSelectInstitutionBranch = (institutionName: string) => {
+    const matched = availableInstitutions.find(
+      (inst) => inst.toLowerCase() === institutionName.trim().toLowerCase()
+    );
+    setSelectedInstitution(matched ?? 'Todas');
+    setSelectedFundId(null);
+    setSelectedCategory('Todo');
+    setSearchQuery('');
+  };
+
   const addItemToBasket = (item: ReservedItem): boolean => {
     const exists = basketItems.some((existing) => existing.id === item.id);
     if (exists) {
       setBasketWarning('');
       return true;
+    }
+    if (basketItems.length > 0) {
+      const currentInst = (basketItems[0].institution || 'Acervo Histórico').trim();
+      const incomingInst = (item.institution || 'Acervo Histórico').trim();
+      if (currentInst.toLowerCase() !== incomingInst.toLowerCase()) {
+        setBasketWarning(
+          `Solo puede reservar documentos de una misma institución por cada reserva. Su carpeta actual pertenece a «${currentInst}» y la pieza seleccionada corresponde a «${incomingInst}».`
+        );
+        return false;
+      }
     }
     if (basketItems.length >= maxBasketItems) {
       setBasketWarning(
@@ -242,12 +379,14 @@ export default function App() {
       referenceCode: record.data.referenceCode,
       category: 'Gacetas Oficiales',
       fundName: record.data.fundName,
+      institution: 'Acervo Histórico',
     };
   };
 
   const handleRequestConsultationFromRecord = (record: InspectableRecord) => {
     const item = getInspectableAsReservedItem(record);
-    addItemToBasket(item);
+    const added = addItemToBasket(item);
+    if (!added) return;
     setInspectableRecord(null);
     setReservationOpen(true);
   };
@@ -256,17 +395,20 @@ export default function App() {
     const matchedDoc = catalogDocuments.find(
       (doc) => doc.referenceCode === referenceCode
     );
+    let added = true;
     if (matchedDoc) {
-      addItemToBasket(toReservedItem(matchedDoc));
+      added = addItemToBasket(toReservedItem(matchedDoc));
     } else if (FEATURED_PIECE.referenceCode === referenceCode) {
-      addItemToBasket({
+      added = addItemToBasket({
         id: FEATURED_PIECE.id,
         title: FEATURED_PIECE.title,
         referenceCode: FEATURED_PIECE.referenceCode,
         category: 'Gacetas Oficiales',
         fundName: FEATURED_PIECE.fundName,
+        institution: 'Acervo Histórico',
       });
     }
+    if (!added) return;
     setSelectedBulletin(null);
     setReservationOpen(true);
   };
@@ -306,7 +448,14 @@ export default function App() {
         <HeroSection
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          selectedInstitution={selectedInstitution}
+          availableInstitutions={availableInstitutions}
+          onSelectInstitution={(inst) => {
+            setSelectedInstitution(inst);
+            setSelectedFundId(null);
+          }}
           selectedCategory={selectedCategory}
+          availableCollections={availableCollections}
           onSelectCategory={(cat) => {
             setSelectedCategory(cat);
             setSelectedFundId(null);
@@ -324,7 +473,7 @@ export default function App() {
           searchInputRef={searchInputRef}
         />
 
-        <InstitutionalMetrics />
+        <InstitutionalMetrics onSelectInstitution={handleSelectInstitutionBranch} />
 
         <CollectionsSection
           activeFundId={selectedFundId}
@@ -379,7 +528,11 @@ export default function App() {
 
       <DocumentModal
         record={inspectableRecord}
-        onClose={() => setInspectableRecord(null)}
+        onClose={() => {
+          setInspectableRecord(null);
+          setBasketWarning('');
+        }}
+        basketWarning={basketWarning}
         isInBasket={
           inspectableRecord
             ? basketItems.some(
@@ -407,7 +560,11 @@ export default function App() {
 
       <BulletinModal
         entry={selectedBulletin}
-        onClose={() => setSelectedBulletin(null)}
+        basketWarning={basketWarning}
+        onClose={() => {
+          setSelectedBulletin(null);
+          setBasketWarning('');
+        }}
         onSelectTag={(tag) => {
           setSelectedBlogTag(tag);
           setSelectedBulletin(null);
@@ -419,6 +576,11 @@ export default function App() {
       <ReservationModal
         isOpen={reservationOpen}
         catalogDocuments={catalogDocuments}
+        configuredInstitutions={
+          availableInstitutions.length > 0
+            ? availableInstitutions
+            : configuredInstitutions
+        }
         publicReservationsEnabled={institutionInfo.publicReservationsEnabled ?? true}
         basketItems={basketItems}
         maxItems={maxBasketItems}
@@ -427,7 +589,10 @@ export default function App() {
           setBasketWarning('');
         }}
         onAddItem={(item) => addItemToBasket(item)}
-        onClearBasket={() => setBasketItems([])}
+        onClearBasket={() => {
+          setBasketItems([]);
+          setBasketWarning('');
+        }}
         onReservationCreated={() => void loadPublicState()}
         onClose={() => setReservationOpen(false)}
       />

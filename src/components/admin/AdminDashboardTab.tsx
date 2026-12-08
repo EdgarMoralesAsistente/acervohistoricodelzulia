@@ -107,7 +107,14 @@ export function AdminDashboardTab({
     const categoryCounts = new Map<string, number>();
     const itemCounts = new Map<
       string,
-      { referenceCode: string; title: string; fundName: string; category: string; count: number }
+      {
+        referenceCode: string;
+        title: string;
+        fundName: string;
+        institution: string;
+        category: string;
+        count: number;
+      }
     >();
 
     for (const res of reservations) {
@@ -123,6 +130,7 @@ export function AdminDashboardTab({
             referenceCode: item.referenceCode,
             title: item.title,
             fundName: item.fundName,
+            institution: item.institution || 'Acervo Histórico',
             category: item.category,
             count: 1,
           });
@@ -165,6 +173,33 @@ export function AdminDashboardTab({
       (s) => s.status === 'Activo'
     ).length;
 
+    const institutionMap = new Map<
+      string,
+      { institution: string; recordsCount: number; copiesCount: number }
+    >();
+    let totalInventoryCopies = 0;
+    for (const invItem of inventory) {
+      const instName = (invItem.institution || '').trim() || 'Acervo Histórico';
+      const copies = Math.max(1, Number(invItem.copiesCount) || 1);
+      totalInventoryCopies += copies;
+      const prev = institutionMap.get(instName);
+      if (prev) {
+        prev.recordsCount += 1;
+        prev.copiesCount += copies;
+      } else {
+        institutionMap.set(instName, {
+          institution: instName,
+          recordsCount: 1,
+          copiesCount: copies,
+        });
+      }
+    }
+    const institutionBreakdown = Array.from(institutionMap.values()).sort(
+      (a, b) =>
+        b.recordsCount - a.recordsCount ||
+        a.institution.localeCompare(b.institution, 'es')
+    );
+
     return {
       totalRes,
       pendingRes,
@@ -187,8 +222,10 @@ export function AdminDashboardTab({
       totalCitedSources,
       totalSubscribersCount,
       activeSubscribersCount,
+      institutionBreakdown,
+      totalInventoryCopies,
     };
-  }, [reservations, loans, registeredUsers, blogPosts, newsletterSubscribers, availability]);
+  }, [reservations, loans, registeredUsers, blogPosts, newsletterSubscribers, availability, inventory]);
 
   const tagCloud = useMemo(() => {
     const bucket = new Map<
@@ -202,6 +239,7 @@ export function AdminDashboardTab({
           registroId: string;
           title: string;
           recordClass: string;
+          institution: string;
         }>;
       }
     >();
@@ -228,6 +266,7 @@ export function AdminDashboardTab({
             registroId: item.registroId,
             title: item.title,
             recordClass: item.recordClass,
+            institution: item.institution || 'Acervo Histórico',
           });
           if (
             existing.label === existing.label.toLocaleLowerCase('es-VE') &&
@@ -246,6 +285,7 @@ export function AdminDashboardTab({
                 registroId: item.registroId,
                 title: item.title,
                 recordClass: item.recordClass,
+                institution: item.institution || 'Acervo Histórico',
               },
             ],
           });
@@ -401,6 +441,63 @@ export function AdminDashboardTab({
         </div>
       </div>
 
+      {/* Institutional Inventory Distribution */}
+      {analytics.institutionBreakdown.length > 0 && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Distribución Institucional del Acervo
+              </h2>
+              <p className="text-xs text-[#4A5568]">
+                Registros y ejemplares catalogados por institución adscrita al catálogo del Zulia ({inventory.length} fichas · {analytics.totalInventoryCopies} ejemplares).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('inventory')}
+              className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] inline-flex items-center gap-0.5 cursor-pointer"
+            >
+              <span>Gestionar inventario</span>
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {analytics.institutionBreakdown.map((entry) => {
+              const pct =
+                inventory.length > 0
+                  ? Math.round((entry.recordsCount / inventory.length) * 100)
+                  : 0;
+              return (
+                <div
+                  key={entry.institution}
+                  className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0F2C59] leading-snug">
+                      {entry.institution}
+                    </p>
+                    <span className="font-mono text-xs font-semibold text-[#1A1A1A] tabular-nums shrink-0">
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-[#E2E8F0] rounded overflow-hidden">
+                    <div
+                      className="h-full bg-[#B48A3E] rounded"
+                      style={{ width: `${Math.max(4, pct)}%` }}
+                    />
+                  </div>
+                  <p className="font-mono text-[11px] text-[#4A5568] tabular-nums">
+                    {entry.recordsCount} {entry.recordsCount === 1 ? 'registro' : 'registros'} ·{' '}
+                    {entry.copiesCount} {entry.copiesCount === 1 ? 'ejemplar' : 'ejemplares'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Row 2: Fund Demand & Researcher Profiles + Status Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg p-6">
@@ -553,7 +650,10 @@ export function AdminDashboardTab({
                       {doc.title}
                     </td>
                     <td className="py-2.5 px-4 text-xs text-[#4A5568]">
-                      {doc.fundName}
+                      <span className="block">{doc.fundName}</span>
+                      <span className="text-[11px] text-[#0F2C59] font-medium">
+                        {doc.institution}
+                      </span>
                     </td>
                     <td className="py-2.5 px-6 text-right font-mono tabular-nums font-semibold text-[#1A1A1A]">
                       {doc.count}
@@ -721,7 +821,9 @@ export function AdminDashboardTab({
                         </span>
                         {rec.title}
                       </span>
-                      <span className="text-[11px] text-[#4A5568]">{rec.recordClass}</span>
+                      <span className="text-[11px] text-[#4A5568]">
+                        {rec.institution} · {rec.recordClass}
+                      </span>
                     </li>
                   ))}
                 </ul>

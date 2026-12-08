@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Plus, Trash2 } from 'lucide-react';
+import { Check, Copy, Edit3, Plus, Trash2, X } from 'lucide-react';
 import type {
   AvailabilityConfig,
   GoogleSheetsConfig,
@@ -10,12 +10,13 @@ interface AdminSystemConfigTabProps {
   systemConfig: SystemGeneralConfig;
   availability: AvailabilityConfig;
   sheetsConfig: GoogleSheetsConfig;
+  hasGlobalInstitutionAccess?: boolean;
   savingSystem: boolean;
   savingCalendar: boolean;
   savingSheets: boolean;
   syncingSheets: boolean;
   pullingSheets?: boolean;
-  onChangeSystemConfig: (next: SystemGeneralConfig) => void;
+  onChangeSystemConfig: (next: SystemGeneralConfig, immediate?: boolean) => void;
   onChangeAvailability: (next: AvailabilityConfig, immediate?: boolean) => void;
   onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
   onSaveSystemConfig: () => Promise<void>;
@@ -343,10 +344,255 @@ function buildSlotRangeLabel(startTime: string, endTime?: string): string {
   return formatTime12h(startTime);
 }
 
+const DEFAULT_INSTITUTION_OPTIONS = [
+  'Acervo Histórico',
+  'Casa de la Capitulación',
+  'Museo Histórico Rafael Urdaneta',
+];
+const DEFAULT_CLASS_OPTIONS = ['Fondo Documental', 'Colección'];
+const DEFAULT_COLLECTION_OPTIONS = [
+  'Archivo Histórico',
+  'Biblioteca de Temas Zulianos',
+  'Hemeroteca y Gacetas Oficiales',
+  'Preservación y Digitalización',
+];
+
+interface CatalogOptionsPanelProps {
+  title: string;
+  description: string;
+  inputId: string;
+  placeholder: string;
+  options: string[];
+  readOnly?: boolean;
+  onUpdateOptions: (nextOptions: string[]) => void;
+}
+
+function CatalogOptionsPanel({
+  title,
+  description,
+  inputId,
+  placeholder,
+  options,
+  readOnly = false,
+  onUpdateOptions,
+}: CatalogOptionsPanelProps) {
+  const [newValue, setNewValue] = useState<string>('');
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingValue, setEditingValue] = useState<string>('');
+  const [error, setError] = useState<string>('');
+
+  const handleAdd = () => {
+    if (readOnly) return;
+    const clean = newValue.trim().slice(0, 80);
+    if (!clean) {
+      setError('Escriba el nombre de la opción antes de agregar.');
+      return;
+    }
+    const exists = options.some(
+      (item) => item.toLowerCase() === clean.toLowerCase()
+    );
+    if (exists) {
+      setError('Esta opción ya se encuentra registrada en la lista.');
+      return;
+    }
+    setError('');
+    setNewValue('');
+    onUpdateOptions([...options, clean]);
+  };
+
+  const handleStartEdit = (idx: number) => {
+    setError('');
+    setEditingIndex(idx);
+    setEditingValue(options[idx] ?? '');
+  };
+
+  const handleSaveEdit = () => {
+    if (editingIndex === null) return;
+    const clean = editingValue.trim().slice(0, 80);
+    if (!clean) {
+      setError('El nombre de la opción no puede quedar vacío.');
+      return;
+    }
+    const duplicate = options.some(
+      (item, idx) =>
+        idx !== editingIndex && item.toLowerCase() === clean.toLowerCase()
+    );
+    if (duplicate) {
+      setError('Ya existe otra opción con ese mismo nombre.');
+      return;
+    }
+    const next = options.map((item, idx) => (idx === editingIndex ? clean : item));
+    setError('');
+    setEditingIndex(null);
+    setEditingValue('');
+    onUpdateOptions(next);
+  };
+
+  const handleDelete = (idx: number) => {
+    if (options.length <= 1) {
+      setError('Debe conservar al menos una opción activa en el desplegable.');
+      return;
+    }
+    setError('');
+    if (editingIndex === idx) {
+      setEditingIndex(null);
+      setEditingValue('');
+    } else if (editingIndex !== null && idx < editingIndex) {
+      setEditingIndex(editingIndex - 1);
+    }
+    onUpdateOptions(options.filter((_, i) => i !== idx));
+  };
+
+  return (
+    <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-semibold text-[#1A1A1A]">{title}</h4>
+          <p className="mt-0.5 text-xs text-[#4A5568]">{description}</p>
+        </div>
+        <span className="font-mono text-[11px] font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] px-2 py-0.5 rounded shrink-0 tabular-nums">
+          {options.length} {options.length === 1 ? 'opción' : 'opciones'}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          id={inputId}
+          type="text"
+          maxLength={80}
+          disabled={readOnly}
+          value={newValue}
+          onChange={(e) => {
+            setNewValue(e.target.value);
+            if (error) setError('');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleAdd();
+            }
+          }}
+          placeholder={placeholder}
+          className="flex-1 min-w-0 px-3 py-1.5 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:border-[#0F2C59] disabled:opacity-60"
+        />
+        <button
+          type="button"
+          disabled={readOnly}
+          onClick={handleAdd}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Agregar</span>
+        </button>
+      </div>
+
+      {error && (
+        <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded px-3 py-1.5">
+          {error}
+        </p>
+      )}
+
+      <ul className="divide-y divide-[#E2E8F0] bg-white border border-[#E2E8F0] rounded-md max-h-64 overflow-y-auto">
+        {options.map((option, idx) => {
+          const isEditing = editingIndex === idx;
+          return (
+            <li
+              key={`${option}-${idx}`}
+              className="px-3 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm"
+            >
+              {isEditing ? (
+                <>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    autoFocus
+                    value={editingValue}
+                    onChange={(e) => setEditingValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveEdit();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setEditingIndex(null);
+                        setEditingValue('');
+                        setError('');
+                      }
+                    }}
+                    aria-label={`Editar opción ${option}`}
+                    className="flex-1 min-w-0 px-2.5 py-1 text-xs sm:text-sm bg-[#F9F9F7] border border-[#0F2C59] rounded text-[#1A1A1A]"
+                  />
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSaveEdit}
+                      aria-label="Guardar cambio"
+                      title="Guardar"
+                      className="p-1.5 text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingIndex(null);
+                        setEditingValue('');
+                        setError('');
+                      }}
+                      aria-label="Cancelar edición"
+                      title="Cancelar"
+                      className="p-1.5 text-[#4A5568] hover:text-[#1A1A1A] border border-[#E2E8F0] rounded cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="text-[#1A1A1A] font-medium truncate">
+                    {option}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => handleStartEdit(idx)}
+                      aria-label={`Editar ${option}`}
+                      title="Editar opción"
+                      className="p-1.5 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(idx)}
+                      disabled={readOnly || options.length <= 1}
+                      aria-label={`Eliminar ${option}`}
+                      title={
+                        options.length <= 1
+                          ? 'Debe permanecer al menos una opción'
+                          : 'Eliminar opción'
+                      }
+                      className="p-1.5 text-[#4A5568] hover:text-[#991B1B] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function AdminSystemConfigTab({
   systemConfig,
   availability,
   sheetsConfig,
+  hasGlobalInstitutionAccess = true,
   savingSystem,
   savingCalendar,
   savingSheets,
@@ -424,13 +670,14 @@ export function AdminSystemConfigTab({
 
       {/* SUB-TAB 1: GENERAL SYSTEM SETTINGS */}
       {subTab === 'general' && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void onSaveSystemConfig();
-          }}
-          className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-6"
-        >
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-6">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onSaveSystemConfig();
+            }}
+            className="space-y-6"
+          >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
             <div>
               <h2 className="font-serif text-xl font-semibold text-[#1A1A1A]">
@@ -637,7 +884,80 @@ export function AdminSystemConfigTab({
               ))}
             </div>
           </div>
-        </form>
+          </form>
+
+          {/* Configurable Inventory Dropdowns: Institución, Clase & Colección */}
+          <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Catálogos Desplegables de Inventario (Institución, Clase y Colección)
+              </h3>
+              <p className="mt-1 text-xs text-[#4A5568]">
+                Agregue, edite o elimine las opciones disponibles en los campos desplegables «Institución», «Clase» y «Colección» del módulo de Inventario y para la incorporación de nuevos archivos e instituciones al sistema.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+              <CatalogOptionsPanel
+                title="Opciones del campo «Institución»"
+                description="Entidades y archivos adscritos al sistema (ente rector, museos y archivos asociados)."
+                inputId="cfg-new-inventory-institution"
+                placeholder="Ej. Archivo Municipal de Cabimas..."
+                readOnly={!hasGlobalInstitutionAccess}
+                options={
+                  systemConfig.inventoryInstitutions &&
+                  systemConfig.inventoryInstitutions.length > 0
+                    ? systemConfig.inventoryInstitutions
+                    : DEFAULT_INSTITUTION_OPTIONS
+                }
+                onUpdateOptions={(nextInstitutions) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, inventoryInstitutions: nextInstitutions },
+                    true
+                  )
+                }
+              />
+
+              <CatalogOptionsPanel
+                title="Opciones del campo «Clase»"
+                description="Clasificación principal de cada pieza o unidad documental."
+                inputId="cfg-new-inventory-class"
+                placeholder="Ej. Hemeroteca, Archivo Fotográfico..."
+                options={
+                  systemConfig.inventoryClasses &&
+                  systemConfig.inventoryClasses.length > 0
+                    ? systemConfig.inventoryClasses
+                    : DEFAULT_CLASS_OPTIONS
+                }
+                onUpdateOptions={(nextClasses) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, inventoryClasses: nextClasses },
+                    true
+                  )
+                }
+              />
+
+              <CatalogOptionsPanel
+                title="Opciones del campo «Colección»"
+                description="Colecciones bibliográficas, fondos o series disponibles al catalogar."
+                inputId="cfg-new-inventory-collection"
+                placeholder="Ej. Cartografía Histórica, Folletos Zulianos..."
+                options={
+                  systemConfig.inventoryCollections &&
+                  systemConfig.inventoryCollections.length > 0
+                    ? systemConfig.inventoryCollections
+                    : DEFAULT_COLLECTION_OPTIONS
+                }
+                onUpdateOptions={(nextCollections) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, inventoryCollections: nextCollections },
+                    true
+                  )
+                }
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* SUB-TAB 2: CALENDLY-STYLE AGENDA */}

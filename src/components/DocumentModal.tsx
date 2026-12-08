@@ -9,6 +9,7 @@ export type InspectableRecord =
 
 interface DocumentModalProps {
   record: InspectableRecord | null;
+  basketWarning?: string;
   onClose: () => void;
   isInBasket: boolean;
   onToggleInBasket: () => void;
@@ -17,6 +18,7 @@ interface DocumentModalProps {
 
 export function DocumentModal({
   record,
+  basketWarning,
   onClose,
   isInBasket,
   onToggleInBasket,
@@ -105,9 +107,24 @@ export function DocumentModal({
           <dl className="border-t border-b border-[#E2E8F0] divide-y divide-[#E2E8F0]">
             <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
               <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                Fondo documental
+                Institución custodia
               </dt>
-              <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">{fundName}</dd>
+              <dd className="sm:col-span-2 text-sm font-medium text-[#0F2C59]">
+                {isFeatured
+                  ? 'Acervo Histórico'
+                  : (record.data.institution && record.data.institution.trim()) ||
+                    'Acervo Histórico'}
+              </dd>
+            </div>
+            <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
+              <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
+                Colección / Fondo documental
+              </dt>
+              <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">
+                {!isFeatured && record.data.collection && record.data.collection !== fundName
+                  ? `${record.data.collection} · ${fundName}`
+                  : fundName}
+              </dd>
             </div>
             <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
               <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
@@ -176,11 +193,20 @@ export function DocumentModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="border-t border-[#E2E8F0] px-6 py-4 bg-[#F9F9F7] flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-xs text-[#4A5568]">
-            Para revisar el original o solicitar reproducción, reserve un turno con la signatura.
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
+        <div className="border-t border-[#E2E8F0] px-6 py-4 bg-[#F9F9F7] space-y-3">
+          {basketWarning && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 text-xs text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-md"
+            >
+              {basketWarning}
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <p className="text-xs text-[#4A5568]">
+              Para revisar el original o solicitar reproducción, reserve un turno con la signatura (solo 1 institución por reserva).
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
             <button
               type="button"
               onClick={onToggleInBasket}
@@ -210,6 +236,7 @@ export function DocumentModal({
               <CalendarCheck className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
               <span>Reservar turno</span>
             </button>
+          </div>
           </div>
         </div>
       </div>
