@@ -279,7 +279,7 @@ export function QrScannerBox({ onDecodedText }: QrScannerBoxProps) {
                 handleManualDecode();
               }
             }}
-            placeholder="Lector USB de QR, contenido copiado del QR, o ID (ej. INV-2026-0001)..."
+            placeholder="Lector USB de QR, contenido copiado del QR, o ID (ej. INV-AH-2026-0001)..."
             className="w-full pl-8 pr-3 py-1.5 text-xs font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
           />
         </div>

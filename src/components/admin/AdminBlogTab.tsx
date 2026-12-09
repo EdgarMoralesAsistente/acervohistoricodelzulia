@@ -1,16 +1,26 @@
 import { useMemo, useState } from 'react';
 import {
+  AlignLeft,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
   Edit3,
   FileText,
   Filter,
+  Heading1,
+  Heading2,
+  Image as ImageIcon,
   Link2,
+  List,
   Mail,
   Newspaper,
   Plus,
+  Quote,
   Save,
   Search,
   Send,
@@ -24,6 +34,7 @@ import {
 import type {
   BlogArticleRecord,
   BlogPublishStatus,
+  BlogSectionBlockType,
   BlogSectionRecord,
   BlogSourceRecord,
   BulletinCategoryType,
@@ -32,6 +43,11 @@ import type {
   NewsletterSubscriberRecord,
   SystemGeneralConfig,
 } from '../../types/archive';
+import {
+  ArticleInstitutionalFooter,
+  ArticleShareSection,
+} from '../ArticleEndBlocks';
+import { ArticleSectionRenderer } from '../ArticleSectionRenderer';
 
 interface CampaignComposerPayload {
   id?: string;
@@ -119,6 +135,121 @@ const IMAGE_PRESETS = [
     url: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
   },
 ];
+
+interface SectionBlockOption {
+  type: BlogSectionBlockType;
+  label: string;
+  description: string;
+}
+
+const SECTION_BLOCK_OPTIONS: SectionBlockOption[] = [
+  {
+    type: 'section',
+    label: 'Sección numerada (Título + Párrafos)',
+    description: 'Bloque editorial completo con encabezado y desarrollo',
+  },
+  {
+    type: 'heading',
+    label: 'Título',
+    description: 'Encabezado principal de sección',
+  },
+  {
+    type: 'subheading',
+    label: 'Subtítulo',
+    description: 'Encabezado secundario o apartado temático',
+  },
+  {
+    type: 'paragraph',
+    label: 'Párrafo',
+    description: 'Texto narrativo o análisis documental continuo',
+  },
+  {
+    type: 'quote',
+    label: 'Cita destacada',
+    description: 'Cita textual o transcripción paleográfica con atribución',
+  },
+  {
+    type: 'image',
+    label: 'Imagen',
+    description: 'Documento digitalizado o fotografía con pie de figura',
+  },
+  {
+    type: 'list',
+    label: 'Lista de viñetas',
+    description: 'Enumeración de hallazgos, fechas o puntos clave',
+  },
+  {
+    type: 'callout',
+    label: 'Nota / Recuadro documental',
+    description: 'Aclaratoria archivística o nota metodológica',
+  },
+];
+
+function getBlockTypeLabel(blockType?: BlogSectionBlockType): string {
+  const match = SECTION_BLOCK_OPTIONS.find((opt) => opt.type === (blockType || 'section'));
+  return match ? match.label : 'Sección numerada (Título + Párrafos)';
+}
+
+function createSectionByBlockType(
+  blockType: BlogSectionBlockType,
+  nextIndex: number
+): BlogSectionRecord {
+  const padded = String(nextIndex).padStart(2, '0');
+  switch (blockType) {
+    case 'heading':
+      return {
+        blockType: 'heading',
+        heading: `${padded}. Nuevo título de sección`,
+        paragraphs: [],
+      };
+    case 'subheading':
+      return {
+        blockType: 'subheading',
+        heading: 'Subtítulo o apartado analítico',
+        paragraphs: [],
+      };
+    case 'paragraph':
+      return {
+        blockType: 'paragraph',
+        heading: '',
+        paragraphs: [''],
+      };
+    case 'quote':
+      return {
+        blockType: 'quote',
+        heading: '',
+        paragraphs: [''],
+        attribution: '',
+      };
+    case 'image':
+      return {
+        blockType: 'image',
+        heading: '',
+        paragraphs: [],
+        imageUrl: IMAGE_PRESETS[0].url,
+        imageCaption: 'Fig. — Descripción archivística de la imagen',
+      };
+    case 'list':
+      return {
+        blockType: 'list',
+        heading: 'Puntos clave del hallazgo',
+        paragraphs: ['Primer elemento documental\nSegundo elemento documental'],
+      };
+    case 'callout':
+      return {
+        blockType: 'callout',
+        heading: 'Nota archivística',
+        paragraphs: [''],
+      };
+    case 'section':
+    default:
+      return {
+        blockType: 'section',
+        heading: `${padded}. Nueva sección`,
+        paragraphs: [''],
+      };
+  }
+}
 
 function getBlogStatusClasses(status: BlogPublishStatus): string {
   switch (status) {
@@ -249,6 +380,7 @@ function createEmptyDraft(): EditorDraft {
     isFeatured: false,
     sections: [
       {
+        blockType: 'section',
         heading: '01. Introducción y contexto documental',
         paragraphs: [''],
       },
@@ -289,8 +421,15 @@ function postToDraft(post: BlogArticleRecord): EditorDraft {
     isFeatured: post.isFeatured,
     sections:
       post.sections.length > 0
-        ? post.sections.map((s) => ({ heading: s.heading, paragraphs: [...s.paragraphs] }))
-        : [{ heading: '01. Desarrollo', paragraphs: [post.summary] }],
+        ? post.sections.map((s) => ({
+            blockType: s.blockType || 'section',
+            heading: s.heading,
+            paragraphs: [...s.paragraphs],
+            attribution: s.attribution,
+            imageUrl: s.imageUrl,
+            imageCaption: s.imageCaption,
+          }))
+        : [{ blockType: 'section', heading: '01. Desarrollo', paragraphs: [post.summary] }],
     sources: post.sources.map((s) => ({ ...s })),
   };
 }
@@ -321,6 +460,7 @@ export function AdminBlogTab({
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'Todos' | BlogPublishStatus>('Todos');
   const [editingDraft, setEditingDraft] = useState<EditorDraft | null>(null);
+  const [showSectionTypeMenu, setShowSectionTypeMenu] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
 
   // --- Subscribers state ---
@@ -791,11 +931,23 @@ export function AdminBlogTab({
         relatedReferenceCode: editingDraft.relatedReferenceCode.trim() || undefined,
         isFeatured: editingDraft.isFeatured,
         sections: editingDraft.sections
-          .map((s) => ({
-            heading: s.heading.trim(),
-            paragraphs: s.paragraphs.map((p) => p.trim()).filter(Boolean),
-          }))
-          .filter((s) => s.heading && s.paragraphs.length > 0),
+          .map((s) => {
+            const blockType = s.blockType || 'section';
+            const heading = s.heading.trim();
+            const paragraphs = s.paragraphs.map((p) => p.trim()).filter(Boolean);
+            const attribution = s.attribution?.trim() || undefined;
+            const imageUrl = s.imageUrl?.trim() || undefined;
+            const imageCaption = s.imageCaption?.trim() || undefined;
+            return {
+              blockType,
+              heading,
+              paragraphs,
+              ...(attribution ? { attribution } : {}),
+              ...(imageUrl ? { imageUrl } : {}),
+              ...(imageCaption ? { imageCaption } : {}),
+            };
+          })
+          .filter((s) => Boolean(s.heading || s.paragraphs.length > 0 || s.imageUrl)),
         sources: editingDraft.sources.filter((s) => s.citation.trim().length > 0),
       };
 
@@ -805,10 +957,41 @@ export function AdminBlogTab({
         await onCreatePost(payload);
       }
       setEditingDraft(null);
+      setShowSectionTypeMenu(false);
     } finally {
       setSaving(false);
     }
   };
+
+  const handleAddSectionBlock = (blockType: BlogSectionBlockType) => {
+    if (!editingDraft) return;
+    const nextSection = createSectionByBlockType(
+      blockType,
+      editingDraft.sections.length + 1
+    );
+    setEditingDraft({
+      ...editingDraft,
+      sections: [...editingDraft.sections, nextSection],
+    });
+    setShowSectionTypeMenu(false);
+  };
+
+  const handleMoveSectionBlock = (index: number, direction: -1 | 1) => {
+    if (!editingDraft) return;
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= editingDraft.sections.length) return;
+    const next = [...editingDraft.sections];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIndex, 0, moved);
+    setEditingDraft({ ...editingDraft, sections: next });
+  };
+
+  const articlePreviewUrl = useMemo(() => {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}/#boletin`;
+    }
+    return 'https://acervohistoricozulia.gob.ve/#boletin';
+  }, []);
 
   if (editingDraft) {
     return (
@@ -1092,173 +1275,558 @@ export function AdminBlogTab({
           </label>
         </div>
 
-        {/* Sections */}
-        <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-              Cuerpo del artículo (Secciones numeradas)
-            </h3>
-            <button
-              type="button"
-              onClick={() =>
-                setEditingDraft({
-                  ...editingDraft,
-                  sections: [
-                    ...editingDraft.sections,
-                    {
-                      heading: `0${editingDraft.sections.length + 1}. Nueva sección`,
-                      paragraphs: [''],
-                    },
-                  ],
-                })
-              }
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#0F2C59] hover:underline cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Añadir sección</span>
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            {editingDraft.sections.map((sec, idx) => (
-              <div
-                key={idx}
-                className="p-4 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <input
-                    type="text"
-                    value={sec.heading}
-                    onChange={(e) => {
-                      const next = [...editingDraft.sections];
-                      next[idx] = { ...sec, heading: e.target.value };
-                      setEditingDraft({ ...editingDraft, sections: next });
-                    }}
-                    placeholder="Título de sección (ej. 01. Análisis diplomático)"
-                    className="flex-1 px-3 py-1.5 text-sm font-medium bg-white border border-[#E2E8F0] rounded"
-                  />
-                  {editingDraft.sections.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingDraft({
-                          ...editingDraft,
-                          sections: editingDraft.sections.filter((_, i) => i !== idx),
-                        })
-                      }
-                      className="p-1.5 text-[#991B1B] hover:bg-[#FEF2F2] rounded cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  )}
+        {/* Split Editor & Live Preview starting from Cuerpo del artículo */}
+        <div className="pt-4 border-t border-[#E2E8F0] grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Left 7 cols: Article Body Sections & Sources */}
+          <div className="xl:col-span-7 space-y-6">
+            {/* Sections */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                    Cuerpo del artículo (Secciones numeradas)
+                  </h3>
+                  <p className="text-[11px] text-[#64748B] mt-0.5">
+                    Combine títulos, subtítulos, párrafos, citas destacadas, imágenes o listas; los cambios se reflejan en la vista previa derecha.
+                  </p>
                 </div>
 
-                <textarea
-                  rows={4}
-                  value={sec.paragraphs.join('\n\n')}
-                  onChange={(e) => {
-                    const next = [...editingDraft.sections];
-                    next[idx] = {
-                      ...sec,
-                      paragraphs: e.target.value.split(/\n{2,}/),
-                    };
-                    setEditingDraft({ ...editingDraft, sections: next });
-                  }}
-                  placeholder="Redacte los párrafos de esta sección (separe párrafos con una línea en blanco)..."
-                  className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded"
-                />
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-expanded={showSectionTypeMenu}
+                    onClick={() => setShowSectionTypeMenu((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                    <span>Añadir sección</span>
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+
+                  {showSectionTypeMenu && (
+                    <div
+                      role="menu"
+                      aria-label="Seleccionar tipo de sección o elemento"
+                      className="absolute right-0 mt-1.5 w-72 bg-white border border-[#E2E8F0] rounded-lg shadow-lg z-30 py-1.5 divide-y divide-[#F1F5F9]"
+                    >
+                      <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#B48A3E]">
+                        Elegir tipo de elemento o sección
+                      </p>
+                      <div className="py-1">
+                        {SECTION_BLOCK_OPTIONS.map((option) => (
+                          <button
+                            key={option.type}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleAddSectionBlock(option.type)}
+                            className="w-full px-3 py-2 text-left hover:bg-[#F9F9F7] flex items-start gap-2.5 transition-colors cursor-pointer"
+                          >
+                            <span className="mt-0.5 text-[#0F2C59] shrink-0">
+                              {option.type === 'heading' && <Heading1 className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'subheading' && <Heading2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'paragraph' && <AlignLeft className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'quote' && <Quote className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'image' && <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'list' && <List className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'callout' && <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
+                              {option.type === 'section' && <FileText className="w-3.5 h-3.5" aria-hidden="true" />}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-xs font-medium text-[#1A1A1A]">
+                                {option.label}
+                              </span>
+                              <span className="block text-[11px] text-[#64748B] leading-snug">
+                                {option.description}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
 
-        {/* Sources */}
-        <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-              Fuentes documentales y bibliografía citada
-            </h3>
-            <button
-              type="button"
-              onClick={() =>
-                setEditingDraft({
-                  ...editingDraft,
-                  sources: [
-                    ...editingDraft.sources,
-                    {
-                      id: `src-${Date.now()}`,
-                      sourceType: 'Fuente primaria',
-                      citation: '',
-                      archiveCode: '',
-                    },
-                  ],
-                })
-              }
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#0F2C59] hover:underline cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Añadir fuente</span>
-            </button>
-          </div>
+              <div className="space-y-3">
+                {editingDraft.sections.map((sec, idx) => {
+                  const blockType = sec.blockType || 'section';
+                  const isPresetUrl = IMAGE_PRESETS.some(
+                    (preset) => preset.url === (sec.imageUrl || '')
+                  );
 
-          <div className="space-y-2.5">
-            {editingDraft.sources.map((src, idx) => (
-              <div
-                key={src.id}
-                className="p-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
-              >
-                <select
-                  value={src.sourceType}
-                  onChange={(e) => {
-                    const next = [...editingDraft.sources];
-                    next[idx] = {
-                      ...src,
-                      sourceType: e.target.value as BlogSourceRecord['sourceType'],
-                    };
-                    setEditingDraft({ ...editingDraft, sources: next });
-                  }}
-                  className="md:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
-                >
-                  <option value="Fuente primaria">Fuente primaria</option>
-                  <option value="Hemerografía">Hemerografía</option>
-                  <option value="Bibliografía">Bibliografía</option>
-                </select>
-                <input
-                  type="text"
-                  value={src.citation}
-                  onChange={(e) => {
-                    const next = [...editingDraft.sources];
-                    next[idx] = { ...src, citation: e.target.value };
-                    setEditingDraft({ ...editingDraft, sources: next });
-                  }}
-                  placeholder="Cita archivística o bibliográfica completa..."
-                  className="md:col-span-6 px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
-                />
-                <input
-                  type="text"
-                  value={src.archiveCode ?? ''}
-                  onChange={(e) => {
-                    const next = [...editingDraft.sources];
-                    next[idx] = { ...src, archiveCode: e.target.value };
-                    setEditingDraft({ ...editingDraft, sources: next });
-                  }}
-                  placeholder="Signatura AHEZ"
-                  className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
-                />
+                  return (
+                    <div
+                      key={idx}
+                      className="p-4 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md space-y-2.5"
+                    >
+                      {/* Block Header Toolbar */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] font-semibold text-[#0F2C59] tabular-nums">
+                            #{String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <select
+                            aria-label={`Tipo de elemento ${idx + 1}`}
+                            value={blockType}
+                            onChange={(e) => {
+                              const nextType = e.target.value as BlogSectionBlockType;
+                              const next = [...editingDraft.sections];
+                              next[idx] = {
+                                ...sec,
+                                blockType: nextType,
+                                imageUrl:
+                                  nextType === 'image'
+                                    ? sec.imageUrl || IMAGE_PRESETS[0].url
+                                    : sec.imageUrl,
+                              };
+                              setEditingDraft({ ...editingDraft, sections: next });
+                            }}
+                            className="px-2 py-1 text-xs font-medium bg-white border border-[#E2E8F0] rounded text-[#1A1A1A]"
+                          >
+                            {SECTION_BLOCK_OPTIONS.map((opt) => (
+                              <option key={opt.type} value={opt.type}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            title="Subir bloque"
+                            onClick={() => handleMoveSectionBlock(idx, -1)}
+                            className="p-1 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-35 rounded cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === editingDraft.sections.length - 1}
+                            title="Bajar bloque"
+                            onClick={() => handleMoveSectionBlock(idx, 1)}
+                            className="p-1 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-35 rounded cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          {editingDraft.sections.length > 1 && (
+                            <button
+                              type="button"
+                              title="Eliminar elemento"
+                              onClick={() =>
+                                setEditingDraft({
+                                  ...editingDraft,
+                                  sections: editingDraft.sections.filter((_, i) => i !== idx),
+                                })
+                              }
+                              className="p-1 text-[#991B1B] hover:bg-[#FEF2F2] rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Block-specific inputs */}
+                      {(blockType === 'section' ||
+                        blockType === 'heading' ||
+                        blockType === 'subheading' ||
+                        blockType === 'list' ||
+                        blockType === 'callout') && (
+                        <input
+                          type="text"
+                          value={sec.heading}
+                          onChange={(e) => {
+                            const next = [...editingDraft.sections];
+                            next[idx] = { ...sec, heading: e.target.value };
+                            setEditingDraft({ ...editingDraft, sections: next });
+                          }}
+                          placeholder={
+                            blockType === 'heading'
+                              ? 'Título de sección (ej. 02. Análisis diplomático)'
+                              : blockType === 'subheading'
+                                ? 'Subtítulo de apartado'
+                                : blockType === 'list'
+                                  ? 'Título de la lista (opcional)'
+                                  : blockType === 'callout'
+                                    ? 'Encabezado de nota documental (ej. Nota metodológica)'
+                                    : 'Título de sección (ej. 01. Análisis diplomático)'
+                          }
+                          className="w-full px-3 py-1.5 text-sm font-medium bg-white border border-[#E2E8F0] rounded"
+                        />
+                      )}
+
+                      {(blockType === 'section' ||
+                        blockType === 'paragraph' ||
+                        blockType === 'list' ||
+                        blockType === 'callout') && (
+                        <textarea
+                          rows={blockType === 'callout' ? 3 : 4}
+                          value={sec.paragraphs.join(blockType === 'list' ? '\n' : '\n\n')}
+                          onChange={(e) => {
+                            const next = [...editingDraft.sections];
+                            next[idx] = {
+                              ...sec,
+                              paragraphs:
+                                blockType === 'list'
+                                  ? e.target.value.split('\n')
+                                  : e.target.value.split(/\n{2,}/),
+                            };
+                            setEditingDraft({ ...editingDraft, sections: next });
+                          }}
+                          placeholder={
+                            blockType === 'list'
+                              ? 'Escriba cada elemento de la lista en una línea separada...'
+                              : blockType === 'callout'
+                                ? 'Redacte el texto de la nota documental o aclaratoria...'
+                                : 'Redacte los párrafos (separe párrafos con una línea en blanco)...'
+                          }
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded"
+                        />
+                      )}
+
+                      {blockType === 'quote' && (
+                        <div className="space-y-2">
+                          <textarea
+                            rows={3}
+                            value={sec.paragraphs.join('\n\n')}
+                            onChange={(e) => {
+                              const next = [...editingDraft.sections];
+                              next[idx] = {
+                                ...sec,
+                                paragraphs: e.target.value.split(/\n{2,}/),
+                              };
+                              setEditingDraft({ ...editingDraft, sections: next });
+                            }}
+                            placeholder="Texto literal de la cita destacada o transcripción..."
+                            className="w-full px-3 py-2 text-xs sm:text-sm font-serif italic bg-white border border-[#E2E8F0] rounded"
+                          />
+                          <input
+                            type="text"
+                            value={sec.attribution ?? ''}
+                            onChange={(e) => {
+                              const next = [...editingDraft.sections];
+                              next[idx] = { ...sec, attribution: e.target.value };
+                              setEditingDraft({ ...editingDraft, sections: next });
+                            }}
+                            placeholder="Atribución o fuente documental (ej. Acta Capitular de 1811, fol. 4v)"
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                          />
+                        </div>
+                      )}
+
+                      {blockType === 'image' && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              aria-label={`Imagen de galería para elemento ${idx + 1}`}
+                              value={isPresetUrl ? sec.imageUrl || '' : '__custom__'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const next = [...editingDraft.sections];
+                                next[idx] = {
+                                  ...sec,
+                                  imageUrl: val === '__custom__' ? sec.imageUrl || '' : val,
+                                };
+                                setEditingDraft({ ...editingDraft, sections: next });
+                              }}
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                            >
+                              {IMAGE_PRESETS.map((img) => (
+                                <option key={img.url} value={img.url}>
+                                  {img.label}
+                                </option>
+                              ))}
+                              <option value="__custom__">URL personalizada...</option>
+                            </select>
+
+                            <input
+                              type="text"
+                              value={sec.imageUrl ?? ''}
+                              onChange={(e) => {
+                                const next = [...editingDraft.sections];
+                                next[idx] = { ...sec, imageUrl: e.target.value };
+                                setEditingDraft({ ...editingDraft, sections: next });
+                              }}
+                              placeholder="/src/assets/... o https://..."
+                              className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
+                            />
+                          </div>
+
+                          <input
+                            type="text"
+                            value={sec.imageCaption ?? ''}
+                            onChange={(e) => {
+                              const next = [...editingDraft.sections];
+                              next[idx] = { ...sec, imageCaption: e.target.value };
+                              setEditingDraft({ ...editingDraft, sections: next });
+                            }}
+                            placeholder="Pie de figura (ej. Fig. 2 — Detalle cartográfico del Lago de Maracaibo)"
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                          />
+                        </div>
+                      )}
+
+                      {(blockType === 'heading' || blockType === 'subheading') && (
+                        <p className="text-[11px] text-[#64748B]">
+                          Elemento tipográfico: {getBlockTypeLabel(blockType)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sources */}
+            <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                  Fuentes documentales y bibliografía citada
+                </h3>
                 <button
                   type="button"
                   onClick={() =>
                     setEditingDraft({
                       ...editingDraft,
-                      sources: editingDraft.sources.filter((_, i) => i !== idx),
+                      sources: [
+                        ...editingDraft.sources,
+                        {
+                          id: `src-${Date.now()}`,
+                          sourceType: 'Fuente primaria',
+                          citation: '',
+                          archiveCode: '',
+                        },
+                      ],
                     })
                   }
-                  className="md:col-span-1 p-1.5 text-[#991B1B] justify-self-end cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0F2C59] hover:underline cursor-pointer"
                 >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Añadir fuente</span>
                 </button>
               </div>
-            ))}
+
+              <div className="space-y-2.5">
+                {editingDraft.sources.map((src, idx) => (
+                  <div
+                    key={src.id}
+                    className="p-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
+                  >
+                    <select
+                      value={src.sourceType}
+                      onChange={(e) => {
+                        const next = [...editingDraft.sources];
+                        next[idx] = {
+                          ...src,
+                          sourceType: e.target.value as BlogSourceRecord['sourceType'],
+                        };
+                        setEditingDraft({ ...editingDraft, sources: next });
+                      }}
+                      className="md:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                    >
+                      <option value="Fuente primaria">Fuente primaria</option>
+                      <option value="Hemerografía">Hemerografía</option>
+                      <option value="Bibliografía">Bibliografía</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={src.citation}
+                      onChange={(e) => {
+                        const next = [...editingDraft.sources];
+                        next[idx] = { ...src, citation: e.target.value };
+                        setEditingDraft({ ...editingDraft, sources: next });
+                      }}
+                      placeholder="Cita archivística o bibliográfica completa..."
+                      className="md:col-span-6 px-2.5 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                    />
+                    <input
+                      type="text"
+                      value={src.archiveCode ?? ''}
+                      onChange={(e) => {
+                        const next = [...editingDraft.sources];
+                        next[idx] = { ...src, archiveCode: e.target.value };
+                        setEditingDraft({ ...editingDraft, sources: next });
+                      }}
+                      placeholder="Signatura AHEZ"
+                      className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingDraft({
+                          ...editingDraft,
+                          sources: editingDraft.sources.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="md:col-span-1 p-1.5 text-[#991B1B] justify-self-end cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Automatic End-of-Article Blocks Notice */}
+            <div className="p-3.5 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-xs text-[#4A5568]">
+              <strong className="text-[#0F2C59]">Cierre institucional automático:</strong> Todo artículo incluye al final, por defecto, la sección de{' '}
+              <span className="font-medium text-[#1A1A1A]">Difusión y Red Académica</span> para compartirlo y el{' '}
+              <span className="font-medium text-[#1A1A1A]">Pie de Página</span> institucional (visible en la vista previa derecha).
+            </div>
+          </div>
+
+          {/* Right 5 cols: Live Article Preview */}
+          <div className="xl:col-span-5 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden xl:sticky xl:top-4">
+            <div className="px-5 py-3.5 bg-[#F9F9F7] border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Vista previa del artículo
+              </p>
+              <span className="text-[11px] font-mono tabular-nums text-[#0F2C59]">
+                {editingDraft.sections.length} elemento(s)
+              </span>
+            </div>
+
+            <div className="p-4 bg-[#F1F5F9]">
+              <div className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden shadow-xs">
+                {/* Institutional Header Banner */}
+                <div className="bg-[#0F2C59] px-5 py-4 text-white">
+                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#E6C98F]">
+                    Boletín Histórico Institucional
+                  </p>
+                  <p className="mt-1 font-serif text-base font-semibold">
+                    {institutionFooter.name}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                    {editingDraft.type} · {editingDraft.edition || 'Edición en curso'} ·{' '}
+                    <span className="font-mono">{editingDraft.doiOrFolio}</span>
+                  </p>
+                </div>
+
+                {/* Live Article Canvas */}
+                <div className="p-5 bg-[#F9F9F7] space-y-4 max-h-[72vh] overflow-y-auto">
+                  <div className="space-y-1.5">
+                    <p className="font-serif text-lg font-semibold text-[#1A1A1A] leading-snug text-balance">
+                      {editingDraft.title.trim() || 'Título del artículo del Boletín'}
+                    </p>
+                    {editingDraft.subtitle.trim() && (
+                      <p className="text-xs font-medium text-[#0F2C59] leading-relaxed">
+                        {editingDraft.subtitle}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-[#4A5568] pt-0.5">
+                      Por{' '}
+                      <span className="font-medium text-[#1A1A1A]">
+                        {editingDraft.authorName.trim() || 'Autor por definir'}
+                      </span>{' '}
+                      · {editingDraft.authorRole} ·{' '}
+                      <span className="font-mono tabular-nums">{editingDraft.date}</span>
+                    </p>
+                  </div>
+
+                  {editingDraft.featuredImage && (
+                    <figure className="space-y-1.5">
+                      <img
+                        src={editingDraft.featuredImage}
+                        alt={editingDraft.featuredImageAlt || editingDraft.title || 'Imagen destacada'}
+                        referrerPolicy="no-referrer"
+                        className="w-full aspect-[16/10] object-cover rounded border border-[#E2E8F0] bg-[#F1F0EC]"
+                      />
+                      {editingDraft.featuredImageCaption.trim() && (
+                        <figcaption className="text-[11px] font-serif italic text-[#4A5568] leading-snug">
+                          {editingDraft.featuredImageCaption}
+                        </figcaption>
+                      )}
+                    </figure>
+                  )}
+
+                  {editingDraft.summary.trim() && (
+                    <div className="bg-white border border-[#E2E8F0] rounded p-3.5 space-y-1">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                        Resumen
+                      </p>
+                      <p className="text-xs text-[#334155] leading-relaxed">
+                        {editingDraft.summary}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Dynamic Body Elements */}
+                  <div className="space-y-3.5">
+                    {editingDraft.sections.map((sec, sIdx) => (
+                      <ArticleSectionRenderer
+                        key={`preview-sec-${sIdx}`}
+                        section={sec}
+                        sectionIndex={sIdx}
+                        compact
+                      />
+                    ))}
+                  </div>
+
+                  {/* Legacy Pull Quote if present */}
+                  {editingDraft.pullQuoteText.trim() && (
+                    <blockquote className="py-3.5 border-y border-[#E2E8F0] space-y-1">
+                      <p className="font-serif italic text-sm text-[#1A1A1A] leading-relaxed">
+                        «{editingDraft.pullQuoteText.trim()}»
+                      </p>
+                      <footer className="text-[11px] text-[#4A5568]">
+                        —{' '}
+                        {editingDraft.pullQuoteAttribution.trim() ||
+                          editingDraft.authorName ||
+                          'Archivo Histórico'}
+                      </footer>
+                    </blockquote>
+                  )}
+
+                  {/* Sources Preview */}
+                  {editingDraft.sources.some((s) => s.citation.trim().length > 0) && (
+                    <div className="bg-white border border-[#E2E8F0] rounded p-3.5 space-y-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B48A3E]">
+                        Fuentes documentales y bibliografía
+                      </p>
+                      <ol className="space-y-1.5 text-[11px] text-[#334155]">
+                        {editingDraft.sources
+                          .filter((s) => s.citation.trim().length > 0)
+                          .map((src, idx) => (
+                            <li key={src.id} className="leading-snug">
+                              <span className="font-mono text-[#0F2C59] mr-1">
+                                [{idx + 1}]
+                              </span>
+                              <span className="font-medium text-[#1A1A1A]">
+                                {src.sourceType}:
+                              </span>{' '}
+                              {src.citation}
+                              {src.archiveCode && (
+                                <span className="font-mono text-[#4A5568]">
+                                  {' '}
+                                  ({src.archiveCode})
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                      </ol>
+                    </div>
+                  )}
+
+                  {/* Default Share Section ("Difusión y Red Académica") */}
+                  <ArticleShareSection
+                    title={editingDraft.title}
+                    edition={editingDraft.edition}
+                    shareUrl={articlePreviewUrl}
+                    institutionName={institutionFooter.name}
+                    compact
+                  />
+                </div>
+
+                {/* Default Institutional Footer ("Pie de Página") */}
+                <ArticleInstitutionalFooter
+                  institution={institutionFooter}
+                  portalUrl={articlePreviewUrl}
+                  compact
+                />
+              </div>
+            </div>
           </div>
         </div>
       </form>

@@ -10,6 +10,7 @@ export function InstitutionalMetrics({ onSelectInstitution }: InstitutionalMetri
   const handleJumpToSection = (sectionId: string, branchName: string) => {
     if (sectionId === 'catalogo' && onSelectInstitution) {
       onSelectInstitution(branchName);
+      return;
     }
     const target = document.getElementById(sectionId);
     if (target) {

@@ -9,12 +9,33 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import type { BulletinEntry, NewsletterSubscription } from '../types/archive';
+import type {
+  BulletinEntry,
+  InstitutionInfo,
+  NewsletterSubscription,
+} from '../types/archive';
 import { ArchivalImage } from './ArchivalImage';
+import {
+  ArticleInstitutionalFooter,
+  ArticleShareSection,
+} from './ArticleEndBlocks';
+import { ArticleSectionRenderer } from './ArticleSectionRenderer';
 import { notifySyncChange } from '../utils/syncChannel';
+
+const DEFAULT_FOOTER_INSTITUTION: InstitutionInfo = {
+  name: 'Acervo Histórico del Estado Zulia',
+  subtitle: 'Patrimonio y Memoria Documental',
+  city: 'Maracaibo, Estado Zulia, Venezuela',
+  address: 'Casco Histórico de Maracaibo, Av. 4 (Obispo Lazo) con Calle 95 (Venezuela)',
+  hours: 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.',
+  phone: '+58 (261) 722-0418',
+  email: 'investigacion@acervohistoricozulia.gob.ve',
+  readingRoomCapacity: '18 puestos',
+};
 
 interface BulletinModalProps {
   entry: BulletinEntry | null;
+  institution?: InstitutionInfo;
   basketWarning?: string;
   onClose: () => void;
   onSelectTag: (tag: string) => void;
@@ -34,6 +55,7 @@ function isValidEmail(value: string): boolean {
 
 export function BulletinModal({
   entry,
+  institution,
   basketWarning,
   onClose,
   onSelectTag,
@@ -67,6 +89,16 @@ export function BulletinModal({
   }, [entry, onClose]);
 
   if (!entry) return null;
+
+  const activeInstitution = institution ?? DEFAULT_FOOTER_INSTITUTION;
+  const articleShareUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/#boletin`
+      : 'https://acervohistoricozulia.gob.ve/#boletin';
+  const firstProseSectionIndex = entry.sections.findIndex((sec) => {
+    const bt = sec.blockType || 'section';
+    return (bt === 'section' || bt === 'paragraph') && sec.paragraphs.some((p) => p.trim());
+  });
 
   const formattedCitation = `${entry.author.name} (${entry.date}). «${entry.title}». Boletín del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`;
 
@@ -235,26 +267,15 @@ export function BulletinModal({
               </p>
             </section>
 
-            {/* Numbered Sections */}
+            {/* Numbered Sections & Rich Editorial Blocks */}
             <div className="space-y-6">
               {entry.sections.map((section, sectionIdx) => (
-                <section key={section.heading} className="space-y-3.5">
-                  <h3 className="font-serif text-lg sm:text-xl font-semibold text-[#1A1A1A] pt-2">
-                    {section.heading}
-                  </h3>
-                  {section.paragraphs.map((paragraph, pIdx) => (
-                    <p
-                      key={paragraph.slice(0, 28)}
-                      className={`text-sm sm:text-base text-[#1A1A1A]/90 leading-[1.78] ${
-                        sectionIdx === 0 && pIdx === 0
-                          ? 'first-letter:text-4xl first-letter:font-serif first-letter:font-semibold first-letter:text-[#0F2C59] first-letter:float-left first-letter:mr-2.5 first-letter:leading-none'
-                          : ''
-                      }`}
-                    >
-                      {paragraph}
-                    </p>
-                  ))}
-                </section>
+                <ArticleSectionRenderer
+                  key={`${entry.id}-sec-${sectionIdx}`}
+                  section={section}
+                  sectionIndex={sectionIdx}
+                  isFirstProse={sectionIdx === firstProseSectionIndex}
+                />
               ))}
             </div>
 
@@ -323,6 +344,14 @@ export function BulletinModal({
                 ))}
               </ol>
             </section>
+
+            {/* Default Share Section ("Difusión y Red Académica") */}
+            <ArticleShareSection
+              title={entry.title}
+              edition={entry.edition}
+              shareUrl={articleShareUrl}
+              institutionName={activeInstitution.name}
+            />
           </article>
 
           {/* Right 4 cols: Margin Rail (Author, Metadata, Tags, Newsletter & Actions) */}
@@ -623,6 +652,12 @@ export function BulletinModal({
             </div>
           </aside>
         </div>
+
+        {/* Default Institutional Footer ("Pie de Página") */}
+        <ArticleInstitutionalFooter
+          institution={activeInstitution}
+          portalUrl={articleShareUrl}
+        />
       </div>
     </div>
   );

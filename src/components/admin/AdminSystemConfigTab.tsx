@@ -1,16 +1,38 @@
-import { useState } from 'react';
-import { Check, Copy, Edit3, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Copy, Edit3, Lock, Plus, Trash2, Users, X } from 'lucide-react';
 import type {
+  AdminRoleDefinition,
+  AuthenticatedStaffProfile,
   AvailabilityConfig,
   GoogleSheetsConfig,
+  RegisteredUser,
+  StaffAccount,
   SystemGeneralConfig,
+  UserProfileType,
 } from '../../types/archive';
+import {
+  getInstitutionSiglas,
+  normalizeInstitutionSiglas,
+  suggestInstitutionSiglas,
+} from '../../utils/institutionIds';
+import { AdminUsersTab } from './AdminUsersTab';
+
+export type ConfigSection = 'general' | 'calendar' | 'sheets' | 'users';
 
 interface AdminSystemConfigTabProps {
   systemConfig: SystemGeneralConfig;
   availability: AvailabilityConfig;
   sheetsConfig: GoogleSheetsConfig;
   hasGlobalInstitutionAccess?: boolean;
+  canViewSystemSections?: boolean;
+  canCreateEditSystem?: boolean;
+  canApproveManageSystem?: boolean;
+  canViewUsersSection?: boolean;
+  canCreateEditUsers?: boolean;
+  canApproveManageUsers?: boolean;
+  canDeleteExportUsers?: boolean;
+  requestedSubTab?: ConfigSection | null;
+  onClearRequestedSubTab?: () => void;
   savingSystem: boolean;
   savingCalendar: boolean;
   savingSheets: boolean;
@@ -24,6 +46,42 @@ interface AdminSystemConfigTabProps {
   onSaveSheetsConfig: () => Promise<void>;
   onSyncAllSheets: () => Promise<void>;
   onPullAllSheets?: () => Promise<void>;
+  roles: AdminRoleDefinition[];
+  staffAccounts: StaffAccount[];
+  registeredUsers: RegisteredUser[];
+  currentUser: AuthenticatedStaffProfile | null;
+  savingRoles: boolean;
+  onChangeRoles: (roles: AdminRoleDefinition[]) => void;
+  onSaveRoles: () => Promise<void>;
+  onCreateStaff: (payload: {
+    fullName: string;
+    cedula: string;
+    email: string;
+    department: string;
+    institution: string;
+    roleId: string;
+    password?: string;
+  }) => Promise<void>;
+  onUpdateStaff: (
+    id: string,
+    payload: { roleId?: string; status?: 'Activo' | 'Suspendido'; institution?: string }
+  ) => Promise<void>;
+  onDeleteStaff: (id: string) => Promise<void>;
+  onCreateVisitorUser: (payload: {
+    cedula: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    email: string;
+    municipality: string;
+    parish: string;
+    profile: UserProfileType;
+    institution?: string;
+  }) => Promise<void>;
+  onUpdateVisitorUser: (
+    id: string,
+    payload: Partial<RegisteredUser>
+  ) => Promise<void>;
 }
 
 const WEEKDAYS = [
@@ -326,8 +384,6 @@ function doPost(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }`;
 
-type ConfigSection = 'general' | 'calendar' | 'sheets';
-
 function formatTime12h(hhmm: string): string {
   if (!/^\d{2}:\d{2}$/.test(hhmm)) return hhmm;
   const [hStr, mStr] = hhmm.split(':');
@@ -349,6 +405,11 @@ const DEFAULT_INSTITUTION_OPTIONS = [
   'Casa de la Capitulación',
   'Museo Histórico Rafael Urdaneta',
 ];
+const DEFAULT_INSTITUTION_SIGLAS: Record<string, string> = {
+  'Acervo Histórico': 'AH',
+  'Casa de la Capitulación': 'CC',
+  'Museo Histórico Rafael Urdaneta': 'MHRU',
+};
 const DEFAULT_CLASS_OPTIONS = ['Fondo Documental', 'Colección'];
 const DEFAULT_COLLECTION_OPTIONS = [
   'Archivo Histórico',
@@ -356,6 +417,396 @@ const DEFAULT_COLLECTION_OPTIONS = [
   'Hemeroteca y Gacetas Oficiales',
   'Preservación y Digitalización',
 ];
+
+interface InstitutionsSiglasPanelProps {
+  title: string;
+  description: string;
+  institutions: string[];
+  institutionSiglas?: Record<string, string>;
+  readOnly?: boolean;
+  onUpdateInstitutions: (
+    nextInstitutions: string[],
+    nextSiglas: Record<string, string>
+  ) => void;
+}
+
+function InstitutionsSiglasPanel({
+  title,
+  description,
+  institutions,
+  institutionSiglas,
+  readOnly = false,
+  onUpdateInstitutions,
+}: InstitutionsSiglasPanelProps) {
+  const [newName, setNewName] = useState<string>('');
+  const [newSiglas, setNewSiglas] = useState<string>('');
+  const [siglasManuallyEdited, setSiglasManuallyEdited] = useState<boolean>(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingName, setEditingName] = useState<string>('');
+  const [editingSiglas, setEditingSiglas] = useState<string>('');
+  const [error, setError] = useState<string>('');
+
+  const buildCompleteSiglasMap = (
+    instList: string[],
+    overrides: Record<string, string> = {}
+  ): Record<string, string> => {
+    const merged: Record<string, string> = {};
+    for (const inst of instList) {
+      merged[inst] =
+        overrides[inst] ??
+        getInstitutionSiglas(inst, {
+          ...DEFAULT_INSTITUTION_SIGLAS,
+          ...(institutionSiglas ?? {}),
+        });
+    }
+    return merged;
+  };
+
+  const handleAdd = () => {
+    if (readOnly) return;
+    const cleanName = newName.trim().slice(0, 80);
+    if (!cleanName) {
+      setError('Escriba el nombre de la institución antes de agregar.');
+      return;
+    }
+    if (institutions.some((item) => item.toLowerCase() === cleanName.toLowerCase())) {
+      setError('Esta institución ya se encuentra registrada en la lista.');
+      return;
+    }
+
+    const cleanSiglas = normalizeInstitutionSiglas(
+      newSiglas || suggestInstitutionSiglas(cleanName)
+    );
+    if (cleanSiglas.length < 2) {
+      setError('Las siglas deben tener entre 2 y 10 caracteres alfanuméricos.');
+      return;
+    }
+
+    const currentMap = buildCompleteSiglasMap(institutions);
+    const conflict = institutions.find(
+      (inst) => (currentMap[inst] || '').toUpperCase() === cleanSiglas
+    );
+    if (conflict) {
+      setError(
+        `Las siglas «${cleanSiglas}» ya están asignadas a «${conflict}». Indique unas siglas únicas.`
+      );
+      return;
+    }
+
+    const nextInstitutions = [...institutions, cleanName];
+    const nextSiglas = {
+      ...currentMap,
+      [cleanName]: cleanSiglas,
+    };
+
+    setError('');
+    setNewName('');
+    setNewSiglas('');
+    setSiglasManuallyEdited(false);
+    onUpdateInstitutions(nextInstitutions, nextSiglas);
+  };
+
+  const handleStartEdit = (idx: number) => {
+    const inst = institutions[idx] ?? '';
+    setError('');
+    setEditingIndex(idx);
+    setEditingName(inst);
+    setEditingSiglas(
+      getInstitutionSiglas(inst, {
+        ...DEFAULT_INSTITUTION_SIGLAS,
+        ...(institutionSiglas ?? {}),
+      })
+    );
+  };
+
+  const handleSaveEdit = () => {
+    if (editingIndex === null) return;
+    const oldName = institutions[editingIndex] ?? '';
+    const cleanName = editingName.trim().slice(0, 80);
+    if (!cleanName) {
+      setError('El nombre de la institución no puede quedar vacío.');
+      return;
+    }
+    if (
+      institutions.some(
+        (item, idx) => idx !== editingIndex && item.toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      setError('Ya existe otra institución con ese mismo nombre.');
+      return;
+    }
+
+    const cleanSiglas = normalizeInstitutionSiglas(editingSiglas);
+    if (cleanSiglas.length < 2) {
+      setError('Las siglas deben tener entre 2 y 10 caracteres alfanuméricos.');
+      return;
+    }
+
+    const currentMap = buildCompleteSiglasMap(institutions);
+    const conflict = institutions.find(
+      (inst, idx) =>
+        idx !== editingIndex && (currentMap[inst] || '').toUpperCase() === cleanSiglas
+    );
+    if (conflict) {
+      setError(
+        `Las siglas «${cleanSiglas}» ya están asignadas a «${conflict}». Cada institución debe tener siglas únicas.`
+      );
+      return;
+    }
+
+    const nextInstitutions = institutions.map((item, idx) =>
+      idx === editingIndex ? cleanName : item
+    );
+    const nextSiglas: Record<string, string> = {};
+    for (let i = 0; i < nextInstitutions.length; i += 1) {
+      const inst = nextInstitutions[i];
+      if (i === editingIndex) {
+        nextSiglas[inst] = cleanSiglas;
+      } else {
+        nextSiglas[inst] = currentMap[inst] ?? getInstitutionSiglas(inst, institutionSiglas);
+      }
+    }
+    if (oldName !== cleanName) {
+      delete nextSiglas[oldName];
+    }
+
+    setError('');
+    setEditingIndex(null);
+    setEditingName('');
+    setEditingSiglas('');
+    onUpdateInstitutions(nextInstitutions, nextSiglas);
+  };
+
+  const handleDelete = (idx: number) => {
+    if (institutions.length <= 1) {
+      setError('Debe conservar al menos una institución activa en el desplegable.');
+      return;
+    }
+    const targetName = institutions[idx] ?? '';
+    setError('');
+    if (editingIndex === idx) {
+      setEditingIndex(null);
+      setEditingName('');
+      setEditingSiglas('');
+    } else if (editingIndex !== null && idx < editingIndex) {
+      setEditingIndex(editingIndex - 1);
+    }
+
+    const nextInstitutions = institutions.filter((_, i) => i !== idx);
+    const nextSiglas = buildCompleteSiglasMap(nextInstitutions);
+    delete nextSiglas[targetName];
+    onUpdateInstitutions(nextInstitutions, nextSiglas);
+  };
+
+  return (
+    <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-semibold text-[#1A1A1A]">{title}</h4>
+          <p className="mt-0.5 text-xs text-[#4A5568]">{description}</p>
+        </div>
+        <span className="font-mono text-[11px] font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] px-2 py-0.5 rounded shrink-0 tabular-nums">
+          {institutions.length} {institutions.length === 1 ? 'opción' : 'opciones'}
+        </span>
+      </div>
+
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+        <input
+          id="cfg-new-inventory-institution"
+          type="text"
+          maxLength={80}
+          disabled={readOnly}
+          value={newName}
+          onChange={(e) => {
+            const val = e.target.value;
+            setNewName(val);
+            if (!siglasManuallyEdited) {
+              setNewSiglas(val.trim() ? suggestInstitutionSiglas(val) : '');
+            }
+            if (error) setError('');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleAdd();
+            }
+          }}
+          placeholder="Ej. Archivo Municipal de Cabimas..."
+          className="flex-1 min-w-0 px-3 py-1.5 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:border-[#0F2C59] disabled:opacity-60"
+        />
+        <div className="flex items-center gap-2 shrink-0">
+          <input
+            id="cfg-new-inventory-institution-siglas"
+            type="text"
+            maxLength={10}
+            disabled={readOnly}
+            aria-label="Siglas de la nueva institución"
+            value={newSiglas}
+            onChange={(e) => {
+              const cleaned = normalizeInstitutionSiglas(e.target.value);
+              setNewSiglas(cleaned);
+              setSiglasManuallyEdited(cleaned.length > 0);
+              if (error) setError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAdd();
+              }
+            }}
+            placeholder="Siglas (Ej. AMC)"
+            className="w-28 px-2.5 py-1.5 text-xs sm:text-sm font-mono uppercase bg-white border border-[#E2E8F0] rounded-md text-[#0F2C59] focus:border-[#0F2C59] disabled:opacity-60"
+          />
+          <button
+            type="button"
+            disabled={readOnly}
+            onClick={handleAdd}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Agregar</span>
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded px-3 py-1.5">
+          {error}
+        </p>
+      )}
+
+      <ul className="divide-y divide-[#E2E8F0] bg-white border border-[#E2E8F0] rounded-md max-h-64 overflow-y-auto">
+        {institutions.map((institution, idx) => {
+          const isEditing = editingIndex === idx;
+          const activeSiglas = getInstitutionSiglas(institution, {
+            ...DEFAULT_INSTITUTION_SIGLAS,
+            ...(institutionSiglas ?? {}),
+          });
+          return (
+            <li
+              key={`${institution}-${idx}`}
+              className="px-3 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm"
+            >
+              {isEditing ? (
+                <>
+                  <div className="flex-1 min-w-0 flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      autoFocus
+                      value={editingName}
+                      onChange={(e) => setEditingName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveEdit();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingIndex(null);
+                          setEditingName('');
+                          setEditingSiglas('');
+                          setError('');
+                        }
+                      }}
+                      aria-label={`Editar nombre de ${institution}`}
+                      className="flex-1 min-w-0 px-2.5 py-1 text-xs sm:text-sm bg-[#F9F9F7] border border-[#0F2C59] rounded text-[#1A1A1A]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={10}
+                      value={editingSiglas}
+                      onChange={(e) =>
+                        setEditingSiglas(normalizeInstitutionSiglas(e.target.value))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveEdit();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingIndex(null);
+                          setEditingName('');
+                          setEditingSiglas('');
+                          setError('');
+                        }
+                      }}
+                      aria-label={`Editar siglas de ${institution}`}
+                      placeholder="SIGLAS"
+                      className="w-24 px-2 py-1 text-xs sm:text-sm font-mono uppercase bg-[#F9F9F7] border border-[#0F2C59] rounded text-[#0F2C59]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSaveEdit}
+                      aria-label="Guardar cambio"
+                      title="Guardar"
+                      className="p-1.5 text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingIndex(null);
+                        setEditingName('');
+                        setEditingSiglas('');
+                        setError('');
+                      }}
+                      aria-label="Cancelar edición"
+                      title="Cancelar"
+                      className="p-1.5 text-[#4A5568] hover:text-[#1A1A1A] border border-[#E2E8F0] rounded cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-[11px] font-semibold uppercase text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded shrink-0">
+                      {activeSiglas}
+                    </span>
+                    <span className="text-[#1A1A1A] font-medium truncate">
+                      {institution}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => handleStartEdit(idx)}
+                      aria-label={`Editar ${institution}`}
+                      title="Editar institución y siglas"
+                      className="p-1.5 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(idx)}
+                      disabled={readOnly || institutions.length <= 1}
+                      aria-label={`Eliminar ${institution}`}
+                      title="Eliminar institución"
+                      className="p-1.5 text-[#4A5568] hover:text-[#991B1B] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      <p className="text-[11px] text-[#4A5568] leading-snug">
+        Las siglas definidas (2–10 caracteres alfanuméricos) identifican cada institución en los códigos{' '}
+        <span className="font-mono text-[#0F2C59]">INV-SIGLAS-AAAA-0001</span>, códigos QR y plantillas .xlsx.
+      </p>
+    </div>
+  );
+}
 
 interface CatalogOptionsPanelProps {
   title: string;
@@ -593,6 +1044,15 @@ export function AdminSystemConfigTab({
   availability,
   sheetsConfig,
   hasGlobalInstitutionAccess = true,
+  canViewSystemSections = true,
+  canCreateEditSystem = true,
+  canApproveManageSystem = true,
+  canViewUsersSection = true,
+  canCreateEditUsers = true,
+  canApproveManageUsers = true,
+  canDeleteExportUsers = true,
+  requestedSubTab = null,
+  onClearRequestedSubTab,
   savingSystem,
   savingCalendar,
   savingSheets,
@@ -606,8 +1066,24 @@ export function AdminSystemConfigTab({
   onSaveSheetsConfig,
   onSyncAllSheets,
   onPullAllSheets,
+  roles,
+  staffAccounts,
+  registeredUsers,
+  currentUser,
+  savingRoles,
+  onChangeRoles,
+  onSaveRoles,
+  onCreateStaff,
+  onUpdateStaff,
+  onDeleteStaff,
+  onCreateVisitorUser,
+  onUpdateVisitorUser,
 }: AdminSystemConfigTabProps) {
-  const [subTab, setSubTab] = useState<ConfigSection>('general');
+  const [subTab, setSubTab] = useState<ConfigSection>(() => {
+    if (requestedSubTab === 'users' && canViewUsersSection) return 'users';
+    if (canViewSystemSections) return requestedSubTab && requestedSubTab !== 'users' ? requestedSubTab : 'general';
+    return canViewUsersSection ? 'users' : 'general';
+  });
   const [newSlotTime, setNewSlotTime] = useState<string>('15:00');
   const [newSlotEndTime, setNewSlotEndTime] = useState<string>('16:30');
   const [newSlotLabel, setNewSlotLabel] = useState<string>(() =>
@@ -619,6 +1095,24 @@ export function AdminSystemConfigTab({
   const [newBlockedDate, setNewBlockedDate] = useState<string>('');
   const [newBlockedReason, setNewBlockedReason] = useState<string>('');
   const [copiedScript, setCopiedScript] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!requestedSubTab) return;
+    if (requestedSubTab === 'users' && canViewUsersSection) {
+      setSubTab('users');
+    } else if (requestedSubTab !== 'users' && canViewSystemSections) {
+      setSubTab(requestedSubTab);
+    }
+    onClearRequestedSubTab?.();
+  }, [requestedSubTab, canViewSystemSections, canViewUsersSection, onClearRequestedSubTab]);
+
+  useEffect(() => {
+    if (subTab === 'users' && !canViewUsersSection && canViewSystemSections) {
+      setSubTab('general');
+    } else if (subTab !== 'users' && !canViewSystemSections && canViewUsersSection) {
+      setSubTab('users');
+    }
+  }, [subTab, canViewSystemSections, canViewUsersSection]);
 
   const enabledSlots = availability.timeSlots
     .filter((s) => s.enabled)
@@ -633,43 +1127,61 @@ export function AdminSystemConfigTab({
     <div className="space-y-6">
       {/* Segmented Config Sub-navigation */}
       <div className="bg-white border border-[#E2E8F0] rounded-lg p-2 inline-flex flex-wrap gap-1">
-        <button
-          type="button"
-          onClick={() => setSubTab('general')}
-          className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            subTab === 'general'
-              ? 'bg-[#0F2C59] text-white'
-              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-          }`}
-        >
-          Datos Institucionales y Sala
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('calendar')}
-          className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            subTab === 'calendar'
-              ? 'bg-[#0F2C59] text-white'
-              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-          }`}
-        >
-          Agenda y Horarios (Calendly)
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('sheets')}
-          className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            subTab === 'sheets'
-              ? 'bg-[#0F2C59] text-white'
-              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-          }`}
-        >
-          Integración Google Sheets
-        </button>
+        {canViewSystemSections && (
+          <>
+            <button
+              type="button"
+              onClick={() => setSubTab('general')}
+              className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'general'
+                  ? 'bg-[#0F2C59] text-white'
+                  : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+              }`}
+            >
+              Datos Institucionales y Sala
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('calendar')}
+              className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'calendar'
+                  ? 'bg-[#0F2C59] text-white'
+                  : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+              }`}
+            >
+              Agenda y Horarios (Calendly)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('sheets')}
+              className={`px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'sheets'
+                  ? 'bg-[#0F2C59] text-white'
+                  : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+              }`}
+            >
+              Integración Google Sheets
+            </button>
+          </>
+        )}
+        {canViewUsersSection && (
+          <button
+            type="button"
+            onClick={() => setSubTab('users')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              subTab === 'users'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <Users className="w-4 h-4" aria-hidden="true" />
+            <span>Usuarios y Permisos</span>
+          </button>
+        )}
       </div>
 
       {/* SUB-TAB 1: GENERAL SYSTEM SETTINGS */}
-      {subTab === 'general' && (
+      {subTab === 'general' && canViewSystemSections && (
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-6">
           <form
             onSubmit={(e) => {
@@ -687,13 +1199,20 @@ export function AdminSystemConfigTab({
                 Parámetros institucionales, reglas operativas de la Sala de Lectura y flujos automáticos con préstamos y reservaciones.
               </p>
             </div>
-            <button
-              type="submit"
-              disabled={savingSystem}
-              className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {savingSystem ? 'Guardando...' : 'Guardar configuración'}
-            </button>
+            {canCreateEditSystem ? (
+              <button
+                type="submit"
+                disabled={savingSystem}
+                className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {savingSystem ? 'Guardando...' : 'Guardar configuración'}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#4A5568] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md shrink-0">
+                <Lock className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                <span>Solo lectura por rol</span>
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -898,21 +1417,24 @@ export function AdminSystemConfigTab({
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-              <CatalogOptionsPanel
-                title="Opciones del campo «Institución»"
-                description="Entidades y archivos adscritos al sistema (ente rector, museos y archivos asociados)."
-                inputId="cfg-new-inventory-institution"
-                placeholder="Ej. Archivo Municipal de Cabimas..."
-                readOnly={!hasGlobalInstitutionAccess}
-                options={
+              <InstitutionsSiglasPanel
+                title="Opciones y Siglas de «Institución»"
+                description="Entidades y archivos adscritos junto con sus siglas institucionales para ID de inventario y QR."
+                readOnly={!hasGlobalInstitutionAccess || !canCreateEditSystem}
+                institutions={
                   systemConfig.inventoryInstitutions &&
                   systemConfig.inventoryInstitutions.length > 0
                     ? systemConfig.inventoryInstitutions
                     : DEFAULT_INSTITUTION_OPTIONS
                 }
-                onUpdateOptions={(nextInstitutions) =>
+                institutionSiglas={systemConfig.institutionSiglas}
+                onUpdateInstitutions={(nextInstitutions, nextSiglas) =>
                   onChangeSystemConfig(
-                    { ...systemConfig, inventoryInstitutions: nextInstitutions },
+                    {
+                      ...systemConfig,
+                      inventoryInstitutions: nextInstitutions,
+                      institutionSiglas: nextSiglas,
+                    },
                     true
                   )
                 }
@@ -923,6 +1445,7 @@ export function AdminSystemConfigTab({
                 description="Clasificación principal de cada pieza o unidad documental."
                 inputId="cfg-new-inventory-class"
                 placeholder="Ej. Hemeroteca, Archivo Fotográfico..."
+                readOnly={!canCreateEditSystem}
                 options={
                   systemConfig.inventoryClasses &&
                   systemConfig.inventoryClasses.length > 0
@@ -942,6 +1465,7 @@ export function AdminSystemConfigTab({
                 description="Colecciones bibliográficas, fondos o series disponibles al catalogar."
                 inputId="cfg-new-inventory-collection"
                 placeholder="Ej. Cartografía Histórica, Folletos Zulianos..."
+                readOnly={!canCreateEditSystem}
                 options={
                   systemConfig.inventoryCollections &&
                   systemConfig.inventoryCollections.length > 0
@@ -961,7 +1485,7 @@ export function AdminSystemConfigTab({
       )}
 
       {/* SUB-TAB 2: CALENDLY-STYLE AGENDA */}
-      {subTab === 'calendar' && (
+      {subTab === 'calendar' && canViewSystemSections && (
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
             <div>
@@ -972,14 +1496,21 @@ export function AdminSystemConfigTab({
                 Configure días laborables, límite de ítems por turno (máx. 10), bloques horarios y feriados bloqueados.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={savingCalendar}
-              onClick={() => void onSaveAvailability()}
-              className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer shrink-0"
-            >
-              {savingCalendar ? 'Guardando...' : 'Guardar disponibilidad'}
-            </button>
+            {canCreateEditSystem ? (
+              <button
+                type="button"
+                disabled={savingCalendar}
+                onClick={() => void onSaveAvailability()}
+                className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer shrink-0"
+              >
+                {savingCalendar ? 'Guardando...' : 'Guardar disponibilidad'}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#4A5568] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md shrink-0">
+                <Lock className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                <span>Solo lectura por rol</span>
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -1437,7 +1968,7 @@ export function AdminSystemConfigTab({
       )}
 
       {/* SUB-TAB 3: GOOGLE SHEETS */}
-      {subTab === 'sheets' && (
+      {subTab === 'sheets' && canViewSystemSections && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
             <div>
@@ -1502,34 +2033,40 @@ export function AdminSystemConfigTab({
               </div>
 
               <div className="flex flex-wrap gap-3 pt-2">
-                <button
-                  type="submit"
-                  disabled={savingSheets}
-                  className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
-                >
-                  {savingSheets ? 'Guardando...' : 'Guardar conexión'}
-                </button>
-                <button
-                  type="button"
-                  disabled={syncingSheets || !sheetsConfig.webhookUrl}
-                  onClick={() => void onSyncAllSheets()}
-                  className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  {syncingSheets
-                    ? 'Sincronizando todas las hojas...'
-                    : 'Enviar todo a Sheets (10 hojas)'}
-                </button>
-                {onPullAllSheets && (
+                {canCreateEditSystem && (
                   <button
-                    type="button"
-                    disabled={pullingSheets || !sheetsConfig.webhookUrl}
-                    onClick={() => void onPullAllSheets()}
-                    className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                    type="submit"
+                    disabled={savingSheets}
+                    className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
                   >
-                    {pullingSheets
-                      ? 'Recuperando desde Sheets...'
-                      : 'Recuperar desde Google Sheets'}
+                    {savingSheets ? 'Guardando...' : 'Guardar conexión'}
                   </button>
+                )}
+                {canApproveManageSystem && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={syncingSheets || !sheetsConfig.webhookUrl}
+                      onClick={() => void onSyncAllSheets()}
+                      className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {syncingSheets
+                        ? 'Sincronizando todas las hojas...'
+                        : 'Enviar todo a Sheets (10 hojas)'}
+                    </button>
+                    {onPullAllSheets && (
+                      <button
+                        type="button"
+                        disabled={pullingSheets || !sheetsConfig.webhookUrl}
+                        onClick={() => void onPullAllSheets()}
+                        className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {pullingSheets
+                          ? 'Recuperando desde Sheets...'
+                          : 'Recuperar desde Google Sheets'}
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1582,6 +2119,33 @@ export function AdminSystemConfigTab({
             </pre>
           </div>
         </div>
+      )}
+
+      {/* SUB-TAB 4: USUARIOS Y PERMISOS */}
+      {subTab === 'users' && canViewUsersSection && (
+        <AdminUsersTab
+          roles={roles}
+          staffAccounts={staffAccounts}
+          registeredUsers={registeredUsers}
+          institutionOptions={
+            systemConfig.inventoryInstitutions &&
+            systemConfig.inventoryInstitutions.length > 0
+              ? systemConfig.inventoryInstitutions
+              : DEFAULT_INSTITUTION_OPTIONS
+          }
+          currentUser={currentUser}
+          canCreateEdit={canCreateEditUsers}
+          canApproveManage={canApproveManageUsers}
+          canDeleteExport={canDeleteExportUsers}
+          savingRoles={savingRoles}
+          onChangeRoles={onChangeRoles}
+          onSaveRoles={onSaveRoles}
+          onCreateStaff={onCreateStaff}
+          onUpdateStaff={onUpdateStaff}
+          onDeleteStaff={onDeleteStaff}
+          onCreateVisitorUser={onCreateVisitorUser}
+          onUpdateVisitorUser={onUpdateVisitorUser}
+        />
       )}
     </div>
   );

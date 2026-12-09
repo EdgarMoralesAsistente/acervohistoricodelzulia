@@ -55,6 +55,7 @@ interface AdminUsersTabProps {
     municipality: string;
     parish: string;
     profile: UserProfileType;
+    institution?: string;
   }) => Promise<void>;
   onUpdateVisitorUser: (
     id: string,
@@ -66,6 +67,7 @@ const MODULE_LABELS: Array<{
   key: PermissionModuleKey;
   label: string;
   hint?: string;
+  isSubModule?: boolean;
 }> = [
   { key: 'dashboard', label: 'Dashboard e Indicadores' },
   {
@@ -90,11 +92,16 @@ const MODULE_LABELS: Array<{
   },
   { key: 'blog', label: 'Blog (Boletín)' },
   {
+    key: 'config',
+    label: 'Configuración General (Datos, Agenda y Google Sheets)',
+    hint: 'Módulo contenedor · Ver: acceder a Datos Institucionales, Agenda y Sheets · Crear/Editar: parámetros, catálogos, horarios y webhook · Aprobar/Gestionar: sincronizar todo y recuperar desde Sheets',
+  },
+  {
     key: 'users',
     label: 'Usuarios y Permisos',
-    hint: 'Personal acotado por institución · Crear/Editar: registrar personal e investigadores · Aprobar/Gestionar: roles, estados y matriz global · Exportar/Eliminar: CSV y baja de personal',
+    isSubModule: true,
+    hint: 'Reubicado dentro de Configuración General · Personal acotado por institución · Crear/Editar: registrar personal e investigadores · Aprobar/Gestionar: roles, estados y matriz global · Exportar/Eliminar: CSV y baja de personal',
   },
-  { key: 'config', label: 'Configuración General' },
 ];
 
 const USER_PROFILES: UserProfileType[] = [
@@ -187,6 +194,7 @@ export function AdminUsersTab({
     municipality: string;
     parish: string;
     profile: UserProfileType;
+    institution: string;
   }>({
     cedula: '',
     firstName: '',
@@ -196,6 +204,7 @@ export function AdminUsersTab({
     municipality: 'Maracaibo',
     parish: '',
     profile: 'Investigador',
+    institution: defaultStaffInstitution,
   });
 
   const activeRole = useMemo(
@@ -209,6 +218,7 @@ export function AdminUsersTab({
       if (profileFilter !== 'Todos' && u.profile !== profileFilter) return false;
       if (!q) return true;
       return [
+        u.id,
         u.cedula,
         u.firstName,
         u.lastName,
@@ -216,6 +226,7 @@ export function AdminUsersTab({
         u.municipality,
         u.parish,
         u.profile,
+        u.institution || '',
       ]
         .join(' ')
         .toLowerCase()
@@ -277,6 +288,7 @@ export function AdminUsersTab({
   const handleExportVisitorsCsv = () => {
     if (!canDeleteExport) return;
     const headers = [
+      'ID_Usuario',
       'Cedula',
       'Nombre',
       'Apellido',
@@ -284,10 +296,12 @@ export function AdminUsersTab({
       'Email',
       'Municipio',
       'Parroquia',
+      'Institucion',
       'Perfil',
     ];
     const rows = filteredVisitors.map((u) =>
       [
+        u.id,
         u.cedula,
         u.firstName,
         u.lastName,
@@ -295,6 +309,7 @@ export function AdminUsersTab({
         u.email,
         u.municipality,
         u.parish,
+        u.institution || 'Acervo Histórico',
         u.profile,
       ]
         .map(escapeCsvCell)
@@ -403,7 +418,7 @@ export function AdminUsersTab({
                   Matriz de Permisos por Rol Institucional
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-[#4A5568]">
-                  Defina los privilegios granulares de visualización, edición, aprobación y exportación para cada perfil operativo.
+                  Defina los privilegios granulares de visualización, edición, aprobación y exportación para cada perfil operativo. El submódulo <span className="font-medium text-[#1A1A1A]">Usuarios y Permisos</span> se gestiona dentro de <span className="font-medium text-[#1A1A1A]">Configuración General</span> y conserva su control independiente en la matriz.
                 </p>
               </div>
               {canEditRoleMatrix ? (
@@ -515,11 +530,29 @@ export function AdminUsersTab({
                             !canEditRoleMatrix
                         );
                         return (
-                          <tr key={mod.key} className="hover:bg-[#F9F9F7]">
-                            <td className="py-3 px-5">
-                              <span className="font-medium text-[#1A1A1A] block">
-                                {mod.label}
-                              </span>
+                          <tr
+                            key={mod.key}
+                            className={`hover:bg-[#F9F9F7] ${
+                              mod.isSubModule ? 'bg-[#FCFCFA]' : ''
+                            }`}
+                          >
+                            <td
+                              className={`py-3 ${
+                                mod.isSubModule
+                                  ? 'pl-9 pr-5 border-l-4 border-l-[#B48A3E]/60'
+                                  : 'px-5'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-[#1A1A1A]">
+                                  {mod.isSubModule ? `↳ ${mod.label}` : mod.label}
+                                </span>
+                                {mod.isSubModule && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] rounded">
+                                    Submódulo de Configuración General
+                                  </span>
+                                )}
+                              </div>
                               {mod.hint && (
                                 <span className="text-[11px] text-[#4A5568] block mt-0.5">
                                   {mod.hint}
@@ -765,6 +798,9 @@ export function AdminUsersTab({
                         <td className="py-2.5 px-4">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-medium text-[#1A1A1A]">{st.fullName}</p>
+                            <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-semibold text-[#0F2C59] bg-[#F1F5F9] border border-[#CBD5E1] rounded">
+                              {st.staffCode || st.id}
+                            </span>
                             {isProtectedAccount && (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] rounded">
                                 <Lock className="w-2.5 h-2.5 text-[#B48A3E]" aria-hidden="true" />
@@ -984,7 +1020,12 @@ export function AdminUsersTab({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await onCreateVisitorUser(newVisitor);
+                await onCreateVisitorUser({
+                  ...newVisitor,
+                  institution: hasGlobalInstitutionAccess
+                    ? newVisitor.institution
+                    : defaultStaffInstitution,
+                });
                 setNewVisitor({
                   cedula: '',
                   firstName: '',
@@ -994,6 +1035,7 @@ export function AdminUsersTab({
                   municipality: 'Maracaibo',
                   parish: '',
                   profile: 'Investigador',
+                  institution: defaultStaffInstitution,
                 });
                 setShowNewVisitor(false);
               }}
@@ -1093,6 +1135,29 @@ export function AdminUsersTab({
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                  Institución asociada *
+                </label>
+                <select
+                  value={
+                    hasGlobalInstitutionAccess
+                      ? newVisitor.institution
+                      : defaultStaffInstitution
+                  }
+                  disabled={!hasGlobalInstitutionAccess}
+                  onChange={(e) =>
+                    setNewVisitor({ ...newVisitor, institution: e.target.value })
+                  }
+                  className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded disabled:opacity-75 disabled:cursor-not-allowed"
+                >
+                  {selectableInstitutions.map((inst) => (
+                    <option key={inst} value={inst}>
+                      {inst}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
                   Municipio *
                 </label>
                 <input
@@ -1105,7 +1170,7 @@ export function AdminUsersTab({
                   className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
                 />
               </div>
-              <div className="flex items-end gap-2">
+              <div className="sm:col-span-2 lg:col-span-3 flex items-end gap-2">
                 <div className="flex-1">
                   <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
                     Parroquia *
@@ -1135,8 +1200,10 @@ export function AdminUsersTab({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
-                    <th className="py-3 px-5">Cédula</th>
+                    <th className="py-3 px-4">ID Usuario</th>
+                    <th className="py-3 px-4">Cédula</th>
                     <th className="py-3 px-4">Investigador / Visitante</th>
+                    <th className="py-3 px-4">Institución</th>
                     <th className="py-3 px-4">Contacto</th>
                     <th className="py-3 px-4">Municipio y Parroquia</th>
                     <th className="py-3 px-5">Perfil de Usuario</th>
@@ -1145,11 +1212,41 @@ export function AdminUsersTab({
                 <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
                   {filteredVisitors.map((u) => (
                     <tr key={u.id} className="hover:bg-[#F9F9F7]">
-                      <td className="py-2.5 px-5 font-mono text-xs text-[#0F2C59] whitespace-nowrap">
+                      <td className="py-2.5 px-4 font-mono text-xs font-semibold text-[#0F2C59] whitespace-nowrap">
+                        {u.id}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-xs text-[#4A5568] whitespace-nowrap">
                         {u.cedula}
                       </td>
                       <td className="py-2.5 px-4 font-medium text-[#1A1A1A]">
                         {u.firstName} {u.lastName}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-[#4A5568]">
+                        {canCreateEdit && hasGlobalInstitutionAccess ? (
+                          <select
+                            value={u.institution || 'Acervo Histórico'}
+                            aria-label={`Institución de ${u.firstName} ${u.lastName}`}
+                            onChange={(e) =>
+                              void onUpdateVisitorUser(u.id, {
+                                institution: e.target.value,
+                              })
+                            }
+                            className="px-2 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] max-w-[190px]"
+                          >
+                            {Array.from(
+                              new Set([
+                                ...selectableInstitutions,
+                                ...(u.institution ? [u.institution] : []),
+                              ])
+                            ).map((inst) => (
+                              <option key={inst} value={inst}>
+                                {inst}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span>{u.institution || 'Acervo Histórico'}</span>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-xs text-[#4A5568]">
                         <p>{u.email}</p>

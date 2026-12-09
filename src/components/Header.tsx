@@ -3,6 +3,8 @@ import { Lock, Menu, Search, X } from 'lucide-react';
 
 interface HeaderProps {
   onOpenCatalog: () => void;
+  isCatalogActive?: boolean;
+  onNavigateToSection?: (sectionId: string) => void;
   onNavigateToLibrary: () => void;
   onOpenAdmin: () => void;
 }
@@ -18,10 +20,20 @@ const NAV_LINKS = [
 
 export function Header({
   onOpenCatalog,
+  isCatalogActive = false,
+  onNavigateToSection,
   onNavigateToLibrary,
   onOpenAdmin,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const handleBrandClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    setMobileMenuOpen(false);
+    if (onNavigateToSection) {
+      event.preventDefault();
+      onNavigateToSection('inicio');
+    }
+  };
 
   const handleSectionNavigation = (
     event: MouseEvent<HTMLAnchorElement>,
@@ -35,6 +47,11 @@ export function Header({
       return;
     }
     const targetId = href.replace(/^#/, '');
+    if (onNavigateToSection) {
+      event.preventDefault();
+      onNavigateToSection(targetId);
+      return;
+    }
     const targetElement = document.getElementById(targetId);
     if (targetElement) {
       event.preventDefault();
@@ -50,6 +67,7 @@ export function Header({
           {/* Zone 1: Single-line institutional wordmark */}
           <a
             href="#inicio"
+            onClick={handleBrandClick}
             className="font-serif text-base sm:text-lg font-semibold tracking-tight text-[#0F2C59] whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity"
           >
             Acervo Histórico del Estado Zulia
@@ -72,8 +90,22 @@ export function Header({
             ))}
           </nav>
 
-          {/* Zone 3: Admin console access + Primary action + mobile hamburger */}
+          {/* Zone 3: Primary Catalog subpage CTA + Admin console access + mobile hamburger */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenCatalog}
+              aria-current={isCatalogActive ? 'page' : undefined}
+              className={`hidden sm:inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isCatalogActive
+                  ? 'text-white bg-[#0B2246] ring-2 ring-[#B48A3E]/60'
+                  : 'text-white bg-[#0F2C59] hover:bg-[#0B2246]'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+              <span>Catálogo Digital</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenAdmin}
@@ -82,15 +114,6 @@ export function Header({
             >
               <Lock className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
               <span>Administración</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenCatalog}
-              className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Search className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-              <span>Catálogo Digital</span>
             </button>
 
             <button
@@ -138,23 +161,24 @@ export function Header({
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
+                  onOpenCatalog();
+                }}
+                aria-current={isCatalogActive ? 'page' : undefined}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
+              >
+                <Search className="w-4 h-4 text-[#E6C98F]" aria-hidden="true" />
+                <span>Catálogo Digital</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
                   onOpenAdmin();
                 }}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
               >
                 <Lock className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
                 <span>Administración</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenCatalog();
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
-              >
-                <Search className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
-                <span>Catálogo Digital</span>
               </button>
             </div>
           </div>

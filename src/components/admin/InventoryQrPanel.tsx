@@ -3,23 +3,26 @@ import jsQR from 'jsqr';
 import QRCode from 'qrcode';
 import { Check, CheckCircle2, Copy, Download, Maximize2, QrCode, X } from 'lucide-react';
 import type { InventoryRecord } from '../../types/archive';
+import { getInstitutionSiglas } from '../../utils/institutionIds';
 import { getCanonicalInventoryQrString, parseInventoryQrScan } from '../../utils/inventoryQr';
 
 interface InventoryQrCardProps {
   record: InventoryRecord;
+  institutionSiglas?: Record<string, string>;
   compact?: boolean;
   onExpand?: () => void;
 }
 
 export function InventoryQrCard({
   record,
+  institutionSiglas,
   compact = false,
   onExpand,
 }: InventoryQrCardProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
   const [verifyStatus, setVerifyStatus] = useState<string>('');
-  const qrPayload = getCanonicalInventoryQrString(record);
+  const qrPayload = getCanonicalInventoryQrString(record, institutionSiglas);
 
   useEffect(() => {
     let active = true;
@@ -80,9 +83,16 @@ export function InventoryQrCard({
         ctx.fillStyle = '#0F2C59';
         ctx.fillRect(8, 8, canvas.width - 16, 44);
 
+        const instName = record.institution || 'Acervo Histórico';
+        const instSiglas = getInstitutionSiglas(instName, institutionSiglas);
+
         ctx.fillStyle = '#FFFFFF';
         ctx.font = 'bold 14px sans-serif';
-        ctx.fillText('ACERVO HISTÓRICO DEL ESTADO ZULIA · ETIQUETA DE INVENTARIO', 24, 35);
+        ctx.fillText(
+          `${instName.toUpperCase().slice(0, 34)} (${instSiglas}) · ETIQUETA DE INVENTARIO`,
+          24,
+          35
+        );
 
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(img, 24, 66, 224, 224);
@@ -113,9 +123,10 @@ export function InventoryQrCard({
 
         ctx.fillStyle = '#4A5568';
         ctx.font = '13px sans-serif';
-        ctx.fillText(`Autor: ${(record.authors || 'No especificado').slice(0, 44)}`, 268, 212);
-        ctx.fillText(`Colección: ${(record.collection || 'General').slice(0, 40)}`, 268, 236);
-        ctx.fillText(`Ubicación: ${(record.location || 'Depósito').slice(0, 40)}`, 268, 260);
+        ctx.fillText(`Institución: ${instName.slice(0, 36)} [${instSiglas}]`, 268, 208);
+        ctx.fillText(`Autor: ${(record.authors || 'No especificado').slice(0, 44)}`, 268, 232);
+        ctx.fillText(`Colección: ${(record.collection || 'General').slice(0, 40)}`, 268, 256);
+        ctx.fillText(`Ubicación: ${(record.location || 'Depósito').slice(0, 40)}`, 268, 280);
 
         const pngUrl = canvas.toDataURL('image/png');
         const link = document.createElement('a');
@@ -211,7 +222,10 @@ export function InventoryQrCard({
           </p>
           <p className="text-[#1A1A1A] font-medium line-clamp-2">{record.title}</p>
           <p className="text-[11px] text-[#4A5568] truncate">
-            {record.authors || 'Autor institucional'} · {record.collection}
+            <span className="font-semibold text-[#0F2C59]">
+              {record.institution || 'Acervo Histórico'} ({getInstitutionSiglas(record.institution, institutionSiglas)})
+            </span>{' '}
+            · {record.authors || 'Autor institucional'} · {record.collection}
           </p>
           <p className="text-[11px] text-[#4A5568]">
             Escanee este código en la modal de <strong>Préstamos en Sala</strong> para
@@ -276,12 +290,14 @@ export function InventoryQrCard({
 
 interface InventoryQrModalProps {
   record: InventoryRecord | null;
+  institutionSiglas?: Record<string, string>;
   justCreated?: boolean;
   onClose: () => void;
 }
 
 export function InventoryQrModal({
   record,
+  institutionSiglas,
   justCreated = false,
   onClose,
 }: InventoryQrModalProps) {
@@ -323,11 +339,17 @@ export function InventoryQrModal({
           </button>
         </div>
 
-        <InventoryQrCard record={record} />
+        <InventoryQrCard record={record} institutionSiglas={institutionSiglas} />
 
         <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5 text-xs space-y-1">
           <p className="font-semibold text-[#1A1A1A]">Datos codificados en el QR:</p>
           <p className="text-[#4A5568]">
+            <span className="font-medium text-[#1A1A1A]">Institución:</span>{' '}
+            {record.institution || 'Acervo Histórico'} (
+            <span className="font-mono font-semibold text-[#0F2C59]">
+              {getInstitutionSiglas(record.institution, institutionSiglas)}
+            </span>
+            ) ·{' '}
             <span className="font-medium text-[#1A1A1A]">Clase:</span> {record.recordClass} ·{' '}
             <span className="font-medium text-[#1A1A1A]">Colección:</span>{' '}
             {record.collection || '—'}

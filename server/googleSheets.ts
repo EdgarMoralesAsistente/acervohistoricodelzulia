@@ -1,7 +1,13 @@
 import {
+  generateStaffCode,
+  getInstitutionSiglas,
+  resolveInstitutionSiglasMap,
+} from './institutionIds.ts';
+import {
   ALL_INSTITUTIONS_VALUE,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
+  DEFAULT_INSTITUTION_SIGLAS,
 } from './seedData.ts';
 import type {
   ArchiveStoreState,
@@ -226,7 +232,8 @@ export const INVENTORY_HEADERS: string[] = [
 ];
 
 export function mapInventoryToSheetRow(
-  item: InventoryRecord
+  item: InventoryRecord,
+  customSiglas?: Record<string, string>
 ): Record<string, string | number | boolean> {
   const institution = item.institution || DEFAULT_INSTITUTION;
   const fallbackQr = JSON.stringify({
@@ -238,6 +245,7 @@ export function mapInventoryToSheetRow(
     aut: item.authors.slice(0, 80),
     cls: item.recordClass,
     ins: institution.slice(0, 80),
+    cod: getInstitutionSiglas(institution, customSiglas),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   });
@@ -277,13 +285,14 @@ export function mapInventoryToSheetRow(
 
 export function buildInventorySheet(
   records: InventoryRecord[],
-  replaceAll = false
+  replaceAll = false,
+  customSiglas?: Record<string, string>
 ): GoogleSheetSyncPayload {
   return {
     sheetName: 'Inventario',
     keyField: 'ID_Registro',
     headers: INVENTORY_HEADERS,
-    rows: records.map(mapInventoryToSheetRow),
+    rows: records.map((item) => mapInventoryToSheetRow(item, customSiglas)),
     replaceAll,
   };
 }
@@ -361,6 +370,7 @@ export const USERS_HEADERS: string[] = [
   'Municipio',
   'Parroquia',
   'Perfil',
+  'Institucion',
   'Fecha_Registro',
 ];
 
@@ -382,6 +392,7 @@ export function buildUsersSheet(
       Municipio: sanitizeSheetCell(u.municipality),
       Parroquia: sanitizeSheetCell(u.parish),
       Perfil: sanitizeSheetCell(u.profile),
+      Institucion: sanitizeSheetCell(u.institution || DEFAULT_INSTITUTION),
       Fecha_Registro: sanitizeSheetCell(u.createdAt),
     })),
     replaceAll,
@@ -457,6 +468,7 @@ export function buildBlogSheet(
 
 export const STAFF_HEADERS: string[] = [
   'ID_Personal',
+  'Codigo_Personal',
   'Nombre_Completo',
   'Cedula',
   'Correo',
@@ -479,6 +491,7 @@ export function buildStaffSheet(
     headers: STAFF_HEADERS,
     rows: staffAccounts.map((s) => ({
       ID_Personal: sanitizeSheetCell(s.id),
+      Codigo_Personal: sanitizeSheetCell(s.staffCode || s.id),
       Nombre_Completo: sanitizeSheetCell(s.fullName),
       Cedula: sanitizeSheetCell(s.cedula),
       Correo: sanitizeSheetCell(s.email),
@@ -615,6 +628,20 @@ export function buildConfigSheet(
         : DEFAULT_INSTITUTION_OPTIONS
       ).join(' | '),
     ],
+    [
+      'Siglas_Instituciones',
+      JSON.stringify(
+        resolveInstitutionSiglasMap(
+          systemConfig.inventoryInstitutions && systemConfig.inventoryInstitutions.length > 0
+            ? systemConfig.inventoryInstitutions
+            : DEFAULT_INSTITUTION_OPTIONS,
+          {
+            ...DEFAULT_INSTITUTION_SIGLAS,
+            ...(systemConfig.institutionSiglas ?? {}),
+          }
+        )
+      ),
+    ],
   ];
 
   return {
@@ -726,7 +753,7 @@ export function buildAllBackendSheets(
 ): GoogleSheetSyncPayload[] {
   return [
     buildReservationsSheet(store.reservations, true),
-    buildInventorySheet(store.inventory, true),
+    buildInventorySheet(store.inventory, true, store.systemConfig.institutionSiglas),
     buildLoansSheet(store.loans, true),
     buildUsersSheet(store.registeredUsers, true),
     buildBlogSheet(store.blogPosts, true),
@@ -1140,7 +1167,8 @@ function getRowCell(
 
 export function parseInventorySheetRows(
   rows: Array<Record<string, string>>,
-  buildQrPayload: (record: InventoryRecord) => string
+  buildQrPayload: (record: InventoryRecord) => string,
+  customSiglas?: Record<string, string>
 ): InventoryRecord[] {
   const result: InventoryRecord[] = [];
   const seenRegIds = new Set<string>();
@@ -1154,9 +1182,12 @@ export function parseInventorySheetRows(
       'Signatura Topográfica',
       'Signatura'
     );
+    const parsedInst =
+      getRowCell(row, 'Institucion', 'Institución', 'institution') || DEFAULT_INSTITUTION;
+    const instSiglas = getInstitutionSiglas(parsedInst, customSiglas);
     const registroId =
       getRowCell(row, 'ID_Registro', 'ID o Registro', 'ID') ||
-      `INV-GS-${String(i + 1).padStart(4, '0')}`;
+      `INV-${instSiglas}-GS-${String(i + 1).padStart(4, '0')}`;
 
     if (!title || (!topographicSignature && !registroId)) {
       continue;
@@ -1200,13 +1231,14 @@ export function parseInventorySheetRows(
       Number.isFinite(copiesParsed) && copiesParsed > 0 ? copiesParsed : 1;
 
     const record: InventoryRecord = {
-      id: getRowCell(row, 'ID_Interno') || `inv-gs-${registroId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      id:
+        getRowCell(row, 'ID_Interno') ||
+        `inv-${instSiglas.toLowerCase()}-gs-${registroId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       registroId,
       registrationDate,
       analyst: getRowCell(row, 'Analista') || 'Analista de Catalogación',
       recordClass,
-      institution:
-        getRowCell(row, 'Institucion', 'Institución', 'institution') || DEFAULT_INSTITUTION,
+      institution: parsedInst,
       title,
       subtitle: getRowCell(row, 'Subtitulo', 'Sub-Título'),
       edition: getRowCell(row, 'Edicion', 'Edición'),
@@ -1243,7 +1275,21 @@ export function parseInventorySheetRows(
       updatedAt: getRowCell(row, 'Actualizado_En') || `${registrationDate}T10:00:00.000Z`,
     };
 
-    if (!record.qrPayload) {
+    let hasValidQr = false;
+    if (record.qrPayload) {
+      try {
+        const parsedQr = JSON.parse(record.qrPayload) as Record<string, unknown>;
+        hasValidQr =
+          parsedQr?.t === 'AHEZ-INV' &&
+          parsedQr?.id === record.id &&
+          parsedQr?.reg === record.registroId &&
+          parsedQr?.cod === instSiglas;
+      } catch {
+        hasValidQr = false;
+      }
+    }
+
+    if (!hasValidQr) {
       record.qrPayload = buildQrPayload(record);
     }
 
@@ -1284,8 +1330,14 @@ export function parseUsersSheetRows(
       ? rawProfile
       : 'Investigador') as RegisteredUser['profile'];
 
+    const userInstitution =
+      getRowCell(row, 'Institucion', 'Institución') || DEFAULT_INSTITUTION;
+    const userSiglas = getInstitutionSiglas(userInstitution);
+
     users.push({
-      id: getRowCell(row, 'ID_Usuario') || `usr-gs-${norm}`,
+      id:
+        getRowCell(row, 'ID_Usuario') ||
+        `USR-${userSiglas}-${new Date().getFullYear()}-${String(i + 1).padStart(4, '0')}`,
       cedula,
       normalizedCedula: norm,
       firstName,
@@ -1295,6 +1347,7 @@ export function parseUsersSheetRows(
       municipality: getRowCell(row, 'Municipio') || 'Maracaibo',
       parish: getRowCell(row, 'Parroquia') || 'Bolívar',
       profile,
+      institution: userInstitution,
       createdAt: getRowCell(row, 'Fecha_Registro') || new Date().toISOString(),
     });
   }
@@ -1370,7 +1423,7 @@ export function parseReservationsSheetRows(
       DEFAULT_INSTITUTION;
 
     reservations.push({
-      id: `res-gs-${reservationCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      id: `res-${getInstitutionSiglas(requestedInstitution).toLowerCase()}-gs-${reservationCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       reservationCode,
       institution: requestedInstitution,
       date,
@@ -1479,7 +1532,9 @@ export function parseLoansSheetRows(
       DEFAULT_INSTITUTION;
 
     loans.push({
-      id: getRowCell(row, 'ID_Interno') || `loan-gs-${loanCode.toLowerCase()}`,
+      id:
+        getRowCell(row, 'ID_Interno') ||
+        `loan-${getInstitutionSiglas(loanInstitution).toLowerCase()}-gs-${loanCode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       loanCode,
       reservationId,
       reservationCode,
@@ -1717,18 +1772,43 @@ export function parseSystemConfigFromConfigRows(
             'Preservación y Digitalización',
           ];
     })(),
-    inventoryInstitutions: (() => {
-      const raw = byKey.get('Instituciones_Inventario');
-      if (!raw) {
-        return current.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+    ...(() => {
+      const rawInsts = byKey.get('Instituciones_Inventario');
+      const parsedInsts = !rawInsts
+        ? current.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS]
+        : (() => {
+            const list = rawInsts
+              .split('|')
+              .map((item) => item.trim())
+              .filter(Boolean);
+            return list.length > 0
+              ? list
+              : current.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+          })();
+
+      let rawSiglasMap: Record<string, string> = {
+        ...DEFAULT_INSTITUTION_SIGLAS,
+        ...(current.institutionSiglas ?? {}),
+      };
+      const rawSiglasJson = byKey.get('Siglas_Instituciones');
+      if (rawSiglasJson) {
+        try {
+          const parsedObj = JSON.parse(rawSiglasJson);
+          if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
+            rawSiglasMap = {
+              ...rawSiglasMap,
+              ...(parsedObj as Record<string, string>),
+            };
+          }
+        } catch {
+          // Ignore malformed Siglas_Instituciones JSON
+        }
       }
-      const list = raw
-        .split('|')
-        .map((item) => item.trim())
-        .filter(Boolean);
-      return list.length > 0
-        ? list
-        : current.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+
+      return {
+        inventoryInstitutions: parsedInsts,
+        institutionSiglas: resolveInstitutionSiglasMap(parsedInsts, rawSiglasMap),
+      };
     })(),
   };
 }
@@ -1826,8 +1906,16 @@ export function parseStaffSheetRows(
           existing?.institution ||
           (resolvedRoleId === 'role-admin-general' ? ALL_INSTITUTIONS_VALUE : DEFAULT_INSTITUTION);
 
+    const staffCode =
+      getRowCell(row, 'Codigo_Personal') ||
+      existing?.staffCode ||
+      (id === 'stf-superadmin-edgar'
+        ? 'STF-AHEZ-2026-0000'
+        : generateStaffCode(institution, next));
+
     next.push({
       id,
+      staffCode,
       fullName,
       cedula: getRowCell(row, 'Cedula') || existing?.cedula || '',
       email,

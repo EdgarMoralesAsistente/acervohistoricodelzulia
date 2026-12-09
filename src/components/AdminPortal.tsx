@@ -12,7 +12,6 @@ import {
   Newspaper,
   RefreshCw,
   Settings,
-  Users,
 } from 'lucide-react';
 import type {
   AdminRoleDefinition,
@@ -26,6 +25,7 @@ import type {
   NewsletterCampaignRecord,
   NewsletterInterestArea,
   NewsletterSubscriberRecord,
+  PermissionModuleKey,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
@@ -43,8 +43,10 @@ import { AdminInventoryTab } from './admin/AdminInventoryTab';
 import { AdminLoansTab } from './admin/AdminLoansTab';
 import { AdminReportsTab } from './admin/AdminReportsTab';
 import { AdminReservationsCrmTab } from './admin/AdminReservationsCrmTab';
-import { AdminSystemConfigTab } from './admin/AdminSystemConfigTab';
-import { AdminUsersTab } from './admin/AdminUsersTab';
+import {
+  AdminSystemConfigTab,
+  type ConfigSection,
+} from './admin/AdminSystemConfigTab';
 
 interface AdminPortalProps {
   onExitAdmin: () => void;
@@ -57,7 +59,6 @@ type AdminTab =
   | 'inventory'
   | 'reports'
   | 'blog'
-  | 'users'
   | 'config';
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -67,8 +68,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   inventory: 'Base de Datos de Inventario',
   reports: 'Reportes de Gestión Institucional',
   blog: 'Gestión Editorial del Blog (Boletín)',
-  users: 'Usuarios, Perfiles y Matriz de Permisos',
-  config: 'Configuración General del Sistema',
+  config: 'Configuración General, Usuarios y Permisos',
 };
 
 const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
@@ -92,6 +92,11 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
     'Casa de la Capitulación',
     'Museo Histórico Rafael Urdaneta',
   ],
+  institutionSiglas: {
+    'Acervo Histórico': 'AH',
+    'Casa de la Capitulación': 'CC',
+    'Museo Histórico Rafael Urdaneta': 'MHRU',
+  },
   inventoryClasses: ['Fondo Documental', 'Colección'],
   inventoryCollections: [
     'Archivo Histórico',
@@ -206,6 +211,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   // Cross-tab selections and async flags
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
+  const [configSubTabRequest, setConfigSubTabRequest] = useState<ConfigSection | null>(null);
   const [loadingData, setLoadingData] = useState<boolean>(false);
   const [statusFeedback, setStatusFeedback] = useState<string>('');
   const [statusError, setStatusError] = useState<string>('');
@@ -299,13 +305,17 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               'inventory',
               'reports',
               'blog',
-              'users',
               'config',
             ];
-            if (!data.currentUser.permissions?.[activeTabRef.current]?.view) {
-              const firstAllowed = tabOrder.find(
-                (t) => data.currentUser?.permissions?.[t]?.view
-              );
+            const canViewWithPerms = (tab: AdminTab) =>
+              tab === 'config'
+                ? Boolean(
+                    data.currentUser?.permissions?.config?.view ||
+                      data.currentUser?.permissions?.users?.view
+                  )
+                : Boolean(data.currentUser?.permissions?.[tab]?.view);
+            if (!canViewWithPerms(activeTabRef.current)) {
+              const firstAllowed = tabOrder.find(canViewWithPerms);
               if (firstAllowed) {
                 setActiveTab(firstAllowed);
               }
@@ -345,6 +355,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 data.systemConfig.inventoryCollections.length > 0
                   ? data.systemConfig.inventoryCollections
                   : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryCollections,
+              institutionSiglas: {
+                ...DEFAULT_SYSTEM_CONFIG_FALLBACK.institutionSiglas,
+                ...(data.systemConfig.institutionSiglas ?? {}),
+              },
             });
           }
           if (data.googleSheets) setSheetsConfig(data.googleSheets);
@@ -1508,6 +1522,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     municipality: string;
     parish: string;
     profile: UserProfileType;
+    institution?: string;
   }) => {
     setStatusFeedback('');
     setStatusError('');
@@ -1597,6 +1612,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         }
         const data = (await res.json()) as {
           systemConfig?: SystemGeneralConfig;
+          inventory?: InventoryRecord[];
           error?: string;
         };
         if (!res.ok || !data.systemConfig) {
@@ -1606,7 +1622,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         setSystemConfig({
           ...DEFAULT_SYSTEM_CONFIG_FALLBACK,
           ...data.systemConfig,
+          institutionSiglas: {
+            ...DEFAULT_SYSTEM_CONFIG_FALLBACK.institutionSiglas,
+            ...(data.systemConfig.institutionSiglas ?? {}),
+          },
         });
+        if (Array.isArray(data.inventory)) {
+          setInventory(data.inventory);
+        }
         setStatusFeedback('Configuración general institucional guardada.');
         notifySyncChange('admin');
       } catch {
@@ -1952,21 +1975,21 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     );
   }
 
-  const canViewModule = (mod: AdminTab): boolean => {
-    if (!currentUser || currentUser.isProtected || currentUser.roleId === 'role-superadmin') {
-      return true;
-    }
-    return Boolean(currentUser.permissions?.[mod]?.view);
-  };
-
   const hasModulePermission = (
-    mod: AdminTab,
+    mod: PermissionModuleKey,
     action: 'view' | 'createEdit' | 'approveManage' | 'exportDelete'
   ): boolean => {
     if (!currentUser || currentUser.isProtected || currentUser.roleId === 'role-superadmin') {
       return true;
     }
     return Boolean(currentUser.permissions?.[mod]?.[action]);
+  };
+
+  const canViewModule = (mod: AdminTab): boolean => {
+    if (mod === 'config') {
+      return hasModulePermission('config', 'view') || hasModulePermission('users', 'view');
+    }
+    return hasModulePermission(mod, 'view');
   };
 
   return (
@@ -2120,21 +2143,6 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               </button>
             )}
 
-            {canViewModule('users') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('users')}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'users'
-                    ? 'bg-white text-[#0F2C59]'
-                    : 'text-[#E2E8F0] hover:bg-white/10'
-                }`}
-              >
-                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Usuarios y Permisos</span>
-              </button>
-            )}
-
             {canViewModule('config') && (
               <button
                 type="button"
@@ -2241,7 +2249,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               inventory={inventory}
               newsletterSubscribers={newsletterSubscribers}
               availability={availability}
-              onNavigateTab={(tab) => setActiveTab(tab)}
+              onNavigateTab={(tab) => {
+                if (tab === 'config-users') {
+                  setConfigSubTabRequest('users');
+                  setActiveTab('config');
+                  return;
+                }
+                setActiveTab(tab);
+              }}
             />
           )}
 
@@ -2364,32 +2379,6 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             />
           )}
 
-          {activeTab === 'users' && (
-            <AdminUsersTab
-              roles={roles}
-              staffAccounts={staffAccounts}
-              registeredUsers={registeredUsers}
-              institutionOptions={
-                systemConfig.inventoryInstitutions &&
-                systemConfig.inventoryInstitutions.length > 0
-                  ? systemConfig.inventoryInstitutions
-                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryInstitutions!
-              }
-              currentUser={currentUser}
-              canCreateEdit={hasModulePermission('users', 'createEdit')}
-              canApproveManage={hasModulePermission('users', 'approveManage')}
-              canDeleteExport={hasModulePermission('users', 'exportDelete')}
-              savingRoles={savingRoles}
-              onChangeRoles={setRoles}
-              onSaveRoles={handleSaveRoles}
-              onCreateStaff={handleCreateStaff}
-              onUpdateStaff={handleUpdateStaff}
-              onDeleteStaff={handleDeleteStaff}
-              onCreateVisitorUser={handleCreateVisitorUser}
-              onUpdateVisitorUser={handleUpdateVisitorUser}
-            />
-          )}
-
           {activeTab === 'config' && availability && (
             <AdminSystemConfigTab
               systemConfig={systemConfig}
@@ -2398,6 +2387,15 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               hasGlobalInstitutionAccess={Boolean(
                 currentUser?.hasGlobalInstitutionAccess
               )}
+              canViewSystemSections={hasModulePermission('config', 'view')}
+              canCreateEditSystem={hasModulePermission('config', 'createEdit')}
+              canApproveManageSystem={hasModulePermission('config', 'approveManage')}
+              canViewUsersSection={hasModulePermission('users', 'view')}
+              canCreateEditUsers={hasModulePermission('users', 'createEdit')}
+              canApproveManageUsers={hasModulePermission('users', 'approveManage')}
+              canDeleteExportUsers={hasModulePermission('users', 'exportDelete')}
+              requestedSubTab={configSubTabRequest}
+              onClearRequestedSubTab={() => setConfigSubTabRequest(null)}
               savingSystem={savingSystem}
               savingCalendar={savingCalendar}
               savingSheets={savingSheets}
@@ -2411,6 +2409,18 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               onSaveSheetsConfig={handleSaveSheetsConfig}
               onSyncAllSheets={handleSyncAllSheets}
               onPullAllSheets={handlePullSheetsData}
+              roles={roles}
+              staffAccounts={staffAccounts}
+              registeredUsers={registeredUsers}
+              currentUser={currentUser}
+              savingRoles={savingRoles}
+              onChangeRoles={setRoles}
+              onSaveRoles={handleSaveRoles}
+              onCreateStaff={handleCreateStaff}
+              onUpdateStaff={handleUpdateStaff}
+              onDeleteStaff={handleDeleteStaff}
+              onCreateVisitorUser={handleCreateVisitorUser}
+              onUpdateVisitorUser={handleUpdateVisitorUser}
             />
           )}
         </main>

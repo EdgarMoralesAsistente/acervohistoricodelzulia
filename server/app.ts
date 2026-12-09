@@ -21,11 +21,24 @@ import {
   type GoogleSheetTableName,
 } from './googleSheets.ts';
 import {
+  generateInventoryRegistroId,
+  generateLoanCode,
+  generateRegisteredUserId,
+  generateReservationCode,
+  generateStaffCode,
+  getInstitutionSiglas,
+  normalizeInstitutionNameKey,
+  normalizeInstitutionSiglas,
+  replaceCodeInstitutionSiglas,
+  resolveInstitutionSiglasMap,
+} from './institutionIds.ts';
+import {
   ALL_INSTITUTIONS_VALUE,
   createFullAccessPermissions,
   createSuperAdminRole,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
+  DEFAULT_INSTITUTION_SIGLAS,
   hashPasswordWithSalt,
 } from './seedData.ts';
 import {
@@ -44,6 +57,8 @@ import type {
   AvailabilityConfig,
   BlogArticleRecord,
   BlogPublishStatus,
+  BlogSectionBlockType,
+  BlogSectionRecord,
   BulletinCategoryType,
   InventoryClassType,
   InventoryRecord,
@@ -654,6 +669,7 @@ function resolveStaffSessionProfile(store: ArchiveStoreState, staff: StaffAccoun
 
   return {
     id: staff.id,
+    staffCode: staff.staffCode || staff.id,
     fullName: staff.fullName,
     email: staff.email,
     department: staff.department,
@@ -1001,6 +1017,8 @@ export function createApiApp(): express.Express {
       inventoryCollections: store.systemConfig.inventoryCollections ?? [],
       inventoryInstitutions:
         store.systemConfig.inventoryInstitutions ?? DEFAULT_INSTITUTION_OPTIONS,
+      institutionSiglas:
+        store.systemConfig.institutionSiglas ?? DEFAULT_INSTITUTION_SIGLAS,
       institution: {
         name: store.systemConfig.institutionName,
         subtitle: store.systemConfig.subtitle,
@@ -1128,6 +1146,74 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const maxItems = store.availability.maxItemsPerReservation;
+    if (rawItems.length === 0 || rawItems.length > maxItems) {
+      res.status(400).json({
+        error: `Debe seleccionar entre 1 y ${maxItems} documentos o libros por turno.`,
+      });
+      return;
+    }
+
+    const items: ReservedItem[] = rawItems
+      .map((item) => {
+        const record = (item ?? {}) as Record<string, unknown>;
+        const id = sanitizeText(record.id, 80);
+        const referenceCode = sanitizeText(record.referenceCode, 60);
+        const matchedInv = store.inventory.find(
+          (inv) =>
+            (id && inv.id === id) ||
+            (referenceCode &&
+              inv.topographicSignature.toLowerCase() === referenceCode.toLowerCase())
+        );
+        return {
+          id,
+          title: sanitizeText(record.title, 200),
+          referenceCode,
+          category: sanitizeText(record.category, 60),
+          fundName: sanitizeText(record.fundName, 100),
+          institution:
+            matchedInv?.institution ||
+            sanitizeText(record.institution, 120) ||
+            DEFAULT_INSTITUTION,
+        };
+      })
+      .filter((item) => item.id && item.title && item.referenceCode);
+
+    if (items.length === 0 || items.length > maxItems) {
+      res.status(400).json({ error: 'Lista de documentos seleccionados inválida.' });
+      return;
+    }
+
+    const uniqueItemInstitutions = new Map<string, string>();
+    for (const item of items) {
+      const displayInst = (item.institution || DEFAULT_INSTITUTION).trim() || DEFAULT_INSTITUTION;
+      const key = displayInst.toLowerCase();
+      if (!uniqueItemInstitutions.has(key)) {
+        uniqueItemInstitutions.set(key, displayInst);
+      }
+    }
+
+    if (uniqueItemInstitutions.size > 1) {
+      res.status(400).json({
+        error:
+          'Solo puede reservar documentos pertenecientes a una misma institución por cada reservación. Retire los ejemplares de otra institución para continuar.',
+      });
+      return;
+    }
+
+    const resolvedInstitution =
+      Array.from(uniqueItemInstitutions.values())[0] || DEFAULT_INSTITUTION;
+    const requestedInstitution = sanitizeText(body.institution, 120);
+    if (
+      requestedInstitution &&
+      requestedInstitution.toLowerCase() !== resolvedInstitution.toLowerCase()
+    ) {
+      res.status(400).json({
+        error: `La institución seleccionada («${requestedInstitution}») no coincide con la institución de los documentos solicitados («${resolvedInstitution}»).`,
+      });
+      return;
+    }
+
     let visitorName = '';
     let visitorIdNumber = '';
     let visitorEmail = '';
@@ -1204,8 +1290,13 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const newUser: RegisteredUser = {
-        id: `usr-${crypto.randomUUID()}`,
+      createdNewUser = {
+        id: generateRegisteredUserId(
+          resolvedInstitution,
+          store.registeredUsers,
+          new Date().getFullYear(),
+          store.systemConfig.institutionSiglas
+        ),
         cedula,
         normalizedCedula: normalizeCedula(cedula),
         firstName,
@@ -1215,11 +1306,9 @@ export function createApiApp(): express.Express {
         municipality: mun,
         parish: par,
         profile: rawProfile,
+        institution: resolvedInstitution,
         createdAt: new Date().toISOString(),
       };
-
-      store.registeredUsers = [newUser, ...store.registeredUsers];
-      createdNewUser = newUser;
 
       visitorName = `${firstName} ${lastName}`;
       visitorIdNumber = cedula;
@@ -1229,74 +1318,6 @@ export function createApiApp(): express.Express {
       parish = par;
       userProfile = rawProfile;
       affiliation = `${rawProfile} · ${mun}`;
-    }
-
-    const maxItems = store.availability.maxItemsPerReservation;
-    if (rawItems.length === 0 || rawItems.length > maxItems) {
-      res.status(400).json({
-        error: `Debe seleccionar entre 1 y ${maxItems} documentos o libros por turno.`,
-      });
-      return;
-    }
-
-    const items: ReservedItem[] = rawItems
-      .map((item) => {
-        const record = (item ?? {}) as Record<string, unknown>;
-        const id = sanitizeText(record.id, 80);
-        const referenceCode = sanitizeText(record.referenceCode, 60);
-        const matchedInv = store.inventory.find(
-          (inv) =>
-            (id && inv.id === id) ||
-            (referenceCode &&
-              inv.topographicSignature.toLowerCase() === referenceCode.toLowerCase())
-        );
-        return {
-          id,
-          title: sanitizeText(record.title, 200),
-          referenceCode,
-          category: sanitizeText(record.category, 60),
-          fundName: sanitizeText(record.fundName, 100),
-          institution:
-            matchedInv?.institution ||
-            sanitizeText(record.institution, 120) ||
-            DEFAULT_INSTITUTION,
-        };
-      })
-      .filter((item) => item.id && item.title && item.referenceCode);
-
-    if (items.length === 0 || items.length > maxItems) {
-      res.status(400).json({ error: 'Lista de documentos seleccionados inválida.' });
-      return;
-    }
-
-    const uniqueItemInstitutions = new Map<string, string>();
-    for (const item of items) {
-      const displayInst = (item.institution || DEFAULT_INSTITUTION).trim() || DEFAULT_INSTITUTION;
-      const key = displayInst.toLowerCase();
-      if (!uniqueItemInstitutions.has(key)) {
-        uniqueItemInstitutions.set(key, displayInst);
-      }
-    }
-
-    if (uniqueItemInstitutions.size > 1) {
-      res.status(400).json({
-        error:
-          'Solo puede reservar documentos pertenecientes a una misma institución por cada reservación. Retire los ejemplares de otra institución para continuar.',
-      });
-      return;
-    }
-
-    const resolvedInstitution =
-      Array.from(uniqueItemInstitutions.values())[0] || DEFAULT_INSTITUTION;
-    const requestedInstitution = sanitizeText(body.institution, 120);
-    if (
-      requestedInstitution &&
-      requestedInstitution.toLowerCase() !== resolvedInstitution.toLowerCase()
-    ) {
-      res.status(400).json({
-        error: `La institución seleccionada («${requestedInstitution}») no coincide con la institución de los documentos solicitados («${resolvedInstitution}»).`,
-      });
-      return;
     }
 
     const dayAvailability = computeDayAvailability(store, date);
@@ -1315,12 +1336,23 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const reservationCode = `RES-${new Date().getFullYear()}-${Math.floor(
-      1000 + Math.random() * 9000
-    )}`;
+    if (createdNewUser) {
+      store.registeredUsers = [createdNewUser, ...store.registeredUsers];
+    }
+
+    const resSiglas = getInstitutionSiglas(
+      resolvedInstitution,
+      store.systemConfig.institutionSiglas
+    );
+    const reservationCode = generateReservationCode(
+      resolvedInstitution,
+      store.reservations,
+      new Date().getFullYear(),
+      store.systemConfig.institutionSiglas
+    );
 
     const newReservation: ReadingRoomReservation = {
-      id: `res-${crypto.randomUUID()}`,
+      id: `res-${resSiglas.toLowerCase()}-${crypto.randomUUID()}`,
       reservationCode,
       institution: resolvedInstitution,
       date,
@@ -1426,9 +1458,10 @@ export function createApiApp(): express.Express {
       };
       store.newsletterSubscribers[existingIdx] = subscriber;
     } else {
+      const subSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
       subscriber = {
-        id: `sub-${crypto.randomUUID()}`,
-        folio: `BOL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        id: `sub-${subSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+        folio: `BOL-${subSiglas}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
         fullName,
         email,
         interestArea,
@@ -1677,9 +1710,18 @@ export function createApiApp(): express.Express {
           const loanInstitution = profile.hasGlobalInstitutionAccess
             ? resolveReservationInstitution(target, store)
             : profile.institution;
+          const loanSiglas = getInstitutionSiglas(
+            loanInstitution,
+            store.systemConfig.institutionSiglas
+          );
           const newLoan: ReadingRoomLoan = {
-            id: `loan-${crypto.randomUUID()}`,
-            loanCode: `PRE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+            id: `loan-${loanSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+            loanCode: generateLoanCode(
+              loanInstitution,
+              store.loans,
+              new Date().getFullYear(),
+              store.systemConfig.institutionSiglas
+            ),
             reservationId: target.id,
             reservationCode: target.reservationCode,
             institution: loanInstitution,
@@ -1919,9 +1961,18 @@ export function createApiApp(): express.Express {
         ? requestedInstitution || resolveItemInstitution(itemsForLoan[0], store)
         : profile.institution;
 
+      const loanSiglas = getInstitutionSiglas(
+        loanInstitution,
+        store.systemConfig.institutionSiglas
+      );
       const loan: ReadingRoomLoan = {
-        id: `loan-${crypto.randomUUID()}`,
-        loanCode: `PRE-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        id: `loan-${loanSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+        loanCode: generateLoanCode(
+          loanInstitution,
+          store.loans,
+          now.getFullYear(),
+          store.systemConfig.institutionSiglas
+        ),
         reservationId: reservation.id,
         reservationCode: reservation.reservationCode,
         institution: loanInstitution,
@@ -1998,9 +2049,18 @@ export function createApiApp(): express.Express {
       ? requestedInstitution || resolveItemInstitution(customItems[0], store)
       : profile.institution;
 
+    const directLoanSiglas = getInstitutionSiglas(
+      loanInstitution,
+      store.systemConfig.institutionSiglas
+    );
     const loan: ReadingRoomLoan = {
-      id: `loan-${crypto.randomUUID()}`,
-      loanCode: `PRE-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+      id: `loan-${directLoanSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+      loanCode: generateLoanCode(
+        loanInstitution,
+        store.loans,
+        now.getFullYear(),
+        store.systemConfig.institutionSiglas
+      ),
       reservationId: '',
       reservationCode: 'SALA-DIRECTO',
       institution: loanInstitution,
@@ -2061,6 +2121,7 @@ export function createApiApp(): express.Express {
       res.status(404).json({ error: 'Registro de préstamo no encontrado.' });
       return;
     }
+    const previousLoanCode = loan.loanCode;
 
     if (!isLoanInStaffScope(loan, store, profile)) {
       res.status(403).json({
@@ -2243,6 +2304,12 @@ export function createApiApp(): express.Express {
             return;
           }
           loan.institution = nextInst;
+          loan.loanCode = replaceCodeInstitutionSiglas(
+            loan.loanCode,
+            'PRE',
+            nextInst,
+            store.systemConfig.institutionSiglas
+          );
         }
       }
     }
@@ -2412,6 +2479,11 @@ export function createApiApp(): express.Express {
 
     writeStore(store);
     markStoreHydratedNow();
+    if (previousLoanCode !== loan.loanCode) {
+      await deleteSheetRowsIfAutoEnabled(store, 'Prestamos', 'Codigo_Prestamo', [
+        previousLoanCode,
+      ]);
+    }
     const sheetsToSync: GoogleSheetSyncPayload[] = [buildLoansSheet([loan])];
     if (linkedReservation) {
       sheetsToSync.push(buildReservationsSheet([linkedReservation]));
@@ -2698,6 +2770,98 @@ export function createApiApp(): express.Express {
     const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
     const body = req.body as Partial<SystemGeneralConfig>;
 
+    const nextInstitutions = (() => {
+      const current =
+        store.systemConfig.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
+      if (body.inventoryInstitutions === undefined) return current;
+      if (!profile.hasGlobalInstitutionAccess) return current;
+      const parsed = sanitizeCatalogOptionList(body.inventoryInstitutions, current);
+      return parsed.length > 0 ? parsed : current;
+    })();
+
+    if (
+      Array.isArray(body.inventoryClasses) &&
+      sanitizeCatalogOptionList(body.inventoryClasses, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Clase».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.inventoryCollections) &&
+      sanitizeCatalogOptionList(body.inventoryCollections, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Colección».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.inventoryInstitutions) &&
+      profile.hasGlobalInstitutionAccess &&
+      sanitizeCatalogOptionList(body.inventoryInstitutions, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Institución».',
+      });
+      return;
+    }
+
+    const previousSiglasMap = resolveInstitutionSiglasMap(
+      store.systemConfig.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS],
+      {
+        ...DEFAULT_INSTITUTION_SIGLAS,
+        ...(store.systemConfig.institutionSiglas ?? {}),
+      }
+    );
+
+    const incomingSiglasRaw: Record<string, string> = {};
+    if (
+      profile.hasGlobalInstitutionAccess &&
+      body.institutionSiglas !== undefined &&
+      body.institutionSiglas !== null &&
+      typeof body.institutionSiglas === 'object' &&
+      !Array.isArray(body.institutionSiglas)
+    ) {
+      for (const [k, v] of Object.entries(body.institutionSiglas as Record<string, unknown>)) {
+        if (typeof v === 'string') {
+          incomingSiglasRaw[k] = v;
+        }
+      }
+
+      const seenSiglas = new Map<string, string>();
+      for (const inst of nextInstitutions) {
+        const provided = incomingSiglasRaw[inst];
+        if (provided !== undefined) {
+          const norm = normalizeInstitutionSiglas(provided);
+          if (norm.length < 2) {
+            res.status(400).json({
+              error: `Las siglas de «${inst}» deben tener entre 2 y 10 caracteres alfanuméricos.`,
+            });
+            return;
+          }
+          const conflictInst = seenSiglas.get(norm);
+          if (conflictInst && conflictInst !== inst) {
+            res.status(400).json({
+              error: `Las siglas «${norm}» ya están asignadas a «${conflictInst}». Cada institución debe tener siglas únicas.`,
+            });
+            return;
+          }
+          seenSiglas.set(norm, inst);
+        }
+      }
+    }
+
+    const nextSiglasMap = profile.hasGlobalInstitutionAccess
+      ? resolveInstitutionSiglasMap(nextInstitutions, {
+          ...previousSiglasMap,
+          ...incomingSiglasRaw,
+        })
+      : previousSiglasMap;
+
     const nextConfig: SystemGeneralConfig = {
       institutionName:
         sanitizeText(body.institutionName, 120) || store.systemConfig.institutionName,
@@ -2758,55 +2922,87 @@ export function createApiApp(): express.Express {
         const parsed = sanitizeCatalogOptionList(body.inventoryCollections, current);
         return parsed.length > 0 ? parsed : current;
       })(),
-      inventoryInstitutions: (() => {
-        const current =
-          store.systemConfig.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS];
-        if (body.inventoryInstitutions === undefined) return current;
-        if (!profile.hasGlobalInstitutionAccess) return current;
-        const parsed = sanitizeCatalogOptionList(body.inventoryInstitutions, current);
-        return parsed.length > 0 ? parsed : current;
-      })(),
+      inventoryInstitutions: nextInstitutions,
+      institutionSiglas: nextSiglasMap,
     };
 
-    if (
-      Array.isArray(body.inventoryClasses) &&
-      sanitizeCatalogOptionList(body.inventoryClasses, []).length === 0
-    ) {
-      res.status(400).json({
-        error: 'Debe mantener al menos una opción en el campo «Clase».',
-      });
-      return;
+    // Propagate changed institution siglas to inventory IDs & QR payloads
+    const prevSiglasByInstNorm = new Map<string, string>();
+    for (const [k, v] of Object.entries(previousSiglasMap)) {
+      prevSiglasByInstNorm.set(normalizeInstitutionNameKey(k), v);
     }
 
-    if (
-      Array.isArray(body.inventoryCollections) &&
-      sanitizeCatalogOptionList(body.inventoryCollections, []).length === 0
-    ) {
-      res.status(400).json({
-        error: 'Debe mantener al menos una opción en el campo «Colección».',
-      });
-      return;
-    }
+    const updatedInventoryRecords: InventoryRecord[] = [];
+    const oldRegistroIdsToDelete: string[] = [];
+    const usedRegistroIds = new Set(store.inventory.map((i) => i.registroId.toLowerCase()));
 
-    if (
-      Array.isArray(body.inventoryInstitutions) &&
-      profile.hasGlobalInstitutionAccess &&
-      sanitizeCatalogOptionList(body.inventoryInstitutions, []).length === 0
-    ) {
-      res.status(400).json({
-        error: 'Debe mantener al menos una opción en el campo «Institución».',
+    if (profile.hasGlobalInstitutionAccess) {
+      store.inventory = store.inventory.map((item) => {
+        const inst = item.institution || DEFAULT_INSTITUTION;
+        const instKey = normalizeInstitutionNameKey(inst);
+        const newSig = getInstitutionSiglas(inst, nextSiglasMap);
+        const oldSig = prevSiglasByInstNorm.get(instKey) || getInstitutionSiglas(inst, previousSiglasMap);
+
+        let nextRegId = item.registroId;
+        if (oldSig && newSig && oldSig !== newSig) {
+          const oldPattern = new RegExp(`^INV-${oldSig}-(\\d{4}-\\d+)$`, 'i');
+          const match = item.registroId.match(oldPattern);
+          if (match) {
+            const candidate = `INV-${newSig}-${match[1]}`;
+            if (
+              candidate.toLowerCase() === item.registroId.toLowerCase() ||
+              !usedRegistroIds.has(candidate.toLowerCase())
+            ) {
+              usedRegistroIds.delete(item.registroId.toLowerCase());
+              usedRegistroIds.add(candidate.toLowerCase());
+              oldRegistroIdsToDelete.push(item.registroId);
+              nextRegId = candidate;
+            }
+          }
+        }
+
+        const expectedQr = buildInventoryQrPayload(
+          { ...item, registroId: nextRegId, institution: inst },
+          nextSiglasMap
+        );
+        if (nextRegId !== item.registroId || expectedQr !== item.qrPayload) {
+          const nextItem: InventoryRecord = {
+            ...item,
+            registroId: nextRegId,
+            qrPayload: expectedQr,
+            updatedAt: new Date().toISOString(),
+          };
+          updatedInventoryRecords.push(nextItem);
+          return nextItem;
+        }
+        return item;
       });
-      return;
     }
 
     store.systemConfig = nextConfig;
     writeStore(store);
     markStoreHydratedNow();
-    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+
+    if (oldRegistroIdsToDelete.length > 0) {
+      await deleteSheetRowsIfAutoEnabled(
+        store,
+        'Inventario',
+        'ID_Registro',
+        oldRegistroIdsToDelete
+      );
+    }
+    const sheetsPayloads: GoogleSheetSyncPayload[] = [
       buildConfigSheet(store.systemConfig, store.availability),
-    ]);
+    ];
+    if (updatedInventoryRecords.length > 0) {
+      sheetsPayloads.push(
+        buildInventorySheet(updatedInventoryRecords, false, nextSiglasMap)
+      );
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsPayloads);
     res.json({
       systemConfig: store.systemConfig,
+      inventory: filterInventoryForProfile(store.inventory, profile),
       googleSheets: store.googleSheets,
       sheetsSync,
     });
@@ -2855,16 +3051,42 @@ export function createApiApp(): express.Express {
       .slice(0, 8);
 
     const rawSections = Array.isArray(body.sections) ? body.sections : [];
-    const sections = rawSections
+    const allowedBlockTypes = new Set<BlogSectionBlockType>([
+      'section',
+      'heading',
+      'subheading',
+      'paragraph',
+      'quote',
+      'image',
+      'list',
+      'callout',
+    ]);
+    const sections: BlogSectionRecord[] = rawSections
       .map((s) => {
         const rec = (s ?? {}) as Record<string, unknown>;
-        const heading = sanitizeText(rec.heading, 160);
+        const rawBlock = sanitizeText(rec.blockType, 30) as BlogSectionBlockType;
+        const blockType: BlogSectionBlockType = allowedBlockTypes.has(rawBlock)
+          ? rawBlock
+          : 'section';
+        const heading = sanitizeText(rec.heading, 200);
         const paragraphs = Array.isArray(rec.paragraphs)
           ? rec.paragraphs.map((p) => sanitizeText(p, 2400)).filter(Boolean)
           : [];
-        return { heading, paragraphs };
+        const attribution = sanitizeText(rec.attribution, 180) || undefined;
+        const imageUrl = rec.imageUrl
+          ? sanitizeImageUrl(rec.imageUrl, '') || undefined
+          : undefined;
+        const imageCaption = sanitizeText(rec.imageCaption, 260) || undefined;
+        return {
+          blockType,
+          heading,
+          paragraphs,
+          ...(attribution ? { attribution } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(imageCaption ? { imageCaption } : {}),
+        };
       })
-      .filter((s) => s.heading && s.paragraphs.length > 0);
+      .filter((s) => Boolean(s.heading || s.paragraphs.length > 0 || s.imageUrl));
 
     const rawSources = Array.isArray(body.sources) ? body.sources : [];
     const sources = rawSources
@@ -2898,8 +3120,11 @@ export function createApiApp(): express.Express {
       .replace(/^-|-$/g, '')
       .slice(0, 80);
 
+    const blogSiglas = getInstitutionSiglas(
+      authorAffiliation || store.systemConfig.institutionName
+    );
     const newPost: BlogArticleRecord = {
-      id: `bol-${crypto.randomUUID()}`,
+      id: `bol-${blogSiglas.toLowerCase()}-${crypto.randomUUID()}`,
       slug: slug || `articulo-${Date.now()}`,
       articleNumber:
         sanitizeText(body.articleNumber, 60) ||
@@ -2915,7 +3140,7 @@ export function createApiApp(): express.Express {
         }),
       doiOrFolio:
         sanitizeText(body.doiOrFolio, 60) ||
-        `AHEZ-BOL-${new Date().getFullYear()}-${String(store.blogPosts.length + 1).padStart(3, '0')}`,
+        `${blogSiglas}-BOL-${new Date().getFullYear()}-${String(store.blogPosts.length + 1).padStart(3, '0')}`,
       title,
       subtitle: subtitle || summary.slice(0, 140),
       author: {
@@ -2949,9 +3174,11 @@ export function createApiApp(): express.Express {
       sections:
         sections.length > 0
           ? sections
-          : [{ heading: '01. Desarrollo de la investigación', paragraphs: [summary] }],
-      bodyParagraphs:
-        sections.flatMap((s) => s.paragraphs).slice(0, 3) || [summary],
+          : [{ blockType: 'section', heading: '01. Desarrollo de la investigación', paragraphs: [summary] }],
+      bodyParagraphs: (() => {
+        const extracted = sections.flatMap((s) => s.paragraphs).filter(Boolean).slice(0, 3);
+        return extracted.length > 0 ? extracted : [summary];
+      })(),
       sources,
       relatedReferenceCode: sanitizeText(body.relatedReferenceCode, 60) || undefined,
       status,
@@ -3013,18 +3240,43 @@ export function createApiApp(): express.Express {
       ? body.tags.map((t) => sanitizeText(t, 50)).filter(Boolean).slice(0, 8)
       : existing.tags;
 
-    const sections = Array.isArray(body.sections)
+    const allowedPutBlockTypes = new Set<BlogSectionBlockType>([
+      'section',
+      'heading',
+      'subheading',
+      'paragraph',
+      'quote',
+      'image',
+      'list',
+      'callout',
+    ]);
+    const sections: BlogSectionRecord[] = Array.isArray(body.sections)
       ? body.sections
           .map((s) => {
             const rec = (s ?? {}) as Record<string, unknown>;
+            const rawBlock = sanitizeText(rec.blockType, 30) as BlogSectionBlockType;
+            const blockType: BlogSectionBlockType = allowedPutBlockTypes.has(rawBlock)
+              ? rawBlock
+              : 'section';
+            const heading = sanitizeText(rec.heading, 200);
+            const paragraphs = Array.isArray(rec.paragraphs)
+              ? rec.paragraphs.map((p) => sanitizeText(p, 2400)).filter(Boolean)
+              : [];
+            const attribution = sanitizeText(rec.attribution, 180) || undefined;
+            const imageUrl = rec.imageUrl
+              ? sanitizeImageUrl(rec.imageUrl, '') || undefined
+              : undefined;
+            const imageCaption = sanitizeText(rec.imageCaption, 260) || undefined;
             return {
-              heading: sanitizeText(rec.heading, 160),
-              paragraphs: Array.isArray(rec.paragraphs)
-                ? rec.paragraphs.map((p) => sanitizeText(p, 2400)).filter(Boolean)
-                : [],
+              blockType,
+              heading,
+              paragraphs,
+              ...(attribution ? { attribution } : {}),
+              ...(imageUrl ? { imageUrl } : {}),
+              ...(imageCaption ? { imageCaption } : {}),
             };
           })
-          .filter((s) => s.heading && s.paragraphs.length > 0)
+          .filter((s) => Boolean(s.heading || s.paragraphs.length > 0 || s.imageUrl))
       : existing.sections;
 
     const sources = Array.isArray(body.sources)
@@ -3166,9 +3418,10 @@ export function createApiApp(): express.Express {
         ? rawInterest
         : 'Boletín completo (artículos, noticias y eventos)';
 
+      const adminSubSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
       const subscriber: NewsletterSubscriberRecord = {
-        id: `sub-${crypto.randomUUID()}`,
-        folio: `BOL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        id: `sub-${adminSubSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+        folio: `BOL-${adminSubSiglas}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
         fullName,
         email,
         interestArea,
@@ -3428,8 +3681,9 @@ export function createApiApp(): express.Express {
         rawRecipientIds: body.recipientIds,
       });
 
+      const cmpSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
       const draftCampaign: NewsletterCampaignRecord = {
-        id: `cmp-${crypto.randomUUID()}`,
+        id: `cmp-${cmpSiglas.toLowerCase()}-${crypto.randomUUID()}`,
         campaignName: campaignName || subject,
         subject,
         introText,
@@ -3729,11 +3983,12 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const sendCmpSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
       const baseCampaign: NewsletterCampaignRecord = {
         id:
           campaignId && store.newsletterCampaigns.some((c) => c.id === campaignId)
             ? campaignId
-            : `cmp-${crypto.randomUUID()}`,
+            : `cmp-${sendCmpSiglas.toLowerCase()}-${crypto.randomUUID()}`,
         campaignName: campaignName || subject,
         subject,
         introText,
@@ -3819,7 +4074,6 @@ export function createApiApp(): express.Express {
 
       const duplicateMode = body.duplicateMode === 'update' ? 'update' : 'skip';
       const year = new Date().getFullYear();
-      let autoSeq = store.inventory.length + 1;
 
       const nextInventory = [...store.inventory];
       const existingByRegId = new Map<string, number>();
@@ -3912,13 +4166,12 @@ export function createApiApp(): express.Express {
 
         let registroId = sanitizeText(raw.registroId, 60);
         if (!registroId) {
-          while (
-            existingByRegId.has(`inv-${year}-${String(autoSeq).padStart(4, '0')}`)
-          ) {
-            autoSeq += 1;
-          }
-          registroId = `INV-${year}-${String(autoSeq).padStart(4, '0')}`;
-          autoSeq += 1;
+          registroId = generateInventoryRegistroId(
+            resolvedInstitution,
+            [...nextInventory, ...createdRecords],
+            year,
+            store.systemConfig.institutionSiglas
+          );
         }
 
         const rawDate = sanitizeText(raw.registrationDate, 20);
@@ -3996,15 +4249,22 @@ export function createApiApp(): express.Express {
             observations: sanitizeText(raw.observations, 1200),
             updatedAt: new Date().toISOString(),
           };
-          updatedRecord.qrPayload = buildInventoryQrPayload(updatedRecord);
+          updatedRecord.qrPayload = buildInventoryQrPayload(
+            updatedRecord,
+            store.systemConfig.institutionSiglas
+          );
           nextInventory[existingIndex] = updatedRecord;
           updatedRecords.push(updatedRecord);
           updatedCount += 1;
           continue;
         }
 
+        const invSiglas = getInstitutionSiglas(
+          resolvedInstitution,
+          store.systemConfig.institutionSiglas
+        );
         const newRecord: InventoryRecord = {
-          id: `inv-${crypto.randomUUID()}`,
+          id: `inv-${invSiglas.toLowerCase()}-${crypto.randomUUID()}`,
           registroId,
           registrationDate,
           analyst:
@@ -4038,7 +4298,10 @@ export function createApiApp(): express.Express {
           observations: sanitizeText(raw.observations, 1200),
           updatedAt: new Date().toISOString(),
         };
-        newRecord.qrPayload = buildInventoryQrPayload(newRecord);
+        newRecord.qrPayload = buildInventoryQrPayload(
+          newRecord,
+          store.systemConfig.institutionSiglas
+        );
 
         createdRecords.push(newRecord);
         existingByRegId.set(registroId.toLowerCase(), -1);
@@ -4052,7 +4315,11 @@ export function createApiApp(): express.Express {
       const sheetsSync =
         changedRecords.length > 0
           ? await syncSheetsIfAutoEnabled(store, [
-              buildInventorySheet(changedRecords),
+              buildInventorySheet(
+                changedRecords,
+                false,
+                store.systemConfig.institutionSiglas
+              ),
             ])
           : { synced: false, message: 'Sin registros nuevos o actualizados para sincronizar.' };
 
@@ -4115,18 +4382,12 @@ export function createApiApp(): express.Express {
 
       let registroId = sanitizeText(body.registroId, 60);
       if (!registroId) {
-        const year = new Date().getFullYear();
-        let seq = store.inventory.length + 1;
-        while (
-          store.inventory.some(
-            (item) =>
-              item.registroId.toLowerCase() ===
-              `inv-${year}-${String(seq).padStart(4, '0')}`
-          )
-        ) {
-          seq += 1;
-        }
-        registroId = `INV-${year}-${String(seq).padStart(4, '0')}`;
+        registroId = generateInventoryRegistroId(
+          institution,
+          store.inventory,
+          new Date().getFullYear(),
+          store.systemConfig.institutionSiglas
+        );
       } else if (
         store.inventory.some(
           (item) => item.registroId.toLowerCase() === registroId.toLowerCase()
@@ -4148,8 +4409,12 @@ export function createApiApp(): express.Express {
         Math.min(9999, Math.floor(Number(body.copiesCount) || 1))
       );
 
+      const invSiglas = getInstitutionSiglas(
+        institution,
+        store.systemConfig.institutionSiglas
+      );
       const newRecord: InventoryRecord = {
-        id: `inv-${crypto.randomUUID()}`,
+        id: `inv-${invSiglas.toLowerCase()}-${crypto.randomUUID()}`,
         registroId,
         registrationDate,
         analyst:
@@ -4183,13 +4448,16 @@ export function createApiApp(): express.Express {
         observations: sanitizeText(body.observations, 1200),
         updatedAt: new Date().toISOString(),
       };
-      newRecord.qrPayload = buildInventoryQrPayload(newRecord);
+      newRecord.qrPayload = buildInventoryQrPayload(
+        newRecord,
+        store.systemConfig.institutionSiglas
+      );
 
       store.inventory = [newRecord, ...store.inventory];
       writeStore(store);
       markStoreHydratedNow();
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-        buildInventorySheet([newRecord]),
+        buildInventorySheet([newRecord], false, store.systemConfig.institutionSiglas),
       ]);
       res.status(201).json({
         record: newRecord,
@@ -4367,13 +4635,22 @@ export function createApiApp(): express.Express {
             : existing.observations,
         updatedAt: new Date().toISOString(),
       };
-      updated.qrPayload = buildInventoryQrPayload(updated);
+      updated.qrPayload = buildInventoryQrPayload(
+        updated,
+        store.systemConfig.institutionSiglas
+      );
 
+      const previousRegistroId = existing.registroId;
       store.inventory[idx] = updated;
       writeStore(store);
       markStoreHydratedNow();
+      if (previousRegistroId !== updated.registroId) {
+        await deleteSheetRowsIfAutoEnabled(store, 'Inventario', 'ID_Registro', [
+          previousRegistroId,
+        ]);
+      }
       const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-        buildInventorySheet([updated]),
+        buildInventorySheet([updated], false, store.systemConfig.institutionSiglas),
       ]);
       res.json({
         record: updated,
@@ -4508,6 +4785,8 @@ export function createApiApp(): express.Express {
     requirePermission('users', 'createEdit'),
     async (req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const staffProfile = resolveStaffSessionProfile(store, authReq.adminStaff!);
     const body = req.body as Record<string, unknown>;
     const cedula = sanitizeText(body.cedula, 40);
     const firstName = sanitizeText(body.firstName, 80);
@@ -4517,6 +4796,10 @@ export function createApiApp(): express.Express {
     const municipality = sanitizeText(body.municipality, 80);
     const parish = sanitizeText(body.parish, 80);
     const profile = sanitizeText(body.profile, 60) as UserProfileType;
+    const requestedInstitution = sanitizeText(body.institution, 120);
+    const userInstitution = staffProfile.hasGlobalInstitutionAccess
+      ? requestedInstitution || DEFAULT_INSTITUTION
+      : staffProfile.institution;
 
     if (!cedula || !firstName || !lastName || !email || !municipality || !parish) {
       res.status(400).json({ error: 'Complete todos los campos del perfil de usuario.' });
@@ -4532,7 +4815,12 @@ export function createApiApp(): express.Express {
     }
 
     const newUser: RegisteredUser = {
-      id: `usr-${crypto.randomUUID()}`,
+      id: generateRegisteredUserId(
+        userInstitution,
+        store.registeredUsers,
+        new Date().getFullYear(),
+        store.systemConfig.institutionSiglas
+      ),
       cedula,
       normalizedCedula: normalizeCedula(cedula),
       firstName,
@@ -4542,6 +4830,7 @@ export function createApiApp(): express.Express {
       municipality,
       parish,
       profile,
+      institution: userInstitution,
       createdAt: new Date().toISOString(),
     };
 
@@ -4596,6 +4885,18 @@ export function createApiApp(): express.Express {
     }
     if (body.parish !== undefined) {
       user.parish = sanitizeText(body.parish, 80) || user.parish;
+    }
+    if (body.institution !== undefined) {
+      const nextInst = sanitizeText(body.institution, 120);
+      if (nextInst) {
+        user.institution = nextInst;
+        user.id = replaceCodeInstitutionSiglas(
+          user.id,
+          'USR',
+          nextInst,
+          store.systemConfig.institutionSiglas
+        );
+      }
     }
     if (body.profile !== undefined) {
       const nextProfile = sanitizeText(body.profile, 60) as UserProfileType;
@@ -4776,8 +5077,15 @@ export function createApiApp(): express.Express {
       const hash =
         rawPassword && salt ? hashPasswordWithSalt(rawPassword, salt) : undefined;
 
+      const staffCode = generateStaffCode(
+        institution,
+        store.staffAccounts,
+        new Date().getFullYear(),
+        store.systemConfig.institutionSiglas
+      );
       const staff: StaffAccount = {
-        id: `stf-${crypto.randomUUID()}`,
+        id: staffCode,
+        staffCode,
         fullName,
         cedula,
         email,
@@ -4892,6 +5200,18 @@ export function createApiApp(): express.Express {
           return;
         }
         target.institution = nextInst;
+        target.staffCode = replaceCodeInstitutionSiglas(
+          target.staffCode ||
+            generateStaffCode(
+              nextInst,
+              store.staffAccounts,
+              new Date().getFullYear(),
+              store.systemConfig.institutionSiglas
+            ),
+          'STF',
+          nextInst,
+          store.systemConfig.institutionSiglas
+        );
       }
       if (body.status === 'Activo' || body.status === 'Suspendido') {
         target.status = body.status;

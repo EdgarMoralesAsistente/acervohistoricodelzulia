@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { BulletinModal } from './components/BulletinModal';
+import { CatalogSearchSubpage } from './components/CatalogSearchSubpage';
 import { CollectionsSection } from './components/CollectionsSection';
 import { ConsultationSection } from './components/ConsultationSection';
 import { DocumentModal, type InspectableRecord } from './components/DocumentModal';
@@ -47,9 +48,17 @@ function toReservedItem(doc: ArchivalDocument): ReservedItem {
   };
 }
 
+type AppViewMode = 'public' | 'search' | 'admin';
+
+function resolveViewModeFromHash(hash: string): AppViewMode {
+  if (hash === '#admin') return 'admin';
+  if (hash === '#catalogo' || hash === '#buscador') return 'search';
+  return 'public';
+}
+
 export default function App() {
-  const [viewMode, setViewMode] = useState<'public' | 'admin'>(() =>
-    window.location.hash === '#admin' ? 'admin' : 'public'
+  const [viewMode, setViewMode] = useState<AppViewMode>(() =>
+    resolveViewModeFromHash(window.location.hash)
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedInstitution, setSelectedInstitution] = useState<string>('Todas');
@@ -74,11 +83,9 @@ export default function App() {
   const [basketWarning, setBasketWarning] = useState<string>('');
   const [reservationOpen, setReservationOpen] = useState<boolean>(false);
 
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-
   useEffect(() => {
     const handleHashChange = () => {
-      setViewMode(window.location.hash === '#admin' ? 'admin' : 'public');
+      setViewMode(resolveViewModeFromHash(window.location.hash));
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
@@ -132,7 +139,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (viewMode !== 'public') return;
+    if (viewMode === 'admin') return;
 
     void loadPublicState();
 
@@ -294,21 +301,41 @@ export default function App() {
     selectedFundId,
   ]);
 
-  const handleOpenCatalog = () => {
-    const catalogElement = document.getElementById('catalogo');
-    if (catalogElement) {
-      catalogElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const handleOpenSearchSubpage = () => {
+    window.history.replaceState(null, '', '#catalogo');
+    setViewMode('search');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleNavigateToPublicSection = (sectionId: string) => {
+    const cleanId = sectionId.replace(/^#/, '') || 'inicio';
+    window.history.replaceState(null, '', `#${cleanId}`);
+    if (viewMode !== 'public') {
+      setViewMode('public');
+      window.setTimeout(() => {
+        if (cleanId === 'inicio') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        const target = document.getElementById(cleanId);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 60);
+      return;
     }
-    window.setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 300);
+    if (cleanId === 'inicio') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const target = document.getElementById(cleanId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   const handleNavigateToLibrary = () => {
-    const libraryElement = document.getElementById('biblioteca');
-    if (libraryElement) {
-      libraryElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    handleNavigateToPublicSection('biblioteca');
   };
 
   const handleExploreFund = (fund: CollectionFund) => {
@@ -316,10 +343,7 @@ export default function App() {
     setSelectedInstitution('Todas');
     setSelectedCategory('Todo');
     setSearchQuery('');
-    const catalogElement = document.getElementById('catalogo');
-    if (catalogElement) {
-      catalogElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    handleOpenSearchSubpage();
   };
 
   const handleSelectInstitutionBranch = (institutionName: string) => {
@@ -330,6 +354,7 @@ export default function App() {
     setSelectedFundId(null);
     setSelectedCategory('Todo');
     setSearchQuery('');
+    handleOpenSearchSubpage();
   };
 
   const addItemToBasket = (item: ReservedItem): boolean => {
@@ -439,69 +464,88 @@ export default function App() {
       </a>
 
       <Header
-        onOpenCatalog={handleOpenCatalog}
+        onOpenCatalog={handleOpenSearchSubpage}
+        isCatalogActive={viewMode === 'search'}
+        onNavigateToSection={handleNavigateToPublicSection}
         onNavigateToLibrary={handleNavigateToLibrary}
         onOpenAdmin={handleOpenAdmin}
       />
 
       <main id="contenido-principal" className="flex-1">
-        <HeroSection
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          selectedInstitution={selectedInstitution}
-          availableInstitutions={availableInstitutions}
-          onSelectInstitution={(inst) => {
-            setSelectedInstitution(inst);
-            setSelectedFundId(null);
-          }}
-          selectedCategory={selectedCategory}
-          availableCollections={availableCollections}
-          onSelectCategory={(cat) => {
-            setSelectedCategory(cat);
-            setSelectedFundId(null);
-          }}
-          selectedFundId={selectedFundId}
-          onClearFundFilter={() => setSelectedFundId(null)}
-          filteredDocuments={filteredDocuments}
-          totalCount={catalogDocuments.length}
-          onSelectDocument={(doc) => setInspectableRecord({ kind: 'document', data: doc })}
-          basketItems={basketItems}
-          maxBasketItems={maxBasketItems}
-          basketWarning={basketWarning}
-          onToggleBasketItem={handleToggleBasketDoc}
-          onOpenReservationModal={() => setReservationOpen(true)}
-          searchInputRef={searchInputRef}
-        />
+        {viewMode === 'search' ? (
+          <CatalogSearchSubpage
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            selectedInstitution={selectedInstitution}
+            availableInstitutions={availableInstitutions}
+            onSelectInstitution={(inst) => {
+              setSelectedInstitution(inst);
+              setSelectedFundId(null);
+            }}
+            selectedCategory={selectedCategory}
+            availableCollections={availableCollections}
+            onSelectCategory={(cat) => {
+              setSelectedCategory(cat);
+              setSelectedFundId(null);
+            }}
+            selectedFundId={selectedFundId}
+            onClearFundFilter={() => setSelectedFundId(null)}
+            filteredDocuments={filteredDocuments}
+            totalCount={catalogDocuments.length}
+            onSelectDocument={(doc) => setInspectableRecord({ kind: 'document', data: doc })}
+            basketItems={basketItems}
+            maxBasketItems={maxBasketItems}
+            basketWarning={basketWarning}
+            onToggleBasketItem={handleToggleBasketDoc}
+            onOpenReservationModal={() => setReservationOpen(true)}
+            onBackToPortal={() => handleNavigateToPublicSection('inicio')}
+          />
+        ) : (
+          <>
+            <HeroSection
+              totalCount={catalogDocuments.length}
+              institutionCount={
+                availableInstitutions.length > 0
+                  ? availableInstitutions.length
+                  : configuredInstitutions.length
+              }
+              hours={institutionInfo.hours}
+              onOpenSearchSubpage={handleOpenSearchSubpage}
+              onOpenReservationModal={() => setReservationOpen(true)}
+            />
 
-        <InstitutionalMetrics onSelectInstitution={handleSelectInstitutionBranch} />
+            <InstitutionalMetrics onSelectInstitution={handleSelectInstitutionBranch} />
 
-        <CollectionsSection
-          activeFundId={selectedFundId}
-          onExploreFund={handleExploreFund}
-        />
+            <CollectionsSection
+              activeFundId={selectedFundId}
+              onExploreFund={handleExploreFund}
+            />
 
-        <FeaturedPieceSection
-          onOpenFeaturedModal={() =>
-            setInspectableRecord({ kind: 'featured', data: FEATURED_PIECE })
-          }
-        />
+            <FeaturedPieceSection
+              onOpenFeaturedModal={() =>
+                setInspectableRecord({ kind: 'featured', data: FEATURED_PIECE })
+              }
+            />
 
-        <HistoricalBulletinSection
-          entries={publishedBlogPosts}
-          selectedTag={selectedBlogTag}
-          onSelectTag={setSelectedBlogTag}
-          onSelectEntry={(entry) => setSelectedBulletin(entry)}
-        />
+            <HistoricalBulletinSection
+              entries={publishedBlogPosts}
+              selectedTag={selectedBlogTag}
+              onSelectTag={setSelectedBlogTag}
+              onSelectEntry={(entry) => setSelectedBulletin(entry)}
+            />
 
-        <ConsultationSection
-          institution={institutionInfo}
-          onOpenAppointment={() => setReservationOpen(true)}
-        />
+            <ConsultationSection
+              institution={institutionInfo}
+              onOpenAppointment={() => setReservationOpen(true)}
+            />
+          </>
+        )}
       </main>
 
       <Footer
         institution={institutionInfo}
-        onOpenCatalog={handleOpenCatalog}
+        onOpenCatalog={handleOpenSearchSubpage}
+        onNavigateToSection={handleNavigateToPublicSection}
         onOpenAppointment={() => setReservationOpen(true)}
         onOpenAdmin={handleOpenAdmin}
       />
@@ -560,6 +604,7 @@ export default function App() {
 
       <BulletinModal
         entry={selectedBulletin}
+        institution={institutionInfo}
         basketWarning={basketWarning}
         onClose={() => {
           setSelectedBulletin(null);

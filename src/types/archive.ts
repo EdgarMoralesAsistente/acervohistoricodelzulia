@@ -133,9 +133,23 @@ export interface BulletinSourceReference {
   archiveCode?: string;
 }
 
+export type BlogSectionBlockType =
+  | 'section'
+  | 'heading'
+  | 'subheading'
+  | 'paragraph'
+  | 'quote'
+  | 'image'
+  | 'list'
+  | 'callout';
+
 export interface BulletinSection {
+  blockType?: BlogSectionBlockType;
   heading: string;
   paragraphs: string[];
+  attribution?: string;
+  imageUrl?: string;
+  imageCaption?: string;
 }
 
 export interface BulletinEntry {
@@ -264,6 +278,7 @@ export interface RegisteredUser {
   municipality: string;
   parish: string;
   profile: UserProfileType;
+  institution?: string;
   createdAt: string;
 }
 
@@ -379,6 +394,7 @@ export interface SystemGeneralConfig {
   inventoryClasses?: string[];
   inventoryCollections?: string[];
   inventoryInstitutions?: string[];
+  institutionSiglas?: Record<string, string>;
 }
 
 export interface SlotAvailability {
@@ -481,6 +497,7 @@ export interface AdminRoleDefinition {
 
 export interface StaffAccount {
   id: string;
+  staffCode?: string;
   fullName: string;
   cedula: string;
   email: string;
@@ -494,6 +511,7 @@ export interface StaffAccount {
 
 export interface AuthenticatedStaffProfile {
   id: string;
+  staffCode?: string;
   fullName: string;
   email: string;
   department: string;

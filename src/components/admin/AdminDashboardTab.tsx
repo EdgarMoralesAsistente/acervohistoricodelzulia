@@ -21,7 +21,7 @@ interface AdminDashboardTabProps {
   newsletterSubscribers?: NewsletterSubscriberRecord[];
   availability: AvailabilityConfig | null;
   onNavigateTab: (
-    tab: 'reservations' | 'loans' | 'inventory' | 'blog' | 'users' | 'reports'
+    tab: 'reservations' | 'loans' | 'inventory' | 'blog' | 'reports' | 'config-users'
   ) => void;
 }
 
@@ -592,7 +592,8 @@ export function AdminDashboardTab({
               </h2>
               <button
                 type="button"
-                onClick={() => onNavigateTab('users')}
+                onClick={() => onNavigateTab('config-users')}
+                title="Abrir Usuarios y Permisos dentro de Configuración General"
                 className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] cursor-pointer"
               >
                 Directorio

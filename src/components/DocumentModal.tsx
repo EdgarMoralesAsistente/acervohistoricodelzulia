@@ -170,11 +170,11 @@ export function DocumentModal({
             </div>
           </dl>
 
-          {/* Description & Excerpt */}
+          {/* Resumen Analítico & Etiquetas de Contenido */}
           <div className="space-y-4">
             <div>
               <h3 className="font-serif text-base font-semibold text-[#1A1A1A]">
-                Descripción y alcance
+                Resumen Analítico
               </h3>
               <p className="mt-1.5 text-sm text-[#4A5568] leading-relaxed">
                 {isFeatured ? record.data.description : record.data.summary}
@@ -183,7 +183,7 @@ export function DocumentModal({
 
             <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
               <p className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                {isFeatured ? 'Notas curatoriales' : 'Extracto o transcripción referencial'}
+                {isFeatured ? 'Notas curatoriales' : 'Etiquetas de Contenido'}
               </p>
               <p className="mt-2 font-serif italic text-sm text-[#1A1A1A] leading-relaxed">
                 «{isFeatured ? record.data.curatorialNotes : record.data.transcriptExcerpt}»

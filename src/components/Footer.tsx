@@ -5,6 +5,7 @@ import type { InstitutionInfo } from '../types/archive';
 interface FooterProps {
   institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
   onOpenCatalog: () => void;
+  onNavigateToSection?: (sectionId: string) => void;
   onOpenAppointment: () => void;
   onOpenAdmin: () => void;
 }
@@ -12,9 +13,16 @@ interface FooterProps {
 export function Footer({
   institution = INSTITUTION_INFO,
   onOpenCatalog,
+  onNavigateToSection,
   onOpenAppointment,
   onOpenAdmin,
 }: FooterProps) {
+  const handleAnchorClick = (sectionId: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!onNavigateToSection) return;
+    e.preventDefault();
+    onNavigateToSection(sectionId);
+  };
+
   return (
     <footer id="contacto" className="bg-[#0F2C59] text-[#F9F9F7]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
@@ -39,27 +47,47 @@ export function Footer({
             </h3>
             <ul className="space-y-2.5 text-sm text-[#E2E8F0]">
               <li>
-                <a href="#institucion" className="hover:text-white hover:underline transition-colors">
+                <a
+                  href="#institucion"
+                  onClick={handleAnchorClick('institucion')}
+                  className="hover:text-white hover:underline transition-colors"
+                >
                   La Institución
                 </a>
               </li>
               <li>
-                <a href="#colecciones" className="hover:text-white hover:underline transition-colors">
+                <a
+                  href="#colecciones"
+                  onClick={handleAnchorClick('colecciones')}
+                  className="hover:text-white hover:underline transition-colors"
+                >
                   Fondos y Colecciones
                 </a>
               </li>
               <li>
-                <a href="#biblioteca" className="hover:text-white hover:underline transition-colors">
+                <a
+                  href="#biblioteca"
+                  onClick={handleAnchorClick('biblioteca')}
+                  className="hover:text-white hover:underline transition-colors"
+                >
                   Biblioteca de Temas Zulianos
                 </a>
               </li>
               <li>
-                <a href="#boletin" className="hover:text-white hover:underline transition-colors">
+                <a
+                  href="#boletin"
+                  onClick={handleAnchorClick('boletin')}
+                  className="hover:text-white hover:underline transition-colors"
+                >
                   Boletín
                 </a>
               </li>
               <li>
-                <a href="#consulta" className="hover:text-white hover:underline transition-colors">
+                <a
+                  href="#consulta"
+                  onClick={handleAnchorClick('consulta')}
+                  className="hover:text-white hover:underline transition-colors"
+                >
                   Consulta y Normativa
                 </a>
               </li>
@@ -69,7 +97,7 @@ export function Footer({
                   onClick={onOpenCatalog}
                   className="hover:text-white hover:underline transition-colors text-left cursor-pointer"
                 >
-                  Catálogo Digital
+                  Buscador del Catálogo
                 </button>
               </li>
               <li>

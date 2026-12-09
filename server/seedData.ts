@@ -16,6 +16,11 @@ export const DEFAULT_INSTITUTION_OPTIONS: string[] = [
   'Casa de la Capitulación',
   'Museo Histórico Rafael Urdaneta',
 ];
+export const DEFAULT_INSTITUTION_SIGLAS: Record<string, string> = {
+  'Acervo Histórico': 'AH',
+  'Casa de la Capitulación': 'CC',
+  'Museo Histórico Rafael Urdaneta': 'MHRU',
+};
 
 export function hashPasswordWithSalt(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
@@ -52,6 +57,7 @@ export function createEdgarSuperAdminAccount(): StaffAccount {
   const salt = crypto.randomBytes(16).toString('hex');
   return {
     id: 'stf-superadmin-edgar',
+    staffCode: 'STF-AHEZ-2026-0000',
     fullName: 'Edgar Morales',
     cedula: 'V-14.002.703',
     email: 'edgar@morales.com',
@@ -90,15 +96,16 @@ export const DEFAULT_SYSTEM_CONFIG: SystemGeneralConfig = {
     'Preservación y Digitalización',
   ],
   inventoryInstitutions: [...DEFAULT_INSTITUTION_OPTIONS],
+  institutionSiglas: { ...DEFAULT_INSTITUTION_SIGLAS },
 };
 
 export function createSeedLoans(): ReadingRoomLoan[] {
   return [
     {
       id: 'loan-seed-1',
-      loanCode: 'PRE-2026-0814',
+      loanCode: 'PRE-AH-2026-0814',
       reservationId: 'res-seed-5',
-      reservationCode: 'RES-2026-4121',
+      reservationCode: 'RES-AH-2026-4121',
       institution: 'Acervo Histórico',
       date: '2026-12-01',
       timeSlot: '10:30',
@@ -127,9 +134,9 @@ export function createSeedLoans(): ReadingRoomLoan[] {
     },
     {
       id: 'loan-seed-2',
-      loanCode: 'PRE-2026-0815',
+      loanCode: 'PRE-AH-2026-0815',
       reservationId: 'res-seed-1',
-      reservationCode: 'RES-2026-4108',
+      reservationCode: 'RES-AH-2026-4108',
       institution: 'Acervo Histórico',
       date: '2026-12-02',
       timeSlot: '08:30',
@@ -165,9 +172,9 @@ export function createSeedLoans(): ReadingRoomLoan[] {
     },
     {
       id: 'loan-seed-3',
-      loanCode: 'PRE-2026-0801',
+      loanCode: 'PRE-CC-2026-0801',
       reservationId: 'res-seed-4',
-      reservationCode: 'RES-2026-4092',
+      reservationCode: 'RES-CC-2026-4092',
       institution: 'Casa de la Capitulación',
       date: '2026-11-27',
       timeSlot: '13:30',
@@ -700,6 +707,7 @@ export function createSeedStaffAccounts(): StaffAccount[] {
     createEdgarSuperAdminAccount(),
     {
       id: 'stf-1',
+      staffCode: 'STF-AHEZ-2026-0001',
       fullName: 'MSc. Rafael Ángel Bracho',
       cedula: 'V-11.204.881',
       email: 'r.bracho@acervohistoricozulia.gob.ve',
@@ -711,6 +719,7 @@ export function createSeedStaffAccounts(): StaffAccount[] {
     },
     {
       id: 'stf-2',
+      staffCode: 'STF-AH-2026-0001',
       fullName: 'Lic. Sofía Urdaneta Morales',
       cedula: 'V-15.890.312',
       email: 's.urdaneta@acervohistoricozulia.gob.ve',
@@ -722,6 +731,7 @@ export function createSeedStaffAccounts(): StaffAccount[] {
     },
     {
       id: 'stf-3',
+      staffCode: 'STF-CC-2026-0001',
       fullName: 'Ing. Teresa Mavárez Villasmil',
       cedula: 'V-17.445.009',
       email: 't.mavarez@acervohistoricozulia.gob.ve',
@@ -733,6 +743,7 @@ export function createSeedStaffAccounts(): StaffAccount[] {
     },
     {
       id: 'stf-4',
+      staffCode: 'STF-MHRU-2026-0001',
       fullName: 'Lcdo. Alberto Pirela Zambrano',
       cedula: 'V-20.118.674',
       email: 'a.pirela@acervohistoricozulia.gob.ve',
@@ -750,7 +761,7 @@ export function createSeedInventory(): InventoryRecord[] {
   return [
     {
       id: 'inv-seed-01',
-      registroId: 'INV-2026-0001',
+      registroId: 'INV-AH-2026-0001',
       registrationDate: '2026-10-08',
       analyst: 'MSc. Rafael Ángel Bracho',
       recordClass: 'Fondo Documental',
@@ -779,7 +790,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-02',
-      registroId: 'INV-2026-0002',
+      registroId: 'INV-AH-2026-0002',
       registrationDate: '2026-10-12',
       analyst: 'Ing. Teresa Mavárez Villasmil',
       recordClass: 'Fondo Documental',
@@ -808,7 +819,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-03',
-      registroId: 'INV-2026-0003',
+      registroId: 'INV-AH-2026-0003',
       registrationDate: '2026-10-15',
       analyst: 'Lic. Sofía Urdaneta Morales',
       recordClass: 'Colección',
@@ -837,7 +848,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-04',
-      registroId: 'INV-2026-0004',
+      registroId: 'INV-CC-2026-0004',
       registrationDate: '2026-10-18',
       analyst: 'Lcdo. Alberto Pirela Zambrano',
       recordClass: 'Colección',
@@ -866,7 +877,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-05',
-      registroId: 'INV-2026-0005',
+      registroId: 'INV-MHRU-2026-0005',
       registrationDate: '2026-10-21',
       analyst: 'Lcdo. Alberto Pirela Zambrano',
       recordClass: 'Colección',
@@ -895,7 +906,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-06',
-      registroId: 'INV-2026-0006',
+      registroId: 'INV-AH-2026-0006',
       registrationDate: '2026-10-25',
       analyst: 'Lic. Sofía Urdaneta Morales',
       recordClass: 'Fondo Documental',
@@ -924,7 +935,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-07',
-      registroId: 'INV-2026-0007',
+      registroId: 'INV-AH-2026-0007',
       registrationDate: '2026-10-28',
       analyst: 'Lic. Sofía Urdaneta Morales',
       recordClass: 'Colección',
@@ -953,7 +964,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-08',
-      registroId: 'INV-2026-0008',
+      registroId: 'INV-CC-2026-0008',
       registrationDate: '2026-11-02',
       analyst: 'Ing. Teresa Mavárez Villasmil',
       recordClass: 'Colección',
@@ -982,7 +993,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-09',
-      registroId: 'INV-2026-0009',
+      registroId: 'INV-CC-2026-0009',
       registrationDate: '2026-11-06',
       analyst: 'MSc. Rafael Ángel Bracho',
       recordClass: 'Fondo Documental',
@@ -1011,7 +1022,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-10',
-      registroId: 'INV-2026-0010',
+      registroId: 'INV-MHRU-2026-0010',
       registrationDate: '2026-11-10',
       analyst: 'Ing. Teresa Mavárez Villasmil',
       recordClass: 'Fondo Documental',
@@ -1040,7 +1051,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-11',
-      registroId: 'INV-2026-0011',
+      registroId: 'INV-MHRU-2026-0011',
       registrationDate: '2026-11-15',
       analyst: 'Lcdo. Alberto Pirela Zambrano',
       recordClass: 'Colección',
@@ -1069,7 +1080,7 @@ export function createSeedInventory(): InventoryRecord[] {
     },
     {
       id: 'inv-seed-12',
-      registroId: 'INV-2026-0012',
+      registroId: 'INV-AH-2026-0012',
       registrationDate: '2026-11-20',
       analyst: 'Lic. Sofía Urdaneta Morales',
       recordClass: 'Fondo Documental',

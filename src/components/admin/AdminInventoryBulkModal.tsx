@@ -30,6 +30,7 @@ interface AdminInventoryBulkModalProps {
   defaultInstitution?: string;
   isInstitutionLocked?: boolean;
   configuredInstitutions?: string[];
+  institutionSiglas?: Record<string, string>;
   configuredClasses?: string[];
   configuredCollections?: string[];
   onClose: () => void;
@@ -46,6 +47,7 @@ export function AdminInventoryBulkModal({
   defaultInstitution = 'Acervo Histórico',
   isInstitutionLocked = false,
   configuredInstitutions = [],
+  institutionSiglas,
   configuredClasses = [],
   configuredCollections = [],
   onClose,
@@ -152,6 +154,7 @@ export function AdminInventoryBulkModal({
         institutions: isInstitutionLocked
           ? [defaultInstitution]
           : configuredInstitutions,
+        institutionSiglas,
         classes: configuredClasses,
         collections: configuredCollections,
         hasGlobalInstitutionAccess: !isInstitutionLocked,

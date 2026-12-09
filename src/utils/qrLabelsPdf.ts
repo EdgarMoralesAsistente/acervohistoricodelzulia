@@ -13,6 +13,7 @@ export interface QrLabelPrintEntry {
 
 export interface GenerateQrLabelsPdfInput {
   institutionName: string;
+  institutionSiglas?: Record<string, string>;
   reportTitle: string;
   locationSummary: string;
   layout: QrLabelLayoutFormat;
@@ -46,7 +47,7 @@ export async function generateQrLabelsPdf(
   const qrCache = new Map<string, string>();
   for (const item of expanded) {
     if (qrCache.has(item.id)) continue;
-    const payload = getCanonicalInventoryQrString(item);
+    const payload = getCanonicalInventoryQrString(item, input.institutionSiglas);
     const dataUrl = await QRCode.toDataURL(payload, {
       errorCorrectionLevel: 'M',
       margin: 3,

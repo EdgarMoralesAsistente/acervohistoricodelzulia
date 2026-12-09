@@ -377,12 +377,15 @@ export function AdminQrReportPanel({
       const nextMap: Record<string, string> = {};
       for (const rec of uniqueRecords) {
         try {
-          const url = await QRCode.toDataURL(getCanonicalInventoryQrString(rec), {
-            errorCorrectionLevel: 'M',
-            margin: 3,
-            width: 320,
-            color: { dark: '#0F2C59', light: '#FFFFFF' },
-          });
+          const url = await QRCode.toDataURL(
+            getCanonicalInventoryQrString(rec, systemConfig.institutionSiglas),
+            {
+              errorCorrectionLevel: 'M',
+              margin: 3,
+              width: 320,
+              color: { dark: '#0F2C59', light: '#FFFFFF' },
+            }
+          );
           nextMap[rec.id] = url;
         } catch {
           // Skip failed QR
@@ -397,7 +400,7 @@ export function AdminQrReportPanel({
     return () => {
       active = false;
     };
-  }, [printEntries]);
+  }, [printEntries, systemConfig.institutionSiglas]);
 
   const activeLocationLabel = useMemo(() => {
     if (selectionMode === 'single') {
@@ -470,6 +473,7 @@ export function AdminQrReportPanel({
     try {
       const pdf = await generateQrLabelsPdf({
         institutionName: systemConfig.institutionName,
+        institutionSiglas: systemConfig.institutionSiglas,
         reportTitle:
           reportHeaderTitle.trim() ||
           'Reporte de Etiquetas QR por Ubicación en Estantería',
@@ -510,7 +514,7 @@ export function AdminQrReportPanel({
         record.collection,
         record.location || 'Por asignar',
         copies,
-        getCanonicalInventoryQrString(record),
+        getCanonicalInventoryQrString(record, systemConfig.institutionSiglas),
       ]
         .map(escapeCsvCell)
         .join(',')
@@ -1076,7 +1080,7 @@ export function AdminQrReportPanel({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Ej. INV-2026, AHEZ-BTZ..."
+                    placeholder="Ej. INV-AH-2026, INV-CC, AHEZ-BTZ..."
                     className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                   />
                 </div>

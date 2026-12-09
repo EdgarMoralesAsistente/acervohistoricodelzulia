@@ -1,4 +1,5 @@
 import type { InventoryRecord } from '../types/archive';
+import { getInstitutionSiglas } from './institutionIds';
 
 export interface ParsedInventoryQrPayload {
   t: 'AHEZ-INV';
@@ -9,6 +10,7 @@ export interface ParsedInventoryQrPayload {
   aut: string;
   cls: string;
   ins?: string;
+  cod?: string;
   col: string;
   ubi: string;
 }
@@ -39,8 +41,10 @@ export function buildInventoryQrPayload(
     | 'recordClass'
     | 'collection'
     | 'location'
-  > & { institution?: string }
+  > & { institution?: string },
+  customSiglas?: Record<string, string>
 ): string {
+  const institution = item.institution || 'Acervo Histórico';
   const payload: ParsedInventoryQrPayload = {
     t: 'AHEZ-INV',
     id: item.id,
@@ -49,17 +53,39 @@ export function buildInventoryQrPayload(
     tit: item.title.slice(0, 120),
     aut: item.authors.slice(0, 80),
     cls: item.recordClass,
-    ins: (item.institution || 'Acervo Histórico').slice(0, 80),
+    ins: institution.slice(0, 80),
+    cod: getInstitutionSiglas(institution, customSiglas),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   };
   return JSON.stringify(payload);
 }
 
-export function getCanonicalInventoryQrString(item: InventoryRecord): string {
-  return item.qrPayload && item.qrPayload.trim().startsWith('{')
-    ? item.qrPayload
-    : buildInventoryQrPayload(item);
+export function getCanonicalInventoryQrString(
+  item: InventoryRecord,
+  customSiglas?: Record<string, string>
+): string {
+  const raw = item.qrPayload?.trim();
+  if (raw && raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<ParsedInventoryQrPayload>;
+      const inst = item.institution || 'Acervo Histórico';
+      const expectedSiglas = getInstitutionSiglas(inst, customSiglas);
+      if (
+        parsed.t === 'AHEZ-INV' &&
+        parsed.id === item.id &&
+        parsed.reg === item.registroId &&
+        parsed.sig === item.topographicSignature &&
+        parsed.ins === inst.slice(0, 80) &&
+        parsed.cod === expectedSiglas
+      ) {
+        return raw;
+      }
+    } catch {
+      // Rebuild canonical QR JSON when cached payload is malformed
+    }
+  }
+  return buildInventoryQrPayload(item, customSiglas);
 }
 
 export function parseInventoryQrScan(

@@ -16,6 +16,13 @@ import {
   validateGoogleSheetsWebhookUrl,
 } from './googleSheets.ts';
 import {
+  generateRegisteredUserId,
+  generateStaffCode,
+  getInstitutionSiglas,
+  migrateLegacyCodeWithSiglas,
+  resolveInstitutionSiglasMap,
+} from './institutionIds.ts';
+import {
   ALL_INSTITUTIONS_VALUE,
   createEdgarSuperAdminAccount,
   createFullAccessPermissions,
@@ -27,6 +34,7 @@ import {
   createSuperAdminRole,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
+  DEFAULT_INSTITUTION_SIGLAS,
   DEFAULT_SYSTEM_CONFIG,
 } from './seedData.ts';
 import type {
@@ -39,6 +47,7 @@ import type {
   ReadingRoomReservation,
   RegisteredUser,
   SlotAvailability,
+  StaffAccount,
 } from './types.ts';
 
 export function buildInventoryQrPayload(
@@ -52,8 +61,10 @@ export function buildInventoryQrPayload(
     | 'recordClass'
     | 'collection'
     | 'location'
-  > & { institution?: string }
+  > & { institution?: string },
+  customSiglas?: Record<string, string>
 ): string {
+  const institution = item.institution || DEFAULT_INSTITUTION;
   return JSON.stringify({
     t: 'AHEZ-INV',
     id: item.id,
@@ -62,7 +73,8 @@ export function buildInventoryQrPayload(
     tit: item.title.slice(0, 120),
     aut: item.authors.slice(0, 80),
     cls: item.recordClass,
-    ins: (item.institution || DEFAULT_INSTITUTION).slice(0, 80),
+    ins: institution.slice(0, 80),
+    cod: getInstitutionSiglas(institution, customSiglas),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   });
@@ -132,8 +144,8 @@ const DEFAULT_AVAILABILITY: AvailabilityConfig = {
 function createSeedReservations(): ReadingRoomReservation[] {
   return [
     {
-      id: 'res-seed-1',
-      reservationCode: 'RES-2026-4108',
+      id: 'res-ah-seed-1',
+      reservationCode: 'RES-AH-2026-4108',
       institution: 'Acervo Histórico',
       date: '2026-12-02',
       timeSlot: '08:30',
@@ -166,8 +178,8 @@ function createSeedReservations(): ReadingRoomReservation[] {
       sheetsSyncStatus: 'No configurado',
     },
     {
-      id: 'res-seed-2',
-      reservationCode: 'RES-2026-4114',
+      id: 'res-mhru-seed-2',
+      reservationCode: 'RES-MHRU-2026-4114',
       institution: 'Museo Histórico Rafael Urdaneta',
       date: '2026-12-03',
       timeSlot: '10:30',
@@ -200,8 +212,8 @@ function createSeedReservations(): ReadingRoomReservation[] {
       sheetsSyncStatus: 'No configurado',
     },
     {
-      id: 'res-seed-3',
-      reservationCode: 'RES-2026-4119',
+      id: 'res-cc-seed-3',
+      reservationCode: 'RES-CC-2026-4119',
       institution: 'Casa de la Capitulación',
       date: '2026-12-04',
       timeSlot: '08:30',
@@ -234,8 +246,8 @@ function createSeedReservations(): ReadingRoomReservation[] {
       sheetsSyncStatus: 'No configurado',
     },
     {
-      id: 'res-seed-4',
-      reservationCode: 'RES-2026-4092',
+      id: 'res-cc-seed-4',
+      reservationCode: 'RES-CC-2026-4092',
       institution: 'Casa de la Capitulación',
       date: '2026-11-27',
       timeSlot: '13:30',
@@ -268,8 +280,8 @@ function createSeedReservations(): ReadingRoomReservation[] {
       sheetsSyncStatus: 'No configurado',
     },
     {
-      id: 'res-seed-5',
-      reservationCode: 'RES-2026-4121',
+      id: 'res-ah-seed-5',
+      reservationCode: 'RES-AH-2026-4121',
       institution: 'Acervo Histórico',
       date: '2026-12-01',
       timeSlot: '10:30',
@@ -299,7 +311,7 @@ function createSeedReservations(): ReadingRoomReservation[] {
 function createSeedRegisteredUsers(): RegisteredUser[] {
   const seeds: Array<Omit<RegisteredUser, 'normalizedCedula'>> = [
     {
-      id: 'usr-seed-1',
+      id: 'USR-AH-2026-0001',
       cedula: 'V-12.480.912',
       firstName: 'Beatriz',
       lastName: 'Villalobos',
@@ -308,10 +320,11 @@ function createSeedRegisteredUsers(): RegisteredUser[] {
       municipality: 'Maracaibo',
       parish: 'Olegario Villalobos',
       profile: 'Historiador',
+      institution: 'Acervo Histórico',
       createdAt: '2026-10-15T10:00:00.000Z',
     },
     {
-      id: 'usr-seed-2',
+      id: 'USR-MHRU-2026-0001',
       cedula: 'V-19.334.210',
       firstName: 'Carlos Eduardo',
       lastName: 'Rincón',
@@ -320,10 +333,11 @@ function createSeedRegisteredUsers(): RegisteredUser[] {
       municipality: 'Maracaibo',
       parish: 'Chiquinquirá',
       profile: 'Estudiante universitario',
+      institution: 'Museo Histórico Rafael Urdaneta',
       createdAt: '2026-10-22T14:30:00.000Z',
     },
     {
-      id: 'usr-seed-3',
+      id: 'USR-CC-2026-0001',
       cedula: 'V-9.742.105',
       firstName: 'Néstor Luis',
       lastName: 'Atencio',
@@ -332,10 +346,11 @@ function createSeedRegisteredUsers(): RegisteredUser[] {
       municipality: 'San Francisco',
       parish: 'San Francisco',
       profile: 'Historiador',
+      institution: 'Casa de la Capitulación',
       createdAt: '2026-11-04T09:10:00.000Z',
     },
     {
-      id: 'usr-seed-4',
+      id: 'USR-CC-2026-0002',
       cedula: 'V-24.112.670',
       firstName: 'Mariana',
       lastName: 'Fuenmayor',
@@ -344,10 +359,11 @@ function createSeedRegisteredUsers(): RegisteredUser[] {
       municipality: 'Maracaibo',
       parish: 'Santa Lucía',
       profile: 'Investigador',
+      institution: 'Casa de la Capitulación',
       createdAt: '2026-11-18T11:20:00.000Z',
     },
     {
-      id: 'usr-seed-5',
+      id: 'USR-AH-2026-0002',
       cedula: 'V-16.885.301',
       firstName: 'José Gregorio',
       lastName: 'Chourio',
@@ -356,6 +372,7 @@ function createSeedRegisteredUsers(): RegisteredUser[] {
       municipality: 'Cabimas',
       parish: 'Carmen Herrera',
       profile: 'Investigador',
+      institution: 'Acervo Histórico',
       createdAt: '2026-11-25T15:00:00.000Z',
     },
   ];
@@ -422,14 +439,51 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
         : [...DEFAULT_INSTITUTION_OPTIONS],
   };
 
+  const customSiglas = resolveInstitutionSiglasMap(
+    store.systemConfig.inventoryInstitutions ?? [...DEFAULT_INSTITUTION_OPTIONS],
+    {
+      ...DEFAULT_INSTITUTION_SIGLAS,
+      ...(store.systemConfig.institutionSiglas ?? {}),
+    }
+  );
+  store.systemConfig.institutionSiglas = customSiglas;
+
   store.inventory = (store.inventory ?? []).map((item) => {
+    const inst = item.institution || DEFAULT_INSTITUTION;
+    const expectedSiglas = getInstitutionSiglas(inst, customSiglas);
+    const migratedRegistroId = migrateLegacyCodeWithSiglas(
+      item.registroId,
+      'INV',
+      inst,
+      customSiglas
+    );
     const normalizedItem: InventoryRecord = {
       ...item,
-      institution: item.institution || DEFAULT_INSTITUTION,
+      registroId: migratedRegistroId,
+      institution: inst,
     };
+
+    let hasValidQr = false;
+    if (normalizedItem.qrPayload) {
+      try {
+        const parsed = JSON.parse(normalizedItem.qrPayload) as Record<string, unknown>;
+        hasValidQr =
+          parsed?.t === 'AHEZ-INV' &&
+          parsed?.id === normalizedItem.id &&
+          parsed?.reg === normalizedItem.registroId &&
+          parsed?.sig === normalizedItem.topographicSignature &&
+          parsed?.ins === inst.slice(0, 80) &&
+          parsed?.cod === expectedSiglas;
+      } catch {
+        hasValidQr = false;
+      }
+    }
+
     return {
       ...normalizedItem,
-      qrPayload: normalizedItem.qrPayload || buildInventoryQrPayload(normalizedItem),
+      qrPayload: hasValidQr
+        ? normalizedItem.qrPayload
+        : buildInventoryQrPayload(normalizedItem, customSiglas),
     };
   });
 
@@ -438,11 +492,15 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
     if (inv.topographicSignature) {
       invByRef.set(inv.topographicSignature.toLowerCase(), inv);
     }
+    if (inv.registroId) {
+      invByRef.set(inv.registroId.toLowerCase(), inv);
+    }
     if (inv.id) {
       invByRef.set(inv.id.toLowerCase(), inv);
     }
   }
 
+  const migratedResCodeMap = new Map<string, string>();
   store.reservations = (store.reservations ?? []).map((res) => {
     const normalizedItems = (res.items ?? []).map((it) => ({
       ...it,
@@ -453,12 +511,23 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
         res.institution ||
         DEFAULT_INSTITUTION,
     }));
+    const resolvedInst =
+      res.institution ||
+      normalizedItems[0]?.institution ||
+      DEFAULT_INSTITUTION;
+    const migratedResCode = migrateLegacyCodeWithSiglas(
+      res.reservationCode,
+      'RES',
+      resolvedInst,
+      customSiglas
+    );
+    if (migratedResCode !== res.reservationCode) {
+      migratedResCodeMap.set(res.reservationCode.toLowerCase(), migratedResCode);
+    }
     return {
       ...res,
-      institution:
-        res.institution ||
-        normalizedItems[0]?.institution ||
-        DEFAULT_INSTITUTION,
+      reservationCode: migratedResCode,
+      institution: resolvedInst,
       items: normalizedItems,
     };
   });
@@ -472,15 +541,61 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
         invByRef.get((it.id || '').toLowerCase())?.institution ||
         DEFAULT_INSTITUTION,
     }));
+    const resolvedInst =
+      loan.institution ||
+      normalizedItems[0]?.institution ||
+      DEFAULT_INSTITUTION;
+    const migratedLoanCode = migrateLegacyCodeWithSiglas(
+      loan.loanCode,
+      'PRE',
+      resolvedInst,
+      customSiglas
+    );
+    const mappedResCode =
+      (loan.reservationCode
+        ? migratedResCodeMap.get(loan.reservationCode.toLowerCase())
+        : undefined) ||
+      (loan.reservationCode && /^RES-\d{4}-\d+$/i.test(loan.reservationCode)
+        ? migrateLegacyCodeWithSiglas(loan.reservationCode, 'RES', resolvedInst, customSiglas)
+        : loan.reservationCode);
     return {
       ...loan,
-      institution:
-        loan.institution ||
-        normalizedItems[0]?.institution ||
-        DEFAULT_INSTITUTION,
+      loanCode: migratedLoanCode,
+      reservationCode: mappedResCode,
+      institution: resolvedInst,
       items: normalizedItems,
     };
   });
+
+  const reservationInstByCedula = new Map<string, string>();
+  for (const res of store.reservations) {
+    const cedKey = normalizeCedula(res.visitorIdNumber || '');
+    if (cedKey && res.institution && !reservationInstByCedula.has(cedKey)) {
+      reservationInstByCedula.set(cedKey, res.institution);
+    }
+  }
+
+  const migratedUsers: RegisteredUser[] = [];
+  for (const user of store.registeredUsers ?? []) {
+    const normCedula = user.normalizedCedula || normalizeCedula(user.cedula);
+    const inst =
+      user.institution ||
+      reservationInstByCedula.get(normCedula) ||
+      DEFAULT_INSTITUTION;
+    const parsedYear = Number.parseInt((user.createdAt || '').slice(0, 4), 10);
+    const year = Number.isFinite(parsedYear) ? parsedYear : new Date().getFullYear();
+    const hasSiglasId = /^USR-[A-Z0-9]+-\d{4}-\d+$/i.test(user.id || '');
+    const nextUser: RegisteredUser = {
+      ...user,
+      id: hasSiglasId
+        ? user.id
+        : generateRegisteredUserId(inst, migratedUsers, year, customSiglas),
+      normalizedCedula: normCedula,
+      institution: inst,
+    };
+    migratedUsers.push(nextUser);
+  }
+  store.registeredUsers = migratedUsers;
 
   store.roles = store.roles.map((r) => ({
     ...r,
@@ -517,14 +632,27 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
     );
   }
 
-  store.staffAccounts = (store.staffAccounts ?? []).map((s) => ({
-    ...s,
-    institution:
+  const migratedStaff: StaffAccount[] = [];
+  for (const s of store.staffAccounts ?? []) {
+    const inst =
       s.isProtected || s.roleId === 'role-superadmin'
         ? ALL_INSTITUTIONS_VALUE
         : s.institution ||
-          (s.roleId === 'role-admin-general' ? ALL_INSTITUTIONS_VALUE : DEFAULT_INSTITUTION),
-  }));
+          (s.roleId === 'role-admin-general' ? ALL_INSTITUTIONS_VALUE : DEFAULT_INSTITUTION);
+    const hasSiglasCode =
+      typeof s.staffCode === 'string' && /^STF-[A-Z0-9]+-\d{4}-\d+$/i.test(s.staffCode);
+    const staffCode = hasSiglasCode
+      ? s.staffCode
+      : s.id === 'stf-superadmin-edgar' || s.email.toLowerCase() === 'edgar@morales.com'
+        ? 'STF-AHEZ-2026-0000'
+        : generateStaffCode(inst, migratedStaff, new Date().getFullYear(), customSiglas);
+    migratedStaff.push({
+      ...s,
+      staffCode,
+      institution: inst,
+    });
+  }
+  store.staffAccounts = migratedStaff;
 
   const edgarIdx = store.staffAccounts.findIndex(
     (s) => s.id === 'stf-superadmin-edgar' || s.email.toLowerCase() === 'edgar@morales.com'
@@ -540,6 +668,7 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
     store.staffAccounts[edgarIdx] = {
       ...existingEdgar,
       id: existingEdgar.id || 'stf-superadmin-edgar',
+      staffCode: existingEdgar.staffCode || 'STF-AHEZ-2026-0000',
       email: 'edgar@morales.com',
       institution: ALL_INSTITUTIONS_VALUE,
       roleId: 'role-superadmin',
@@ -715,10 +844,26 @@ export async function ensureStoreHydratedFromSheets(
       const sheets = readRes.sheets;
       let changed = false;
 
+      if (Array.isArray(sheets.Configuracion) && sheets.Configuracion.length > 0) {
+        if (force || isVercel) {
+          store.availability = parseAvailabilityFromConfigRows(
+            sheets.Configuracion,
+            store.availability
+          );
+          store.systemConfig = parseSystemConfigFromConfigRows(
+            sheets.Configuracion,
+            store.systemConfig
+          );
+          changed = true;
+        }
+      }
+
       if (Array.isArray(sheets.Inventario) && sheets.Inventario.length > 0) {
+        const activeSiglas = store.systemConfig.institutionSiglas;
         const parsedInventory = parseInventorySheetRows(
           sheets.Inventario,
-          buildInventoryQrPayload
+          (rec) => buildInventoryQrPayload(rec, activeSiglas),
+          activeSiglas
         );
         if (parsedInventory.length > 0) {
           if (force || isVercel) {
@@ -896,20 +1041,6 @@ export async function ensureStoreHydratedFromSheets(
             sheets.Personal,
             store.staffAccounts,
             store.roles
-          );
-          changed = true;
-        }
-      }
-
-      if (Array.isArray(sheets.Configuracion) && sheets.Configuracion.length > 0) {
-        if (force || isVercel) {
-          store.availability = parseAvailabilityFromConfigRows(
-            sheets.Configuracion,
-            store.availability
-          );
-          store.systemConfig = parseSystemConfigFromConfigRows(
-            sheets.Configuracion,
-            store.systemConfig
           );
           changed = true;
         }

@@ -32,6 +32,7 @@ export interface RegisteredUser {
   municipality: string;
   parish: string;
   profile: UserProfileType;
+  institution?: string;
   createdAt: string;
 }
 
@@ -147,6 +148,7 @@ export interface SystemGeneralConfig {
   inventoryClasses?: string[];
   inventoryCollections?: string[];
   inventoryInstitutions?: string[];
+  institutionSiglas?: Record<string, string>;
 }
 
 export interface GoogleSheetsConfig {
@@ -178,9 +180,23 @@ export interface BlogSourceRecord {
   archiveCode?: string;
 }
 
+export type BlogSectionBlockType =
+  | 'section'
+  | 'heading'
+  | 'subheading'
+  | 'paragraph'
+  | 'quote'
+  | 'image'
+  | 'list'
+  | 'callout';
+
 export interface BlogSectionRecord {
+  blockType?: BlogSectionBlockType;
   heading: string;
   paragraphs: string[];
+  attribution?: string;
+  imageUrl?: string;
+  imageCaption?: string;
 }
 
 export interface BlogArticleRecord {
@@ -277,6 +293,7 @@ export interface AdminRoleDefinition {
 
 export interface StaffAccount {
   id: string;
+  staffCode?: string;
   fullName: string;
   cedula: string;
   email: string;

@@ -31,6 +31,11 @@ import {
   type BulkImportSummary,
 } from './AdminInventoryBulkModal';
 import { InventoryQrCard, InventoryQrModal } from './InventoryQrPanel';
+import {
+  formatNextInventoryRegistroId,
+  getInstitutionSiglas,
+  replaceCodeInstitutionSiglas,
+} from '../../utils/institutionIds';
 
 interface AdminInventoryTabProps {
   inventory: InventoryRecord[];
@@ -134,14 +139,19 @@ interface InventoryFormState {
 
 function createEmptyFormState(
   staffName: string,
-  nextSequenceNumber: number,
+  existingRegistroIds: string[],
   defaultClass = 'Colección',
   defaultInstitution = 'Acervo Histórico',
-  defaultCollection = 'Biblioteca de Temas Zulianos'
+  defaultCollection = 'Biblioteca de Temas Zulianos',
+  customSiglas?: Record<string, string>
 ): InventoryFormState {
-  const year = new Date().getFullYear();
   return {
-    registroId: `INV-${year}-${String(nextSequenceNumber).padStart(4, '0')}`,
+    registroId: formatNextInventoryRegistroId(
+      defaultInstitution,
+      existingRegistroIds,
+      new Date().getFullYear(),
+      customSiglas
+    ),
     registrationDate: new Date().toISOString().slice(0, 10),
     analyst: staffName || 'Edgar Morales',
     recordClass: defaultClass,
@@ -282,10 +292,11 @@ export function AdminInventoryTab({
   const [formState, setFormState] = useState<InventoryFormState>(() =>
     createEmptyFormState(
       currentStaffName,
-      inventory.length + 1,
+      inventory.map((item) => item.registroId),
       defaultClassValue,
       defaultInstitutionValue,
-      defaultCollectionValue
+      defaultCollectionValue,
+      systemConfig?.institutionSiglas
     )
   );
 
@@ -506,10 +517,11 @@ export function AdminInventoryTab({
     setFormState(
       createEmptyFormState(
         currentStaffName,
-        inventory.length + 1,
+        inventory.map((item) => item.registroId),
         defaultClassValue,
         defaultInstitutionValue,
-        defaultCollectionValue
+        defaultCollectionValue,
+        systemConfig?.institutionSiglas
       )
     );
     setShowForm(true);
@@ -725,6 +737,7 @@ export function AdminInventoryTab({
                 institutions: hasGlobalInstitutionAccess
                   ? configuredInstitutions
                   : [defaultInstitutionValue],
+                institutionSiglas: systemConfig?.institutionSiglas,
                 classes: configuredClasses,
                 collections: configuredCollections,
                 hasGlobalInstitutionAccess,
@@ -806,9 +819,44 @@ export function AdminInventoryTab({
             </legend>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-                  ID o Registro *
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-[#1A1A1A]">
+                    ID o Registro *
+                  </label>
+                  {editingId !== null &&
+                    !formState.registroId
+                      .trim()
+                      .toUpperCase()
+                      .startsWith(
+                        `INV-${getInstitutionSiglas(
+                          formState.institution,
+                          systemConfig?.institutionSiglas
+                        )}-`
+                      ) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            registroId: replaceCodeInstitutionSiglas(
+                              prev.registroId,
+                              'INV',
+                              prev.institution,
+                              systemConfig?.institutionSiglas
+                            ),
+                          }))
+                        }
+                        className="text-[11px] font-medium text-[#0F2C59] hover:text-[#B48A3E] underline cursor-pointer"
+                      >
+                        Sincronizar siglas (
+                        {getInstitutionSiglas(
+                          formState.institution,
+                          systemConfig?.institutionSiglas
+                        )}
+                        )
+                      </button>
+                    )}
+                </div>
                 <input
                   type="text"
                   required
@@ -816,7 +864,10 @@ export function AdminInventoryTab({
                   onChange={(e) =>
                     setFormState({ ...formState, registroId: e.target.value })
                   }
-                  placeholder="INV-2026-0013"
+                  placeholder={`Ej. INV-${getInstitutionSiglas(
+                    formState.institution,
+                    systemConfig?.institutionSiglas
+                  )}-2026-0001`}
                   className="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
               </div>
@@ -853,12 +904,23 @@ export function AdminInventoryTab({
               </div>
 
               <div>
-                <label
-                  htmlFor="inventory-form-institution"
-                  className="block text-xs font-medium text-[#1A1A1A] mb-1"
-                >
-                  Institución *
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="inventory-form-institution"
+                    className="block text-xs font-medium text-[#1A1A1A]"
+                  >
+                    Institución *
+                  </label>
+                  <span className="font-mono text-[10px] font-semibold uppercase text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
+                    Siglas:{' '}
+                    {getInstitutionSiglas(
+                      hasGlobalInstitutionAccess
+                        ? formState.institution
+                        : defaultInstitutionValue,
+                      systemConfig?.institutionSiglas
+                    )}
+                  </span>
+                </div>
                 <select
                   id="inventory-form-institution"
                   required
@@ -868,17 +930,33 @@ export function AdminInventoryTab({
                       ? formState.institution
                       : defaultInstitutionValue
                   }
-                  onChange={(e) =>
-                    setFormState({
-                      ...formState,
-                      institution: e.target.value,
-                    })
-                  }
+                  onChange={(e) => {
+                    const nextInstitution = e.target.value;
+                    setFormState((prev) => ({
+                      ...prev,
+                      institution: nextInstitution,
+                      registroId:
+                        editingId === null
+                          ? formatNextInventoryRegistroId(
+                              nextInstitution,
+                              inventory.map((item) => item.registroId),
+                              new Date().getFullYear(),
+                              systemConfig?.institutionSiglas
+                            )
+                          : replaceCodeInstitutionSiglas(
+                              prev.registroId,
+                              'INV',
+                              nextInstitution,
+                              systemConfig?.institutionSiglas
+                            ),
+                    }));
+                  }}
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md disabled:opacity-75 disabled:cursor-not-allowed"
                 >
                   {formInstitutionOptions.map((inst) => (
                     <option key={inst} value={inst}>
-                      {inst}
+                      {inst} (
+                      {getInstitutionSiglas(inst, systemConfig?.institutionSiglas)})
                     </option>
                   ))}
                 </select>
@@ -1602,6 +1680,7 @@ export function AdminInventoryTab({
               {/* Generated QR Code Panel */}
               <InventoryQrCard
                 record={selectedRecord}
+                institutionSiglas={systemConfig?.institutionSiglas}
                 compact
                 onExpand={() => {
                   setQrModalRecord(selectedRecord);
@@ -1647,8 +1726,14 @@ export function AdminInventoryTab({
                   <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
                     Institución
                   </dt>
-                  <dd className="mt-0.5 font-semibold text-[#0F2C59]">
-                    {selectedRecord.institution || 'Acervo Histórico'}
+                  <dd className="mt-0.5 font-semibold text-[#0F2C59] flex items-center gap-2">
+                    <span>{selectedRecord.institution || 'Acervo Histórico'}</span>
+                    <span className="font-mono text-[10px] font-semibold uppercase text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
+                      {getInstitutionSiglas(
+                        selectedRecord.institution,
+                        systemConfig?.institutionSiglas
+                      )}
+                    </span>
                   </dd>
                 </div>
 
@@ -1790,6 +1875,7 @@ export function AdminInventoryTab({
 
       <InventoryQrModal
         record={qrModalRecord}
+        institutionSiglas={systemConfig?.institutionSiglas}
         justCreated={qrModalJustCreated}
         onClose={() => {
           setQrModalRecord(null);
@@ -1804,6 +1890,7 @@ export function AdminInventoryTab({
         defaultInstitution={defaultInstitutionValue}
         isInstitutionLocked={!hasGlobalInstitutionAccess}
         configuredInstitutions={configuredInstitutions}
+        institutionSiglas={systemConfig?.institutionSiglas}
         configuredClasses={configuredClasses}
         configuredCollections={configuredCollections}
         onClose={() => setShowBulkModal(false)}

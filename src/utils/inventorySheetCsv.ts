@@ -1,6 +1,7 @@
 import writeXlsxFile, { type Row, type Sheet } from 'write-excel-file/browser';
 import readXlsxFile, { type CellValue } from 'read-excel-file/browser';
 import type { InventoryClassType, InventoryRecord } from '../types/archive';
+import { getInstitutionSiglas } from './institutionIds';
 
 export type InventoryImportRowPayload = Omit<InventoryRecord, 'id' | 'updatedAt' | 'qrPayload'>;
 
@@ -124,6 +125,7 @@ function buildDataRow(
 export interface InventoryTemplateOptions {
   defaultInstitution?: string;
   institutions?: string[];
+  institutionSiglas?: Record<string, string>;
   classes?: string[];
   collections?: string[];
   hasGlobalInstitutionAccess?: boolean;
@@ -199,12 +201,19 @@ export async function downloadGoogleSheetsTemplateXlsx(
     ? 'Archivo Histórico'
     : activeCollections[1] || colPrimary;
 
+  const primaryInst = orderedSampleInstitutions[0] || safeDefaultInstitution;
+  const secondaryInst =
+    orderedSampleInstitutions[1] || orderedSampleInstitutions[0] || safeDefaultInstitution;
+
+  const primarySiglas = getInstitutionSiglas(primaryInst, options.institutionSiglas);
+  const secondarySiglas = getInstitutionSiglas(secondaryInst, options.institutionSiglas);
+
   const sampleRowBook: (string | number)[] = [
-    'EJEMPLO-0001',
+    `EJEMPLO-${primarySiglas}-0001`,
     today,
     safeAnalyst,
     classPrimary,
-    orderedSampleInstitutions[0] || safeDefaultInstitution,
+    primaryInst,
     'Crónica Histórica del Zulia (Fila de ejemplo — reemplazar o eliminar)',
     'Edición anotada para estudios regionales',
     '1.ª Edición',
@@ -227,11 +236,11 @@ export async function downloadGoogleSheetsTemplateXlsx(
   ];
 
   const sampleRowFund: (string | number)[] = [
-    'EJEMPLO-0002',
+    `EJEMPLO-${secondarySiglas}-0002`,
     today,
     safeAnalyst,
     classSecondary,
-    orderedSampleInstitutions[1] || orderedSampleInstitutions[0] || safeDefaultInstitution,
+    secondaryInst,
     'Expediente Administrativo de la Casa Consistorial (Fila de ejemplo)',
     'Comunicaciones oficiales y actas institucionales',
     'Manuscrito original',
@@ -260,12 +269,14 @@ export async function downloadGoogleSheetsTemplateXlsx(
   ];
 
   if (hasGlobalAccess && orderedSampleInstitutions.length >= 3) {
+    const thirdInst = orderedSampleInstitutions[2];
+    const thirdSiglas = getInstitutionSiglas(thirdInst, options.institutionSiglas);
     const sampleRowThird: (string | number)[] = [
-      'EJEMPLO-0003',
+      `EJEMPLO-${thirdSiglas}-0003`,
       today,
       safeAnalyst,
       classSecondary,
-      orderedSampleInstitutions[2],
+      thirdInst,
       'Epistolario y Documentos Próceres del Zulia (Fila de ejemplo)',
       'Correspondencia militar y administrativa',
       'Edición facsimilar',
@@ -279,7 +290,7 @@ export async function downloadGoogleSheetsTemplateXlsx(
       'Fondo Documental Regional',
       '1831-09-12',
       'Español',
-      'MHRU-AH-0003-EJ',
+      `${thirdSiglas}-AH-0003-EJ`,
       '',
       '',
       'Sala Histórica · Vitrina 03',
@@ -300,9 +311,13 @@ export async function downloadGoogleSheetsTemplateXlsx(
     ? `Institución o archivo custodio al que pertenece el registro. Valores configurados actualmente: ${activeInstitutions.join(' | ')}. Puede copiar el nombre exacto desde la hoja "Catalogo_Configuracion". Si queda vacío, se asignará "${safeDefaultInstitution}".`
     : `Su cuenta tiene alcance exclusivo para "${safeDefaultInstitution}". Los registros importados se asignarán automáticamente a esa institución (filas con otra institución serán omitidas).`;
 
+  const activeSiglasExamples = activeInstitutions
+    .map((inst) => `INV-${getInstitutionSiglas(inst, options.institutionSiglas)}-...`)
+    .join(', ');
+
   const guideRows: [string, string][] = [
     ['Campo / Columna', 'Instrucciones de llenado para migración masiva multi-institución (.xlsx)'],
-    ['1. ID o Registro', 'Código único del inventario (ej. INV-2026-0020). Si lo deja vacío, el sistema generará un ID correlativo y su código QR automáticamente.'],
+    ['1. ID o Registro', `Código único del inventario con siglas institucionales (ej. INV-${getInstitutionSiglas(safeDefaultInstitution, options.institutionSiglas)}-2026-0020; prefijos configurados: ${activeSiglasExamples}). Si lo deja vacío, el sistema generará el ID correlativo con las siglas de la institución y su código QR automáticamente.`],
     ['2. Fecha de registro', 'Formato recomendado AAAA-MM-DD (ej. 2026-12-08). Si se omite, se asigna la fecha del día de carga.'],
     ['3. Analista', 'Nombre del catalogador o analista responsable del registro.'],
     ['4. Clase', `Opciones configuradas en Configuración General: ${activeClasses.join(' | ')}.`],
@@ -395,6 +410,15 @@ export async function downloadGoogleSheetsTemplateXlsx(
       },
       {
         type: String,
+        value: 'Siglas (ID / QR)',
+        fontWeight: 'bold',
+        textColor: '#FFFFFF',
+        backgroundColor: '#0F2C59',
+        height: 26,
+        alignVertical: 'center',
+      },
+      {
+        type: String,
         value: 'Clases Configuradas',
         fontWeight: 'bold',
         textColor: '#FFFFFF',
@@ -416,13 +440,28 @@ export async function downloadGoogleSheetsTemplateXlsx(
 
   for (let i = 0; i < maxCatalogRows; i += 1) {
     const bg = i % 2 === 0 ? '#F9F9F7' : '#FFFFFF';
+    const instValue = activeInstitutions[i] ?? '';
+    const siglasValue = instValue
+      ? getInstitutionSiglas(instValue, options.institutionSiglas)
+      : '';
     catalogRows.push([
       {
         type: String,
-        value: activeInstitutions[i] ?? '',
+        value: instValue,
         textColor: '#1A1A1A',
         backgroundColor: bg,
         wrap: true,
+        alignVertical: 'top',
+        borderColor: '#E2E8F0',
+        borderStyle: 'thin',
+      },
+      {
+        type: String,
+        value: siglasValue,
+        fontWeight: 'bold',
+        textColor: '#0F2C59',
+        backgroundColor: bg,
+        align: 'center',
         alignVertical: 'top',
         borderColor: '#E2E8F0',
         borderStyle: 'thin',
@@ -453,7 +492,7 @@ export async function downloadGoogleSheetsTemplateXlsx(
   const catalogSheet: Sheet<never> = {
     sheet: 'Catalogo_Configuracion',
     stickyRowsCount: 1,
-    columns: [{ width: 38 }, { width: 28 }, { width: 40 }],
+    columns: [{ width: 38 }, { width: 18 }, { width: 28 }, { width: 40 }],
     data: catalogRows,
   };
 
