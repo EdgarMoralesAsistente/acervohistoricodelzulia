@@ -34,6 +34,7 @@ import type {
   SystemGeneralConfig,
   UserProfileType,
 } from '../types/archive';
+import { DEFAULT_ARCHIVE_NETWORK } from '../data/collections';
 import type { InventoryImportRowPayload } from '../utils/inventorySheetCsv';
 import { notifySyncChange, subscribeSyncChange } from '../utils/syncChannel';
 import { AdminBlogTab } from './admin/AdminBlogTab';
@@ -104,6 +105,22 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
     'Hemeroteca y Gacetas Oficiales',
     'Preservación y Digitalización',
   ],
+  blogThematicLines: [
+    'Paleografía y Diplomática',
+    'Cartografía y Economía',
+    'Hemerografía',
+    'Conservación Científica',
+    'Historia Urbana',
+  ],
+  blogAuthors: [
+    'MSc. Rafael Ángel Bracho',
+    'Dra. Mariela Quintero Vílchez',
+    'Lic. Sofía Urdaneta Morales',
+    'Ing. Teresa Mavárez Villasmil',
+    'Dr. Carlos Eduardo Parra',
+    'Equipo Editorial AHEZ',
+  ],
+  archiveNetwork: DEFAULT_ARCHIVE_NETWORK,
 };
 
 function escapeCsvCell(value: string | number): string {
@@ -359,6 +376,21 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 ...DEFAULT_SYSTEM_CONFIG_FALLBACK.institutionSiglas,
                 ...(data.systemConfig.institutionSiglas ?? {}),
               },
+              blogThematicLines:
+                data.systemConfig.blogThematicLines &&
+                data.systemConfig.blogThematicLines.length > 0
+                  ? data.systemConfig.blogThematicLines
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.blogThematicLines,
+              blogAuthors:
+                data.systemConfig.blogAuthors &&
+                data.systemConfig.blogAuthors.length > 0
+                  ? data.systemConfig.blogAuthors
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.blogAuthors,
+              archiveNetwork:
+                Array.isArray(data.systemConfig.archiveNetwork) &&
+                data.systemConfig.archiveNetwork.length > 0
+                  ? data.systemConfig.archiveNetwork
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.archiveNetwork,
             });
           }
           if (data.googleSheets) setSheetsConfig(data.googleSheets);
@@ -1995,31 +2027,33 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   return (
     <div className="min-h-screen bg-[#F9F9F7] flex flex-col lg:flex-row">
       {/* Sidebar (260px, hidden on print) */}
-      <aside className="lg:w-64 bg-[#0F2C59] text-[#F9F9F7] shrink-0 flex flex-col justify-between print:hidden">
-        <div className="p-5 space-y-6">
-          <div className="pb-4 border-b border-white/15">
-            <p className="text-[11px] uppercase tracking-[0.16em] text-[#E6C98F]">
-              Consola de Administración
-            </p>
-            <h1 className="mt-1 font-serif text-lg font-semibold text-white">
-              Acervo Histórico del Zulia
-            </h1>
-            {currentUser && (
-              <div className="mt-3 pt-3 border-t border-white/10">
-                <p className="text-xs font-semibold text-white truncate">
-                  {currentUser.fullName}
-                </p>
-                <p className="text-[11px] text-[#E6C98F] truncate">
-                  {currentUser.roleName}
-                </p>
-                <p className="mt-0.5 text-[10px] text-[#E2E8F0]/80 truncate">
-                  {currentUser.institution || 'Todas las instituciones'}
-                </p>
-              </div>
-            )}
-          </div>
+      <aside className="lg:w-64 lg:sticky lg:top-0 lg:h-dvh bg-[#0F2C59] text-[#F9F9F7] shrink-0 flex flex-col print:hidden">
+        <div className="p-4 sm:p-5 pb-4 border-b border-white/15 shrink-0">
+          <p className="text-[11px] uppercase tracking-[0.16em] text-[#E6C98F]">
+            Consola de Administración
+          </p>
+          <h1 className="mt-1 font-serif text-lg font-semibold text-white">
+            Acervo Histórico del Zulia
+          </h1>
+          {currentUser && (
+            <div className="mt-3 pt-3 border-t border-white/10">
+              <p className="text-xs font-semibold text-white truncate">
+                {currentUser.fullName}
+              </p>
+              <p className="text-[11px] text-[#E6C98F] truncate">
+                {currentUser.roleName}
+              </p>
+              <p className="mt-0.5 text-[10px] text-[#E2E8F0]/80 truncate">
+                {currentUser.institution || 'Todas las instituciones'}
+              </p>
+            </div>
+          )}
+        </div>
 
-          <nav aria-label="Navegación administrativa" className="space-y-1">
+        <nav
+          aria-label="Navegación administrativa"
+          className="p-4 sm:p-5 space-y-1 lg:flex-1 lg:min-h-0 lg:overflow-y-auto"
+        >
             {canViewModule('dashboard') && (
               <button
                 type="button"
@@ -2157,16 +2191,15 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 <span>Configuración General</span>
               </button>
             )}
-          </nav>
-        </div>
+        </nav>
 
-        <div className="p-5 border-t border-white/15 space-y-2">
+        <div className="px-4 py-3 sm:px-5 sm:py-4 border-t border-white/15 shrink-0 bg-[#0F2C59] grid grid-cols-2 lg:grid-cols-1 gap-1.5">
           <button
             type="button"
             onClick={onExitAdmin}
-            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#E2E8F0] hover:text-white hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center lg:justify-start gap-2 px-3 py-2 text-xs font-medium text-[#E2E8F0] hover:text-white bg-white/5 lg:bg-transparent hover:bg-white/10 rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Ir al portal público</span>
           </button>
           <button
@@ -2175,9 +2208,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               setAuthToken('');
               setCurrentUser(null);
             }}
-            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#E6C98F] hover:text-white hover:bg-white/10 rounded-md transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center lg:justify-start gap-2 px-3 py-2 text-xs font-medium text-[#E6C98F] hover:text-white bg-white/5 lg:bg-transparent hover:bg-white/10 rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Cerrar sesión</span>
           </button>
         </div>
@@ -2361,6 +2394,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               blogPosts={blogPosts}
               subscribers={newsletterSubscribers}
               campaigns={newsletterCampaigns}
+              registeredUsers={registeredUsers}
               systemConfig={systemConfig}
               sheetsConnected={Boolean(sheetsConfig.webhookUrl)}
               canCreateEdit={hasModulePermission('blog', 'createEdit')}

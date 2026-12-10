@@ -5,24 +5,22 @@ interface HeaderProps {
   onOpenCatalog: () => void;
   isCatalogActive?: boolean;
   onNavigateToSection?: (sectionId: string) => void;
-  onNavigateToLibrary: () => void;
   onOpenAdmin: () => void;
 }
 
 const NAV_LINKS = [
-  { label: 'La Institución', href: '#institucion', isLibrary: false },
-  { label: 'Colecciones', href: '#colecciones', isLibrary: false },
-  { label: 'Biblioteca', href: '#biblioteca', isLibrary: true },
-  { label: 'Boletín', href: '#boletin', isLibrary: false },
-  { label: 'Consulta', href: '#consulta', isLibrary: false },
-  { label: 'Contacto', href: '#contacto', isLibrary: false },
+  { label: 'La Institución', href: '#institucion' },
+  { label: 'Colecciones', href: '#colecciones' },
+  { label: 'Red de Archivos', href: '#red-de-archivos' },
+  { label: 'Boletín', href: '#boletin' },
+  { label: 'Consulta', href: '#consulta' },
+  { label: 'Contacto', href: '#contacto' },
 ];
 
 export function Header({
   onOpenCatalog,
   isCatalogActive = false,
   onNavigateToSection,
-  onNavigateToLibrary,
   onOpenAdmin,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -37,15 +35,9 @@ export function Header({
 
   const handleSectionNavigation = (
     event: MouseEvent<HTMLAnchorElement>,
-    href: string,
-    isLibrary: boolean
+    href: string
   ) => {
     setMobileMenuOpen(false);
-    if (isLibrary) {
-      event.preventDefault();
-      onNavigateToLibrary();
-      return;
-    }
     const targetId = href.replace(/^#/, '');
     if (onNavigateToSection) {
       event.preventDefault();
@@ -82,7 +74,7 @@ export function Header({
               <a
                 key={item.href}
                 href={item.href}
-                onClick={(e) => handleSectionNavigation(e, item.href, item.isLibrary)}
+                onClick={(e) => handleSectionNavigation(e, item.href)}
                 className="relative py-1 hover:text-[#0F2C59] transition-colors whitespace-nowrap shrink-0 after:content-[''] after:absolute after:left-0 after:bottom-0 after:w-0 after:h-[1.5px] after:bg-[#B48A3E] hover:after:w-full after:transition-all after:duration-200"
               >
                 {item.label}
@@ -149,10 +141,10 @@ export function Header({
                 <a
                   key={item.href}
                   href={item.href}
-                  onClick={(e) => handleSectionNavigation(e, item.href, item.isLibrary)}
+                  onClick={(e) => handleSectionNavigation(e, item.href)}
                   className="px-2 py-3 text-sm font-medium text-[#1A1A1A] hover:text-[#0F2C59] hover:bg-[#F9F9F7] rounded-md transition-colors"
                 >
-                  {item.label === 'Biblioteca' ? 'Biblioteca de Temas Zulianos' : item.label}
+                  {item.label}
                 </a>
               ))}
             </nav>

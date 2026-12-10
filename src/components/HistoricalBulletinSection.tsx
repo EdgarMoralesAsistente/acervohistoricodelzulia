@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
@@ -19,6 +19,7 @@ import { notifySyncChange } from '../utils/syncChannel';
 
 interface HistoricalBulletinSectionProps {
   entries?: BulletinEntry[];
+  thematicLines?: string[];
   selectedTag: string | null;
   onSelectTag: (tag: string | null) => void;
   onSelectEntry: (entry: BulletinEntry) => void;
@@ -44,6 +45,7 @@ function normalizeText(value: string): string {
 
 export function HistoricalBulletinSection({
   entries,
+  thematicLines,
   selectedTag,
   onSelectTag,
   onSelectEntry,
@@ -51,6 +53,36 @@ export function HistoricalBulletinSection({
   const activeEntries = entries ?? BULLETIN_ENTRIES;
   const [selectedCategory, setSelectedCategory] = useState<BulletinItemType>('Todo');
   const [searchTerm, setSearchTerm] = useState<string>('');
+
+  const filterCategories = useMemo(() => {
+    const baseLines =
+      thematicLines && thematicLines.length > 0
+        ? thematicLines
+        : BULLETIN_CATEGORIES.filter((c) => c !== 'Todo');
+    const seen = new Set<string>(['Todo']);
+    const list: string[] = ['Todo'];
+    for (const line of baseLines) {
+      const clean = line.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        list.push(clean);
+      }
+    }
+    for (const entry of activeEntries) {
+      const clean = (entry.type || '').trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        list.push(clean);
+      }
+    }
+    return list;
+  }, [activeEntries, thematicLines]);
+
+  useEffect(() => {
+    if (selectedCategory !== 'Todo' && !filterCategories.includes(selectedCategory)) {
+      setSelectedCategory('Todo');
+    }
+  }, [filterCategories, selectedCategory]);
   const [subscription, setSubscription] =
     useState<NewsletterSubscription>(INITIAL_SUBSCRIPTION);
   const [formError, setFormError] = useState<string>('');
@@ -236,7 +268,7 @@ export function HistoricalBulletinSection({
               aria-label="Filtrar artículos del Boletín por línea temática"
               className="flex flex-wrap items-center gap-1.5"
             >
-              {BULLETIN_CATEGORIES.map((category) => {
+              {filterCategories.map((category) => {
                 const isActive = selectedCategory === category;
                 return (
                   <button

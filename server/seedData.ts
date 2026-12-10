@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type {
   AdminRoleDefinition,
+  ArchiveNetworkMember,
   BlogArticleRecord,
   InventoryRecord,
   ReadingRoomLoan,
@@ -21,6 +22,74 @@ export const DEFAULT_INSTITUTION_SIGLAS: Record<string, string> = {
   'Casa de la Capitulación': 'CC',
   'Museo Histórico Rafael Urdaneta': 'MHRU',
 };
+export const DEFAULT_BLOG_THEMATIC_LINES: string[] = [
+  'Paleografía y Diplomática',
+  'Cartografía y Economía',
+  'Hemerografía',
+  'Conservación Científica',
+  'Historia Urbana',
+];
+export const DEFAULT_BLOG_AUTHORS: string[] = [
+  'MSc. Rafael Ángel Bracho',
+  'Dra. Mariela Quintero Vílchez',
+  'Lic. Sofía Urdaneta Morales',
+  'Ing. Teresa Mavárez Villasmil',
+  'Dr. Carlos Eduardo Parra',
+  'Equipo Editorial AHEZ',
+];
+
+export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
+  {
+    id: 'red-ahez',
+    name: 'Acervo Histórico del Estado Zulia',
+    siglas: 'AHEZ',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Ente Rector Archivístico Regional',
+    description:
+      'Custodia los fondos documentales provinciales y republicanos del Zulia, las Gacetas Oficiales desde el siglo XIX, prensa histórica y la Biblioteca de Temas Zulianos.',
+    logoUrl: '/src/assets/images/logo_archivo_ahez_1796929931253.jpg',
+  },
+  {
+    id: 'red-agn',
+    name: 'Archivo General de la Nación',
+    siglas: 'AGN',
+    city: 'Caracas, Venezuela',
+    custodialScope: 'Sistema Nacional de Archivos',
+    description:
+      'Organismo rector de la preservación documental nacional y enlace cooperativo de repositorios históricos regionales para normalización e intercambio archivístico.',
+    logoUrl: '/src/assets/images/logo_archivo_agn_1796929931695.jpg',
+  },
+  {
+    id: 'red-ccmh',
+    name: 'Casa de la Capitulación — Museo Histórico',
+    siglas: 'CCMH',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Archivo Capitular e Independencia',
+    description:
+      'Sede histórica de la firma de la Capitulación de Maracaibo (1823); resguarda impresos independentistas, actas diplomáticas y documentos bolivarianos.',
+    logoUrl: '/logos/casa-capitulacion.svg',
+  },
+  {
+    id: 'red-mhru',
+    name: 'Museo Histórico Rafael Urdaneta',
+    siglas: 'MHRU',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Colección Bolivariana y Militar',
+    description:
+      'Repositorio documental y museístico consagrado al epistolario, diarios de campaña y memoria histórica del General en Jefe Rafael Urdaneta.',
+    logoUrl: '/src/assets/images/logo_archivo_urdaneta_1796929932106.jpg',
+  },
+  {
+    id: 'red-ahluz',
+    name: 'Archivo Histórico de la Universidad del Zulia',
+    siglas: 'AHLUZ',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Memoria Académica y Universitaria',
+    description:
+      'Preserva actas rectorales, expedientes académicos, tesis fundacionales y publicaciones científicas que documentan la historia educativa zuliana.',
+    logoUrl: '/src/assets/images/logo_archivo_luz_1796929932471.jpg',
+  },
+];
 
 export function hashPasswordWithSalt(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
@@ -97,6 +166,9 @@ export const DEFAULT_SYSTEM_CONFIG: SystemGeneralConfig = {
   ],
   inventoryInstitutions: [...DEFAULT_INSTITUTION_OPTIONS],
   institutionSiglas: { ...DEFAULT_INSTITUTION_SIGLAS },
+  blogThematicLines: [...DEFAULT_BLOG_THEMATIC_LINES],
+  blogAuthors: [...DEFAULT_BLOG_AUTHORS],
+  archiveNetwork: DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item })),
 };
 
 export function createSeedLoans(): ReadingRoomLoan[] {

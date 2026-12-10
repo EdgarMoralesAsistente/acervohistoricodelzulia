@@ -66,11 +66,11 @@ export function Footer({
               </li>
               <li>
                 <a
-                  href="#biblioteca"
-                  onClick={handleAnchorClick('biblioteca')}
+                  href="#red-de-archivos"
+                  onClick={handleAnchorClick('red-de-archivos')}
                   className="hover:text-white hover:underline transition-colors"
                 >
-                  Biblioteca de Temas Zulianos
+                  Red de Archivos
                 </a>
               </li>
               <li>

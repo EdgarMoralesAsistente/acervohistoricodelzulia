@@ -12,6 +12,7 @@ import instCapitulacionImg from '../assets/images/inst_casa_capitulacion_1796330
 import instUrdanetaImg from '../assets/images/inst_museo_urdaneta_1796330264348.jpg';
 import type {
   ArchivalDocument,
+  ArchiveNetworkMember,
   BulletinEntry,
   BulletinItemType,
   CollectionFund,
@@ -27,6 +28,59 @@ export const DEFAULT_INSTITUTIONS: string[] = [
   'Acervo Histórico',
   'Casa de la Capitulación',
   'Museo Histórico Rafael Urdaneta',
+];
+
+export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
+  {
+    id: 'red-ahez',
+    name: 'Acervo Histórico del Estado Zulia',
+    siglas: 'AHEZ',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Ente Rector Archivístico Regional',
+    description:
+      'Custodia los fondos documentales provinciales y republicanos del Zulia, las Gacetas Oficiales desde el siglo XIX, prensa histórica y la Biblioteca de Temas Zulianos.',
+    logoUrl: '/src/assets/images/logo_archivo_ahez_1796929931253.jpg',
+  },
+  {
+    id: 'red-agn',
+    name: 'Archivo General de la Nación',
+    siglas: 'AGN',
+    city: 'Caracas, Venezuela',
+    custodialScope: 'Sistema Nacional de Archivos',
+    description:
+      'Organismo rector de la preservación documental nacional y enlace cooperativo de repositorios históricos regionales para normalización e intercambio archivístico.',
+    logoUrl: '/src/assets/images/logo_archivo_agn_1796929931695.jpg',
+  },
+  {
+    id: 'red-ccmh',
+    name: 'Casa de la Capitulación — Museo Histórico',
+    siglas: 'CCMH',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Archivo Capitular e Independencia',
+    description:
+      'Sede histórica de la firma de la Capitulación de Maracaibo (1823); resguarda impresos independentistas, actas diplomáticas y documentos bolivarianos.',
+    logoUrl: '/logos/casa-capitulacion.svg',
+  },
+  {
+    id: 'red-mhru',
+    name: 'Museo Histórico Rafael Urdaneta',
+    siglas: 'MHRU',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Colección Bolivariana y Militar',
+    description:
+      'Repositorio documental y museístico consagrado al epistolario, diarios de campaña y memoria histórica del General en Jefe Rafael Urdaneta.',
+    logoUrl: '/src/assets/images/logo_archivo_urdaneta_1796929932106.jpg',
+  },
+  {
+    id: 'red-ahluz',
+    name: 'Archivo Histórico de la Universidad del Zulia',
+    siglas: 'AHLUZ',
+    city: 'Maracaibo, Estado Zulia',
+    custodialScope: 'Memoria Académica y Universitaria',
+    description:
+      'Preserva actas rectorales, expedientes académicos, tesis fundacionales y publicaciones científicas que documentan la historia educativa zuliana.',
+    logoUrl: '/src/assets/images/logo_archivo_luz_1796929932471.jpg',
+  },
 ];
 
 export const INSTITUTION_INFO: InstitutionInfo = {

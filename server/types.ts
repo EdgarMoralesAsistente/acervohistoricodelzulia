@@ -129,6 +129,17 @@ export interface AvailabilityConfig {
   blockedDates: BlockedDateConfig[];
 }
 
+export interface ArchiveNetworkMember {
+  id: string;
+  name: string;
+  siglas: string;
+  city: string;
+  custodialScope: string;
+  description: string;
+  logoUrl: string;
+  websiteUrl?: string;
+}
+
 export interface SystemGeneralConfig {
   institutionName: string;
   subtitle: string;
@@ -149,6 +160,9 @@ export interface SystemGeneralConfig {
   inventoryCollections?: string[];
   inventoryInstitutions?: string[];
   institutionSiglas?: Record<string, string>;
+  blogThematicLines?: string[];
+  blogAuthors?: string[];
+  archiveNetwork?: ArchiveNetworkMember[];
 }
 
 export interface GoogleSheetsConfig {
@@ -158,12 +172,7 @@ export interface GoogleSheetsConfig {
   lastSyncStatus?: string;
 }
 
-export type BulletinCategoryType =
-  | 'Paleografía y Diplomática'
-  | 'Cartografía y Economía'
-  | 'Hemerografía'
-  | 'Conservación Científica'
-  | 'Historia Urbana';
+export type BulletinCategoryType = string;
 
 export type BlogPublishStatus = 'Publicado' | 'Borrador' | 'En revisión';
 
@@ -356,6 +365,7 @@ export interface NewsletterCampaignRecord {
   articleTitles: string[];
   segment:
     | 'Todos los activos'
+    | 'No registrados como usuario'
     | NewsletterInterestArea
     | 'Intereses múltiples'
     | 'Selección manual';

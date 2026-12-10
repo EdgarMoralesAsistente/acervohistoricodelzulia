@@ -32,6 +32,9 @@ import {
   createSeedRoles,
   createSeedStaffAccounts,
   createSuperAdminRole,
+  DEFAULT_ARCHIVE_NETWORK,
+  DEFAULT_BLOG_AUTHORS,
+  DEFAULT_BLOG_THEMATIC_LINES,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
@@ -437,6 +440,21 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
       store.systemConfig.inventoryInstitutions.length > 0
         ? store.systemConfig.inventoryInstitutions
         : [...DEFAULT_INSTITUTION_OPTIONS],
+    blogThematicLines:
+      store.systemConfig?.blogThematicLines &&
+      store.systemConfig.blogThematicLines.length > 0
+        ? store.systemConfig.blogThematicLines
+        : [...DEFAULT_BLOG_THEMATIC_LINES],
+    blogAuthors:
+      store.systemConfig?.blogAuthors &&
+      store.systemConfig.blogAuthors.length > 0
+        ? store.systemConfig.blogAuthors
+        : [...DEFAULT_BLOG_AUTHORS],
+    archiveNetwork:
+      Array.isArray(store.systemConfig?.archiveNetwork) &&
+      store.systemConfig.archiveNetwork.length > 0
+        ? store.systemConfig.archiveNetwork
+        : DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item })),
   };
 
   const customSiglas = resolveInstitutionSiglasMap(

@@ -41,6 +41,7 @@ import type {
   NewsletterCampaignRecord,
   NewsletterInterestArea,
   NewsletterSubscriberRecord,
+  RegisteredUser,
   SystemGeneralConfig,
 } from '../../types/archive';
 import {
@@ -68,6 +69,7 @@ interface AdminBlogTabProps {
   blogPosts: BlogArticleRecord[];
   subscribers: NewsletterSubscriberRecord[];
   campaigns: NewsletterCampaignRecord[];
+  registeredUsers?: RegisteredUser[];
   systemConfig?: SystemGeneralConfig;
   sheetsConnected: boolean;
   canCreateEdit: boolean;
@@ -98,12 +100,21 @@ interface AdminBlogTabProps {
 
 type BlogWorkspaceSection = 'articles' | 'subscribers' | 'marketing';
 
-const BLOG_CATEGORIES: BulletinCategoryType[] = [
+const DEFAULT_BLOG_THEMATIC_LINES: BulletinCategoryType[] = [
   'Paleografía y Diplomática',
   'Cartografía y Economía',
   'Hemerografía',
   'Conservación Científica',
   'Historia Urbana',
+];
+
+const DEFAULT_BLOG_AUTHORS: string[] = [
+  'MSc. Rafael Ángel Bracho',
+  'Dra. Mariela Quintero Vílchez',
+  'Lic. Sofía Urdaneta Morales',
+  'Ing. Teresa Mavárez Villasmil',
+  'Dr. Carlos Eduardo Parra',
+  'Equipo Editorial AHEZ',
 ];
 
 const NEWSLETTER_INTEREST_AREAS: NewsletterInterestArea[] = [
@@ -285,19 +296,27 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
-function downloadSubscribersCsv(subscribers: NewsletterSubscriberRecord[]): void {
+function downloadSubscribersCsv(
+  subscribers: NewsletterSubscriberRecord[],
+  registeredUserByEmail: Map<string, RegisteredUser>
+): void {
   const headers = [
     'Folio',
     'Nombre_Completo',
     'Correo',
     'Area_Interes',
     'Origen',
+    'Registro_Usuario',
+    'Perfil_Usuario',
     'Estado',
     'Fecha_Suscripcion',
     'Ultimo_Envio',
   ];
   const lines = [headers.join(',')];
   for (const sub of subscribers) {
+    const matchedUser = registeredUserByEmail.get(
+      (sub.email || '').trim().toLowerCase()
+    );
     lines.push(
       [
         sub.folio,
@@ -305,6 +324,8 @@ function downloadSubscribersCsv(subscribers: NewsletterSubscriberRecord[]): void
         sub.email,
         sub.interestArea,
         sub.source,
+        matchedUser ? 'Usuario registrado' : 'No registrado',
+        matchedUser?.profile || '',
         sub.status,
         sub.createdAt,
         sub.lastSentAt || '',
@@ -352,11 +373,14 @@ interface EditorDraft {
   sources: BlogSourceRecord[];
 }
 
-function createEmptyDraft(): EditorDraft {
+function createEmptyDraft(
+  defaultThematicLine: string,
+  defaultAuthorName: string
+): EditorDraft {
   return {
     title: '',
     subtitle: '',
-    type: 'Historia Urbana',
+    type: defaultThematicLine,
     status: 'Borrador',
     edition: 'Vol. VII · N.º 43',
     date: new Date().toLocaleDateString('es-VE', {
@@ -366,7 +390,7 @@ function createEmptyDraft(): EditorDraft {
     }),
     doiOrFolio: `AHEZ-BOL-${new Date().getFullYear()}-043-01`,
     readingTimeOrSchedule: '6 min de lectura',
-    authorName: '',
+    authorName: defaultAuthorName,
     authorRole: 'Investigador Institucional',
     authorAffiliation: 'Acervo Histórico del Estado Zulia',
     tagsText: 'Maracaibo, Zulia, Archivo Histórico',
@@ -438,6 +462,7 @@ export function AdminBlogTab({
   blogPosts,
   subscribers,
   campaigns,
+  registeredUsers = [],
   systemConfig,
   sheetsConnected,
   canCreateEdit,
@@ -463,6 +488,55 @@ export function AdminBlogTab({
   const [showSectionTypeMenu, setShowSectionTypeMenu] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
 
+  const thematicLines = useMemo(() => {
+    const configured = systemConfig?.blogThematicLines;
+    if (configured && configured.length > 0) return configured;
+    return DEFAULT_BLOG_THEMATIC_LINES;
+  }, [systemConfig?.blogThematicLines]);
+
+  const editorThematicOptions = useMemo(() => {
+    if (
+      editingDraft?.type &&
+      !thematicLines.some(
+        (opt) => opt.toLowerCase() === editingDraft.type.toLowerCase()
+      )
+    ) {
+      return [...thematicLines, editingDraft.type];
+    }
+    return thematicLines;
+  }, [editingDraft?.type, thematicLines]);
+
+  const defaultNewArticleLine = useMemo(
+    () =>
+      thematicLines.includes('Historia Urbana')
+        ? 'Historia Urbana'
+        : thematicLines[0] || DEFAULT_BLOG_THEMATIC_LINES[0],
+    [thematicLines]
+  );
+
+  const blogAuthors = useMemo(() => {
+    const configured = systemConfig?.blogAuthors;
+    if (configured && configured.length > 0) return configured;
+    return DEFAULT_BLOG_AUTHORS;
+  }, [systemConfig?.blogAuthors]);
+
+  const editorAuthorOptions = useMemo(() => {
+    if (
+      editingDraft?.authorName &&
+      !blogAuthors.some(
+        (opt) => opt.toLowerCase() === editingDraft.authorName.toLowerCase()
+      )
+    ) {
+      return [...blogAuthors, editingDraft.authorName];
+    }
+    return blogAuthors;
+  }, [editingDraft?.authorName, blogAuthors]);
+
+  const defaultNewArticleAuthor = useMemo(
+    () => blogAuthors[0] || DEFAULT_BLOG_AUTHORS[0],
+    [blogAuthors]
+  );
+
   // --- Subscribers state ---
   const [subSearch, setSubSearch] = useState<string>('');
   const [subStatusFilter, setSubStatusFilter] = useState<'Todos' | 'Activo' | 'Dado de baja'>(
@@ -471,6 +545,9 @@ export function AdminBlogTab({
   const [subInterestFilter, setSubInterestFilter] = useState<'Todos' | NewsletterInterestArea>(
     'Todos'
   );
+  const [subRegistrationFilter, setSubRegistrationFilter] = useState<
+    'Todos' | 'Registrado' | 'No registrado'
+  >('Todos');
   const [newSubName, setNewSubName] = useState<string>('');
   const [newSubEmail, setNewSubEmail] = useState<string>('');
   const [newSubInterest, setNewSubInterest] = useState<NewsletterInterestArea>(
@@ -507,7 +584,7 @@ export function AdminBlogTab({
     return first ? [first.id] : [];
   });
   const [segmentationMode, setSegmentationMode] = useState<
-    'all' | 'interests' | 'manual'
+    'all' | 'unregistered' | 'interests' | 'manual'
   >('all');
   const [selectedInterests, setSelectedInterests] = useState<NewsletterInterestArea[]>([
     'Artículos de investigación histórica',
@@ -533,9 +610,36 @@ export function AdminBlogTab({
     });
   }, [blogPosts, searchTerm, statusFilter]);
 
+  const registeredUserByEmail = useMemo(() => {
+    const map = new Map<string, RegisteredUser>();
+    for (const user of registeredUsers) {
+      const normalizedEmail = (user.email || '').trim().toLowerCase();
+      if (normalizedEmail && !map.has(normalizedEmail)) {
+        map.set(normalizedEmail, user);
+      }
+    }
+    return map;
+  }, [registeredUsers]);
+
   const activeSubscribers = useMemo(
     () => subscribers.filter((s) => s.status === 'Activo'),
     [subscribers]
+  );
+
+  const registeredSubscribersCount = useMemo(
+    () =>
+      subscribers.filter((s) =>
+        registeredUserByEmail.has((s.email || '').trim().toLowerCase())
+      ).length,
+    [subscribers, registeredUserByEmail]
+  );
+
+  const activeUnregisteredSubscribers = useMemo(
+    () =>
+      activeSubscribers.filter(
+        (s) => !registeredUserByEmail.has((s.email || '').trim().toLowerCase())
+      ),
+    [activeSubscribers, registeredUserByEmail]
   );
 
   const interestCounts = useMemo(() => {
@@ -553,6 +657,7 @@ export function AdminBlogTab({
 
   const resolvedSegmentType: NewsletterCampaignRecord['segment'] = useMemo(() => {
     if (segmentationMode === 'all') return 'Todos los activos';
+    if (segmentationMode === 'unregistered') return 'No registrados como usuario';
     if (segmentationMode === 'manual') return 'Selección manual';
     if (selectedInterests.length === 1) return selectedInterests[0];
     if (selectedInterests.length > 1) return 'Intereses múltiples';
@@ -566,17 +671,32 @@ export function AdminBlogTab({
       if (subInterestFilter !== 'Todos' && s.interestArea !== subInterestFilter) {
         return false;
       }
+      const isRegistered = registeredUserByEmail.has(
+        (s.email || '').trim().toLowerCase()
+      );
+      if (subRegistrationFilter === 'Registrado' && !isRegistered) return false;
+      if (subRegistrationFilter === 'No registrado' && isRegistered) return false;
       if (!q) return true;
       return [s.fullName, s.email, s.folio, s.interestArea, s.source]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [subscribers, subSearch, subStatusFilter, subInterestFilter]);
+  }, [
+    subscribers,
+    subSearch,
+    subStatusFilter,
+    subInterestFilter,
+    subRegistrationFilter,
+    registeredUserByEmail,
+  ]);
 
   const matchedCampaignRecipients = useMemo(() => {
     return activeSubscribers.filter((sub) => {
       if (segmentationMode === 'all') return true;
+      if (segmentationMode === 'unregistered') {
+        return !registeredUserByEmail.has((sub.email || '').trim().toLowerCase());
+      }
       if (segmentationMode === 'manual') {
         return manualRecipientIds.includes(sub.id);
       }
@@ -596,6 +716,7 @@ export function AdminBlogTab({
     selectedInterests,
     includeFullBulletin,
     manualRecipientIds,
+    registeredUserByEmail,
   ]);
 
   const selectedArticlesForEmail = useMemo(
@@ -700,6 +821,33 @@ export function AdminBlogTab({
     });
   };
 
+  const handleGenerateUnregisteredInviteCampaign = () => {
+    const monthYear = new Date().toLocaleDateString('es-VE', {
+      month: 'long',
+      year: 'numeric',
+    });
+    const consultationPortalUrl =
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      /^https?:\/\//i.test(window.location.origin)
+        ? `${window.location.origin}/#consulta`
+        : '';
+
+    setEditingCampaignId(null);
+    setSegmentationMode('unregistered');
+    setCampaignName(`Invitación a registro de usuario — ${monthYear}`);
+    setCampaignSubject(
+      'Complete su registro de usuario — Acervo Histórico del Estado Zulia'
+    );
+    setCampaignIntro(
+      'Estimado suscriptor del Boletín Histórico: detectamos que ya forma parte de nuestra lista de lectores, pero aún no ha formalizado su registro en la base de datos de usuarios del portal.\n\nAl registrarse como usuario podrá solicitar turnos de consulta en Sala de Lectura, reservar fondos documentales y recibir seguimiento personalizado de sus solicitudes de investigación.'
+    );
+    setSelectedArticleIds([]);
+    setCtaLabel('Registrarme como usuario en el portal');
+    setCtaUrl(consultationPortalUrl);
+    setSection('marketing');
+  };
+
   const handleLoadCampaignIntoComposer = (
     cmp: NewsletterCampaignRecord,
     asDraftEdit: boolean
@@ -719,6 +867,8 @@ export function AdminBlogTab({
 
     if (cmp.segment === 'Todos los activos') {
       setSegmentationMode('all');
+    } else if (cmp.segment === 'No registrados como usuario') {
+      setSegmentationMode('unregistered');
     } else if (cmp.segment === 'Selección manual') {
       setSegmentationMode('manual');
       setManualRecipientIds(cmp.recipientIds || []);
@@ -1060,7 +1210,7 @@ export function AdminBlogTab({
               }
               className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
             >
-              {BLOG_CATEGORIES.map((cat) => (
+              {editorThematicOptions.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
@@ -1135,18 +1285,22 @@ export function AdminBlogTab({
         <div className="pt-4 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-              Autor principal *
+              Autor(es) *
             </label>
-            <input
-              type="text"
+            <select
               required
               value={editingDraft.authorName}
               onChange={(e) =>
                 setEditingDraft({ ...editingDraft, authorName: e.target.value })
               }
-              placeholder="Ej. Dra. Mariela Quintero Vílchez"
               className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
-            />
+            >
+              {editorAuthorOptions.map((authorOpt) => (
+                <option key={authorOpt} value={authorOpt}>
+                  {authorOpt}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
@@ -1952,7 +2106,11 @@ export function AdminBlogTab({
             {canCreateEdit && (
               <button
                 type="button"
-                onClick={() => setEditingDraft(createEmptyDraft())}
+                onClick={() =>
+                  setEditingDraft(
+                    createEmptyDraft(defaultNewArticleLine, defaultNewArticleAuthor)
+                  )
+                }
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
@@ -2097,7 +2255,7 @@ export function AdminBlogTab({
       {/* SECTION 2: NEWSLETTER SUBSCRIBERS */}
       {section === 'subscribers' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
               <p className="text-xs font-medium text-[#4A5568]">Total suscriptores</p>
               <p className="mt-1 font-serif text-2xl font-semibold text-[#1A1A1A] tabular-nums">
@@ -2109,11 +2267,30 @@ export function AdminBlogTab({
               <p className="mt-1 font-serif text-2xl font-semibold text-[#166534] tabular-nums">
                 {activeSubscribers.length}
               </p>
+              <p className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
+                {subscribers.length - activeSubscribers.length} dados de baja
+              </p>
             </div>
             <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
-              <p className="text-xs font-medium text-[#4A5568]">Dados de baja</p>
-              <p className="mt-1 font-serif text-2xl font-semibold text-[#4A5568] tabular-nums">
-                {subscribers.length - activeSubscribers.length}
+              <p className="text-xs font-medium text-[#4A5568]">
+                Registrados como usuario
+              </p>
+              <p className="mt-1 font-serif text-2xl font-semibold text-[#0F2C59] tabular-nums">
+                {registeredSubscribersCount}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#64748B]">
+                Coinciden en base de usuarios
+              </p>
+            </div>
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+              <p className="text-xs font-medium text-[#4A5568]">
+                No registrados como usuario
+              </p>
+              <p className="mt-1 font-serif text-2xl font-semibold text-[#92400E] tabular-nums">
+                {subscribers.length - registeredSubscribersCount}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
+                {activeUnregisteredSubscribers.length} activos para invitar
               </p>
             </div>
           </div>
@@ -2189,7 +2366,7 @@ export function AdminBlogTab({
             </form>
           )}
 
-          <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3 flex-1">
               <div className="relative flex-1 min-w-[200px] max-w-sm">
                 <Search
@@ -2206,10 +2383,26 @@ export function AdminBlogTab({
               </div>
 
               <select
+                value={subRegistrationFilter}
+                onChange={(e) =>
+                  setSubRegistrationFilter(
+                    e.target.value as 'Todos' | 'Registrado' | 'No registrado'
+                  )
+                }
+                aria-label="Filtrar por registro de usuario"
+                className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+              >
+                <option value="Todos">Todos (registro de usuario)</option>
+                <option value="Registrado">Registrado como usuario</option>
+                <option value="No registrado">No registrado como usuario</option>
+              </select>
+
+              <select
                 value={subStatusFilter}
                 onChange={(e) =>
                   setSubStatusFilter(e.target.value as 'Todos' | 'Activo' | 'Dado de baja')
                 }
+                aria-label="Filtrar por estado de suscripción"
                 className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
               >
                 <option value="Todos">Todos los estados</option>
@@ -2224,7 +2417,8 @@ export function AdminBlogTab({
                     e.target.value as 'Todos' | NewsletterInterestArea
                   )
                 }
-                className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md max-w-[240px]"
+                aria-label="Filtrar por área de interés"
+                className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md max-w-[230px]"
               >
                 <option value="Todos">Todas las áreas de interés</option>
                 {NEWSLETTER_INTEREST_AREAS.map((area) => (
@@ -2235,15 +2429,31 @@ export function AdminBlogTab({
               </select>
             </div>
 
-            <button
-              type="button"
-              disabled={subscribers.length === 0}
-              onClick={() => downloadSubscribersCsv(filteredSubscribers)}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Exportar suscriptores CSV</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={activeUnregisteredSubscribers.length === 0}
+                onClick={handleGenerateUnregisteredInviteCampaign}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                <span>
+                  Invitar a registrarse ({activeUnregisteredSubscribers.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={subscribers.length === 0}
+                onClick={() =>
+                  downloadSubscribersCsv(filteredSubscribers, registeredUserByEmail)
+                }
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Exportar CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
@@ -2254,6 +2464,7 @@ export function AdminBlogTab({
                     <th className="py-3 px-5">Suscriptor</th>
                     <th className="py-3 px-4">Área de interés</th>
                     <th className="py-3 px-4">Origen</th>
+                    <th className="py-3 px-4">Registro de usuario</th>
                     <th className="py-3 px-4">Estado</th>
                     <th className="py-3 px-4">Último envío</th>
                     <th className="py-3 px-5 text-right">Acciones</th>
@@ -2263,72 +2474,106 @@ export function AdminBlogTab({
                   {filteredSubscribers.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={6}
+                        colSpan={7}
                         className="py-10 px-5 text-center text-xs sm:text-sm text-[#4A5568]"
                       >
                         No hay suscriptores registrados con los filtros actuales. Quienes se suscriban desde el portal público o desde cualquier artículo aparecerán aquí automáticamente.
                       </td>
                     </tr>
                   ) : (
-                    filteredSubscribers.map((sub) => (
-                      <tr key={sub.id} className="hover:bg-[#F9F9F7]">
-                        <td className="py-3 px-5">
-                          <p className="font-mono text-[11px] text-[#B48A3E]">{sub.folio}</p>
-                          <p className="font-medium text-[#1A1A1A]">{sub.fullName}</p>
-                          <p className="text-xs text-[#4A5568] break-all">{sub.email}</p>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#1A1A1A] max-w-[220px]">
-                          {sub.interestArea}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#4A5568] whitespace-nowrap">
-                          {sub.source}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <span
-                            className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${
-                              sub.status === 'Activo'
-                                ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
-                                : 'text-[#4A5568] bg-[#F1F5F9] border-[#CBD5E1]'
-                            }`}
-                          >
-                            {sub.status}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs font-mono text-[#4A5568] whitespace-nowrap">
-                          {sub.lastSentAt
-                            ? new Date(sub.lastSentAt).toLocaleDateString('es-VE')
-                            : 'Pendiente'}
-                        </td>
-                        <td className="py-3 px-5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {canCreateEdit && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onUpdateSubscriber(sub.id, {
-                                    status:
-                                      sub.status === 'Activo' ? 'Dado de baja' : 'Activo',
-                                  })
-                                }
-                                className="px-2.5 py-1 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded cursor-pointer"
-                              >
-                                {sub.status === 'Activo' ? 'Dar de baja' : 'Reactivar'}
-                              </button>
+                    filteredSubscribers.map((sub) => {
+                      const matchedUser = registeredUserByEmail.get(
+                        (sub.email || '').trim().toLowerCase()
+                      );
+
+                      return (
+                        <tr key={sub.id} className="hover:bg-[#F9F9F7]">
+                          <td className="py-3 px-5">
+                            <p className="font-mono text-[11px] text-[#B48A3E]">
+                              {sub.folio}
+                            </p>
+                            <p className="font-medium text-[#1A1A1A]">{sub.fullName}</p>
+                            <p className="text-xs text-[#4A5568] break-all">
+                              {sub.email}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#1A1A1A] max-w-[220px]">
+                            {sub.interestArea}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#4A5568] whitespace-nowrap">
+                            {sub.source}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {matchedUser ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-block px-2.5 py-0.5 text-xs font-medium border rounded text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]">
+                                  Usuario registrado
+                                </span>
+                                <p className="text-[11px] text-[#4A5568]">
+                                  {matchedUser.profile} ·{' '}
+                                  <span className="font-mono">{matchedUser.cedula}</span>
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="space-y-0.5">
+                                <span className="inline-block px-2.5 py-0.5 text-xs font-medium border rounded text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]">
+                                  No registrado
+                                </span>
+                                <p className="text-[11px] text-[#64748B]">
+                                  Sin ficha en usuarios
+                                </p>
+                              </div>
                             )}
-                            {canDeleteExport && (
-                              <button
-                                type="button"
-                                title="Eliminar suscriptor"
-                                onClick={() => void onDeleteSubscriber(sub.id)}
-                                className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${
+                                sub.status === 'Activo'
+                                  ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                  : 'text-[#4A5568] bg-[#F1F5F9] border-[#CBD5E1]'
+                              }`}
+                            >
+                              {sub.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-xs font-mono text-[#4A5568] whitespace-nowrap">
+                            {sub.lastSentAt
+                              ? new Date(sub.lastSentAt).toLocaleDateString('es-VE')
+                              : 'Pendiente'}
+                          </td>
+                          <td className="py-3 px-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {canCreateEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onUpdateSubscriber(sub.id, {
+                                      status:
+                                        sub.status === 'Activo'
+                                          ? 'Dado de baja'
+                                          : 'Activo',
+                                    })
+                                  }
+                                  className="px-2.5 py-1 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded cursor-pointer"
+                                >
+                                  {sub.status === 'Activo' ? 'Dar de baja' : 'Reactivar'}
+                                </button>
+                              )}
+                              {canDeleteExport && (
+                                <button
+                                  type="button"
+                                  title="Eliminar suscriptor"
+                                  onClick={() => void onDeleteSubscriber(sub.id)}
+                                  className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -2358,14 +2603,26 @@ export function AdminBlogTab({
                   Audiencia activa por área de interés del Boletín
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => handleGenerateTemplateForInterest('all')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-                <span>Generar edición general ({activeSubscribers.length})</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleGenerateUnregisteredInviteCampaign}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] hover:border-[#B48A3E] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    Invitar a no registrados ({activeUnregisteredSubscribers.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateTemplateForInterest('all')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                  <span>Generar edición general ({activeSubscribers.length})</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -2459,7 +2716,7 @@ export function AdminBlogTab({
                     <Filter className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
                     <span>Segmentación de destinatarios</span>
                   </span>
-                  <div className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5">
+                  <div className="inline-flex flex-wrap rounded-md border border-[#E2E8F0] bg-white p-0.5 gap-0.5">
                     <button
                       type="button"
                       onClick={() => setSegmentationMode('all')}
@@ -2470,6 +2727,17 @@ export function AdminBlogTab({
                       }`}
                     >
                       Todos ({activeSubscribers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSegmentationMode('unregistered')}
+                      className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        segmentationMode === 'unregistered'
+                          ? 'bg-[#0F2C59] text-white'
+                          : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                      }`}
+                    >
+                      No registrados ({activeUnregisteredSubscribers.length})
                     </button>
                     <button
                       type="button"
@@ -2495,6 +2763,26 @@ export function AdminBlogTab({
                     </button>
                   </div>
                 </div>
+
+                {segmentationMode === 'unregistered' && (
+                  <div className="p-3 bg-white border border-[#E2E8F0] rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <p className="text-[#4A5568] leading-relaxed">
+                      Segmento dinámico: solo incluye suscriptores activos cuyo correo aún no figura en la base de datos de{' '}
+                      <span className="font-medium text-[#1A1A1A]">Usuarios</span> (
+                      <strong className="font-mono tabular-nums text-[#92400E]">
+                        {activeUnregisteredSubscribers.length}
+                      </strong>{' '}
+                      de {activeSubscribers.length} activos).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleGenerateUnregisteredInviteCampaign}
+                      className="px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Cargar plantilla de invitación
+                    </button>
+                  </div>
+                )}
 
                 {segmentationMode === 'interests' && (
                   <div className="space-y-2.5 pt-1">
@@ -2628,20 +2916,36 @@ export function AdminBlogTab({
 
                 {showRecipientsList && matchedCampaignRecipients.length > 0 && (
                   <div className="max-h-36 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded bg-white text-[11px]">
-                    {matchedCampaignRecipients.map((r) => (
-                      <div
-                        key={r.id}
-                        className="px-3 py-1.5 flex items-center justify-between gap-3"
-                      >
-                        <span className="font-medium text-[#1A1A1A] truncate">
-                          {r.fullName}{' '}
-                          <span className="font-normal text-[#64748B]">({r.email})</span>
-                        </span>
-                        <span className="text-[#4A5568] shrink-0 truncate max-w-[180px]">
-                          {r.interestArea}
-                        </span>
-                      </div>
-                    ))}
+                    {matchedCampaignRecipients.map((r) => {
+                      const isReg = registeredUserByEmail.has(
+                        (r.email || '').trim().toLowerCase()
+                      );
+                      return (
+                        <div
+                          key={r.id}
+                          className="px-3 py-1.5 flex items-center justify-between gap-3"
+                        >
+                          <span className="font-medium text-[#1A1A1A] truncate">
+                            {r.fullName}{' '}
+                            <span className="font-normal text-[#64748B]">({r.email})</span>
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                                isReg
+                                  ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                  : 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
+                              }`}
+                            >
+                              {isReg ? 'Registrado' : 'No registrado'}
+                            </span>
+                            <span className="text-[#4A5568] truncate max-w-[150px] hidden sm:inline">
+                              {r.interestArea}
+                            </span>
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

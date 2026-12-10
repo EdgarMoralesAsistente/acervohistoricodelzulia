@@ -5,11 +5,15 @@ import {
 } from './institutionIds.ts';
 import {
   ALL_INSTITUTIONS_VALUE,
+  DEFAULT_ARCHIVE_NETWORK,
+  DEFAULT_BLOG_AUTHORS,
+  DEFAULT_BLOG_THEMATIC_LINES,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
 } from './seedData.ts';
 import type {
+  ArchiveNetworkMember,
   ArchiveStoreState,
   AvailabilityConfig,
   BlogArticleRecord,
@@ -640,6 +644,28 @@ export function buildConfigSheet(
             ...(systemConfig.institutionSiglas ?? {}),
           }
         )
+      ),
+    ],
+    [
+      'Lineas_Tematicas_Boletin',
+      (systemConfig.blogThematicLines && systemConfig.blogThematicLines.length > 0
+        ? systemConfig.blogThematicLines
+        : DEFAULT_BLOG_THEMATIC_LINES
+      ).join(' | '),
+    ],
+    [
+      'Autores_Boletin',
+      (systemConfig.blogAuthors && systemConfig.blogAuthors.length > 0
+        ? systemConfig.blogAuthors
+        : DEFAULT_BLOG_AUTHORS
+      ).join(' | '),
+    ],
+    [
+      'Red_Archivos_JSON',
+      JSON.stringify(
+        systemConfig.archiveNetwork && systemConfig.archiveNetwork.length > 0
+          ? systemConfig.archiveNetwork
+          : DEFAULT_ARCHIVE_NETWORK
       ),
     ],
   ];
@@ -1566,13 +1592,6 @@ export function parseBlogSheetRows(
   const posts: BlogArticleRecord[] = [];
   const seenIds = new Set<string>();
   const existingById = new Map(existingPosts.map((p) => [p.id, p]));
-  const allowedCats = new Set([
-    'Paleografía y Diplomática',
-    'Cartografía y Economía',
-    'Hemerografía',
-    'Conservación Científica',
-    'Historia Urbana',
-  ]);
 
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i] ?? {};
@@ -1583,9 +1602,9 @@ export function parseBlogSheetRows(
 
     const existing = existingById.get(id);
     const rawCat = getRowCell(row, 'Categoria');
-    const type = (allowedCats.has(rawCat)
-      ? rawCat
-      : existing?.type || 'Paleografía y Diplomática') as BlogArticleRecord['type'];
+    const type = (rawCat
+      ? rawCat.slice(0, 80)
+      : existing?.type || DEFAULT_BLOG_THEMATIC_LINES[0]) as BlogArticleRecord['type'];
 
     const authorName =
       getRowCell(row, 'Autor') || existing?.author?.name || 'Equipo Editorial AHEZ';
@@ -1809,6 +1828,91 @@ export function parseSystemConfigFromConfigRows(
         inventoryInstitutions: parsedInsts,
         institutionSiglas: resolveInstitutionSiglasMap(parsedInsts, rawSiglasMap),
       };
+    })(),
+    blogThematicLines: (() => {
+      const raw = byKey.get('Lineas_Tematicas_Boletin');
+      if (!raw) {
+        return current.blogThematicLines && current.blogThematicLines.length > 0
+          ? current.blogThematicLines
+          : [...DEFAULT_BLOG_THEMATIC_LINES];
+      }
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.blogThematicLines && current.blogThematicLines.length > 0
+          ? current.blogThematicLines
+          : [...DEFAULT_BLOG_THEMATIC_LINES];
+    })(),
+    blogAuthors: (() => {
+      const raw = byKey.get('Autores_Boletin');
+      if (!raw) {
+        return current.blogAuthors && current.blogAuthors.length > 0
+          ? current.blogAuthors
+          : [...DEFAULT_BLOG_AUTHORS];
+      }
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.blogAuthors && current.blogAuthors.length > 0
+          ? current.blogAuthors
+          : [...DEFAULT_BLOG_AUTHORS];
+    })(),
+    archiveNetwork: (() => {
+      const rawJson = byKey.get('Red_Archivos_JSON');
+      const fallback =
+        current.archiveNetwork && current.archiveNetwork.length > 0
+          ? current.archiveNetwork
+          : DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item }));
+      if (!rawJson) return fallback;
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (!Array.isArray(parsed)) return fallback;
+        const cleanList: ArchiveNetworkMember[] = [];
+        for (let i = 0; i < parsed.length; i += 1) {
+          const rec = (parsed[i] ?? {}) as Record<string, unknown>;
+          const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 140) : '';
+          if (!name) continue;
+          const siglas =
+            typeof rec.siglas === 'string' && rec.siglas.trim()
+              ? rec.siglas.trim().toUpperCase().slice(0, 14)
+              : name
+                  .split(/\s+/)
+                  .map((w) => w[0] || '')
+                  .join('')
+                  .toUpperCase()
+                  .slice(0, 6) || 'ARC';
+          cleanList.push({
+            id:
+              typeof rec.id === 'string' && rec.id.trim()
+                ? rec.id.trim().slice(0, 80)
+                : `red-${i + 1}`,
+            name,
+            siglas,
+            city: typeof rec.city === 'string' ? rec.city.trim().slice(0, 120) : '',
+            custodialScope:
+              typeof rec.custodialScope === 'string'
+                ? rec.custodialScope.trim().slice(0, 140)
+                : '',
+            description:
+              typeof rec.description === 'string'
+                ? rec.description.trim().slice(0, 500)
+                : '',
+            logoUrl: typeof rec.logoUrl === 'string' ? rec.logoUrl.trim().slice(0, 600) : '',
+            ...(typeof rec.websiteUrl === 'string' && rec.websiteUrl.trim()
+              ? { websiteUrl: rec.websiteUrl.trim().slice(0, 300) }
+              : {}),
+          });
+        }
+        return cleanList.length > 0 ? cleanList : fallback;
+      } catch {
+        return fallback;
+      }
     })(),
   };
 }
@@ -2112,6 +2216,7 @@ export function parseCampaignsSheetRows(
     const rawSegment = getRowCell(row, 'Segmento');
     const segment: NewsletterCampaignRecord['segment'] =
       rawSegment === 'Todos los activos' ||
+      rawSegment === 'No registrados como usuario' ||
       rawSegment === 'Selección manual' ||
       rawSegment === 'Intereses múltiples' ||
       ALLOWED_NEWSLETTER_INTERESTS.has(rawSegment as NewsletterInterestArea)

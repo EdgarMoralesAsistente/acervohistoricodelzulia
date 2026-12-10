@@ -36,6 +36,9 @@ import {
   ALL_INSTITUTIONS_VALUE,
   createFullAccessPermissions,
   createSuperAdminRole,
+  DEFAULT_ARCHIVE_NETWORK,
+  DEFAULT_BLOG_AUTHORS,
+  DEFAULT_BLOG_THEMATIC_LINES,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
@@ -53,6 +56,7 @@ import {
 } from './store.ts';
 import type {
   AdminRoleDefinition,
+  ArchiveNetworkMember,
   ArchiveStoreState,
   AvailabilityConfig,
   BlogArticleRecord,
@@ -91,13 +95,73 @@ const ALLOWED_USER_PROFILES = new Set<UserProfileType>([
   'Historiador',
 ]);
 
-const ALLOWED_BLOG_CATEGORIES = new Set<BulletinCategoryType>([
-  'Paleografía y Diplomática',
-  'Cartografía y Economía',
-  'Hemerografía',
-  'Conservación Científica',
-  'Historia Urbana',
-]);
+function getConfiguredBlogThematicLines(store: ArchiveStoreState): string[] {
+  return store.systemConfig.blogThematicLines &&
+    store.systemConfig.blogThematicLines.length > 0
+    ? store.systemConfig.blogThematicLines
+    : [...DEFAULT_BLOG_THEMATIC_LINES];
+}
+
+function getConfiguredBlogAuthors(store: ArchiveStoreState): string[] {
+  return store.systemConfig.blogAuthors &&
+    store.systemConfig.blogAuthors.length > 0
+    ? store.systemConfig.blogAuthors
+    : [...DEFAULT_BLOG_AUTHORS];
+}
+
+function getConfiguredArchiveNetwork(store: ArchiveStoreState): ArchiveNetworkMember[] {
+  return store.systemConfig.archiveNetwork &&
+    store.systemConfig.archiveNetwork.length > 0
+    ? store.systemConfig.archiveNetwork
+    : DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item }));
+}
+
+function sanitizeArchiveNetworkList(raw: unknown): ArchiveNetworkMember[] {
+  if (!Array.isArray(raw)) return [];
+  const list: ArchiveNetworkMember[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const rec = (raw[i] ?? {}) as Record<string, unknown>;
+    const name = sanitizeText(rec.name, 140);
+    if (!name) continue;
+    let id = sanitizeText(rec.id, 80) || `red-${Date.now()}-${i + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${i + 1}`;
+    }
+    seenIds.add(id);
+
+    const rawSiglas = sanitizeText(rec.siglas, 14).toUpperCase();
+    const siglas =
+      rawSiglas ||
+      name
+        .split(/\s+/)
+        .map((w) => w[0] || '')
+        .join('')
+        .toUpperCase()
+        .slice(0, 6) ||
+      'ARC';
+
+    const rawLogo = sanitizeText(rec.logoUrl, 600);
+    const logoUrl = rawLogo ? sanitizeImageUrl(rawLogo, '') : '';
+    const rawWebsite = sanitizeText(rec.websiteUrl, 300);
+    const websiteUrl =
+      rawWebsite && /^https?:\/\//i.test(rawWebsite)
+        ? sanitizeImageUrl(rawWebsite, '')
+        : '';
+
+    list.push({
+      id,
+      name,
+      siglas,
+      city: sanitizeText(rec.city, 120),
+      custodialScope: sanitizeText(rec.custodialScope, 140),
+      description: sanitizeText(rec.description, 500),
+      logoUrl,
+      ...(websiteUrl ? { websiteUrl } : {}),
+    });
+  }
+  return list.slice(0, 40);
+}
 
 const ALLOWED_BLOG_STATUSES = new Set<BlogPublishStatus>([
   'Publicado',
@@ -399,6 +463,7 @@ export function buildNewsletterEmailContent(params: {
 
 function resolveCampaignSegmentation(params: {
   subscribers: NewsletterSubscriberRecord[];
+  registeredUsers: RegisteredUser[];
   rawSegment: string;
   rawTargetInterests: unknown;
   includeFullBulletinSubscribers: boolean;
@@ -411,6 +476,11 @@ function resolveCampaignSegmentation(params: {
   segmentLabel: string;
 } {
   const activeSubscribers = params.subscribers.filter((s) => s.status === 'Activo');
+  const registeredEmailSet = new Set(
+    params.registeredUsers
+      .map((u) => (u.email || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
   const parsedInterests = Array.isArray(params.rawTargetInterests)
     ? Array.from(
         new Set(
@@ -430,7 +500,9 @@ function resolveCampaignSegmentation(params: {
   let segment: NewsletterCampaignRecord['segment'] = 'Todos los activos';
   let targetInterests: NewsletterInterestArea[] = [];
 
-  if (params.rawSegment === 'Selección manual') {
+  if (params.rawSegment === 'No registrados como usuario') {
+    segment = 'No registrados como usuario';
+  } else if (params.rawSegment === 'Selección manual') {
     segment = 'Selección manual';
   } else if (
     params.rawSegment === 'Intereses múltiples' ||
@@ -456,6 +528,9 @@ function resolveCampaignSegmentation(params: {
 
   const targetSubscribers = activeSubscribers.filter((sub) => {
     if (segment === 'Todos los activos') return true;
+    if (segment === 'No registrados como usuario') {
+      return !registeredEmailSet.has((sub.email || '').trim().toLowerCase());
+    }
     if (segment === 'Selección manual') {
       return recipientIdSet.has(sub.id);
     }
@@ -1019,6 +1094,9 @@ export function createApiApp(): express.Express {
         store.systemConfig.inventoryInstitutions ?? DEFAULT_INSTITUTION_OPTIONS,
       institutionSiglas:
         store.systemConfig.institutionSiglas ?? DEFAULT_INSTITUTION_SIGLAS,
+      blogThematicLines: getConfiguredBlogThematicLines(store),
+      blogAuthors: getConfiguredBlogAuthors(store),
+      archiveNetwork: getConfiguredArchiveNetwork(store),
       institution: {
         name: store.systemConfig.institutionName,
         subtitle: store.systemConfig.subtitle,
@@ -2800,6 +2878,36 @@ export function createApiApp(): express.Express {
     }
 
     if (
+      Array.isArray(body.blogThematicLines) &&
+      sanitizeCatalogOptionList(body.blogThematicLines, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Línea Temática».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.blogAuthors) &&
+      sanitizeCatalogOptionList(body.blogAuthors, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Autor(es)».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.archiveNetwork) &&
+      sanitizeArchiveNetworkList(body.archiveNetwork).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos un archivo en «Red de Archivos».',
+      });
+      return;
+    }
+
+    if (
       Array.isArray(body.inventoryInstitutions) &&
       profile.hasGlobalInstitutionAccess &&
       sanitizeCatalogOptionList(body.inventoryInstitutions, []).length === 0
@@ -2924,6 +3032,24 @@ export function createApiApp(): express.Express {
       })(),
       inventoryInstitutions: nextInstitutions,
       institutionSiglas: nextSiglasMap,
+      blogThematicLines: (() => {
+        const current = getConfiguredBlogThematicLines(store);
+        if (body.blogThematicLines === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.blogThematicLines, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      blogAuthors: (() => {
+        const current = getConfiguredBlogAuthors(store);
+        if (body.blogAuthors === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.blogAuthors, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      archiveNetwork: (() => {
+        const current = getConfiguredArchiveNetwork(store);
+        if (body.archiveNetwork === undefined) return current;
+        const parsed = sanitizeArchiveNetworkList(body.archiveNetwork);
+        return parsed.length > 0 ? parsed : current;
+      })(),
     };
 
     // Propagate changed institution siglas to inventory IDs & QR payloads
@@ -3020,7 +3146,7 @@ export function createApiApp(): express.Express {
     const title = sanitizeText(body.title, 220);
     const subtitle = sanitizeText(body.subtitle, 280);
     const summary = sanitizeText(body.summary, 1000);
-    const type = sanitizeText(body.type, 60) as BulletinCategoryType;
+    const rawType = sanitizeText(body.type, 80);
     const status = (sanitizeText(body.status, 30) || 'Borrador') as BlogPublishStatus;
 
     if (!title || !summary) {
@@ -3028,10 +3154,15 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (!ALLOWED_BLOG_CATEGORIES.has(type)) {
-      res.status(400).json({ error: 'Categoría temática del Boletín inválida.' });
+    const configuredThematicLines = getConfiguredBlogThematicLines(store);
+    const matchedType = configuredThematicLines.find(
+      (line) => line.toLowerCase() === rawType.toLowerCase()
+    );
+    if (!matchedType) {
+      res.status(400).json({ error: 'Línea temática del Boletín inválida.' });
       return;
     }
+    const type: BulletinCategoryType = matchedType;
 
     if (!ALLOWED_BLOG_STATUSES.has(status)) {
       res.status(400).json({ error: 'Estado de publicación inválido.' });
@@ -3039,7 +3170,19 @@ export function createApiApp(): express.Express {
     }
 
     const authorObj = (body.author ?? {}) as Record<string, unknown>;
-    const authorName = sanitizeText(authorObj.name, 120) || 'Equipo Editorial AHEZ';
+    const configuredAuthors = getConfiguredBlogAuthors(store);
+    const rawAuthorName =
+      sanitizeText(authorObj.name, 120) ||
+      configuredAuthors[0] ||
+      'Equipo Editorial AHEZ';
+    const matchedAuthor = configuredAuthors.find(
+      (item) => item.toLowerCase() === rawAuthorName.toLowerCase()
+    );
+    if (!matchedAuthor) {
+      res.status(400).json({ error: 'Autor(es) inválido(s) para el Boletín.' });
+      return;
+    }
+    const authorName = matchedAuthor;
     const authorRole = sanitizeText(authorObj.role, 120) || 'Investigador Institucional';
     const authorAffiliation =
       sanitizeText(authorObj.affiliation, 140) || 'Acervo Histórico del Estado Zulia';
@@ -3222,16 +3365,37 @@ export function createApiApp(): express.Express {
     const existing = store.blogPosts[idx];
     const title = sanitizeText(body.title, 220) || existing.title;
     const summary = sanitizeText(body.summary, 1000) || existing.summary;
-    const type = (sanitizeText(body.type, 60) || existing.type) as BulletinCategoryType;
+    const rawType = sanitizeText(body.type, 80) || existing.type;
     const status = (sanitizeText(body.status, 30) || existing.status) as BlogPublishStatus;
 
-    if (!ALLOWED_BLOG_CATEGORIES.has(type) || !ALLOWED_BLOG_STATUSES.has(status)) {
-      res.status(400).json({ error: 'Categoría o estado de publicación inválido.' });
+    const configuredThematicLines = getConfiguredBlogThematicLines(store);
+    const matchedType =
+      configuredThematicLines.find(
+        (line) => line.toLowerCase() === rawType.toLowerCase()
+      ) ||
+      (rawType.toLowerCase() === existing.type.toLowerCase() ? existing.type : '');
+
+    if (!matchedType || !ALLOWED_BLOG_STATUSES.has(status)) {
+      res.status(400).json({ error: 'Línea temática o estado de publicación inválido.' });
       return;
     }
+    const type: BulletinCategoryType = matchedType;
 
     const authorObj = (body.author ?? existing.author) as Record<string, unknown>;
-    const authorName = sanitizeText(authorObj.name, 120) || existing.author.name;
+    const configuredAuthors = getConfiguredBlogAuthors(store);
+    const rawAuthorName = sanitizeText(authorObj.name, 120) || existing.author.name;
+    const matchedAuthor =
+      configuredAuthors.find(
+        (item) => item.toLowerCase() === rawAuthorName.toLowerCase()
+      ) ||
+      (rawAuthorName.toLowerCase() === existing.author.name.toLowerCase()
+        ? existing.author.name
+        : '');
+    if (!matchedAuthor) {
+      res.status(400).json({ error: 'Autor(es) inválido(s) para el Boletín.' });
+      return;
+    }
+    const authorName = matchedAuthor;
     const authorRole = sanitizeText(authorObj.role, 120) || existing.author.role;
     const authorAffiliation =
       sanitizeText(authorObj.affiliation, 140) || existing.author.affiliation;
@@ -3675,6 +3839,7 @@ export function createApiApp(): express.Express {
 
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
+        registeredUsers: store.registeredUsers,
         rawSegment: sanitizeText(body.segment, 120),
         rawTargetInterests: body.targetInterests,
         includeFullBulletinSubscribers,
@@ -3774,6 +3939,7 @@ export function createApiApp(): express.Express {
 
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
+        registeredUsers: store.registeredUsers,
         rawSegment:
           body.segment !== undefined
             ? sanitizeText(body.segment, 120)
@@ -3845,6 +4011,7 @@ export function createApiApp(): express.Express {
 
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
+        registeredUsers: store.registeredUsers,
         rawSegment: existing.segment,
         rawTargetInterests: existing.targetInterests,
         includeFullBulletinSubscribers: existing.includeFullBulletinSubscribers !== false,
@@ -3969,6 +4136,7 @@ export function createApiApp(): express.Express {
 
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
+        registeredUsers: store.registeredUsers,
         rawSegment: sanitizeText(body.segment, 120),
         rawTargetInterests: body.targetInterests,
         includeFullBulletinSubscribers,

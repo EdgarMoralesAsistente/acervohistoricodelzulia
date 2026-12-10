@@ -1,7 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Edit3, Lock, Plus, Trash2, Users, X } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  Copy,
+  Edit3,
+  ExternalLink,
+  Lock,
+  Plus,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { DEFAULT_ARCHIVE_NETWORK } from '../../data/collections';
 import type {
   AdminRoleDefinition,
+  ArchiveNetworkMember,
   AuthenticatedStaffProfile,
   AvailabilityConfig,
   GoogleSheetsConfig,
@@ -416,6 +429,21 @@ const DEFAULT_COLLECTION_OPTIONS = [
   'Biblioteca de Temas Zulianos',
   'Hemeroteca y Gacetas Oficiales',
   'Preservación y Digitalización',
+];
+const DEFAULT_BLOG_THEMATIC_LINES = [
+  'Paleografía y Diplomática',
+  'Cartografía y Economía',
+  'Hemerografía',
+  'Conservación Científica',
+  'Historia Urbana',
+];
+const DEFAULT_BLOG_AUTHORS = [
+  'MSc. Rafael Ángel Bracho',
+  'Dra. Mariela Quintero Vílchez',
+  'Lic. Sofía Urdaneta Morales',
+  'Ing. Teresa Mavárez Villasmil',
+  'Dr. Carlos Eduardo Parra',
+  'Equipo Editorial AHEZ',
 ];
 
 interface InstitutionsSiglasPanelProps {
@@ -1039,6 +1067,468 @@ function CatalogOptionsPanel({
   );
 }
 
+interface ArchiveNetworkLogoThumbProps {
+  logoUrl: string;
+  siglas: string;
+  name: string;
+}
+
+function ArchiveNetworkLogoThumb({
+  logoUrl,
+  siglas,
+  name,
+}: ArchiveNetworkLogoThumbProps) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [logoUrl]);
+
+  if (!logoUrl.trim() || failed) {
+    return (
+      <div className="w-12 h-12 rounded-md border border-[#E2E8F0] bg-white flex flex-col items-center justify-center text-[#0F2C59] shrink-0">
+        <Building2 className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+        <span className="font-mono text-[9px] font-semibold tracking-wider mt-0.5">
+          {siglas || 'ARC'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-12 h-12 rounded-md border border-[#E2E8F0] bg-white p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
+      <img
+        src={logoUrl}
+        alt={`Logo de ${name || siglas}`}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="w-full h-full object-contain grayscale"
+      />
+    </div>
+  );
+}
+
+interface ArchiveNetworkConfigPanelProps {
+  members: ArchiveNetworkMember[];
+  readOnly?: boolean;
+  onUpdateMembers: (nextMembers: ArchiveNetworkMember[]) => void;
+}
+
+function isValidLogoOrSiteUrl(value: string): boolean {
+  const clean = value.trim();
+  if (!clean) return false;
+  if (clean.startsWith('/')) return true;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function ArchiveNetworkConfigPanel({
+  members,
+  readOnly = false,
+  onUpdateMembers,
+}: ArchiveNetworkConfigPanelProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [siglas, setSiglas] = useState('');
+  const [city, setCity] = useState('');
+  const [custodialScope, setCustodialScope] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [websiteUrl, setWebsiteUrl] = useState('');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setSiglas('');
+    setCity('');
+    setCustodialScope('');
+    setLogoUrl('');
+    setWebsiteUrl('');
+    setDescription('');
+    setError('');
+  };
+
+  const handleStartEdit = (member: ArchiveNetworkMember) => {
+    if (readOnly) return;
+    setEditingId(member.id);
+    setName(member.name);
+    setSiglas(member.siglas);
+    setCity(member.city);
+    setCustodialScope(member.custodialScope);
+    setLogoUrl(member.logoUrl);
+    setWebsiteUrl(member.websiteUrl || '');
+    setDescription(member.description);
+    setError('');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (readOnly) return;
+
+    const cleanName = name.trim();
+    const cleanSiglas =
+      siglas.trim().toUpperCase() ||
+      cleanName
+        .split(/\s+/)
+        .map((w) => w[0] || '')
+        .join('')
+        .toUpperCase()
+        .slice(0, 6);
+    const cleanCity = city.trim();
+    const cleanScope = custodialScope.trim();
+    const cleanLogo = logoUrl.trim();
+    const cleanWebsite = websiteUrl.trim();
+    const cleanDesc = description.trim();
+
+    if (cleanName.length < 3) {
+      setError('Ingrese el nombre completo del archivo o institución.');
+      return;
+    }
+    if (!cleanSiglas || cleanSiglas.length < 2) {
+      setError('Ingrese las siglas identificativas (mínimo 2 caracteres).');
+      return;
+    }
+    if (!isValidLogoOrSiteUrl(cleanLogo)) {
+      setError(
+        'Ingrese una URL válida para el logo (ej. https://ejemplo.org/logo.png o ruta /logos/...).'
+      );
+      return;
+    }
+    if (cleanWebsite && !/^https?:\/\//i.test(cleanWebsite)) {
+      setError('El enlace institucional debe iniciar por http:// o https://.');
+      return;
+    }
+    if (cleanDesc.length < 10) {
+      setError('Incluya una breve descripción institucional o fondos custodiados.');
+      return;
+    }
+
+    const payload: ArchiveNetworkMember = {
+      id: editingId || `red-${Date.now()}`,
+      name: cleanName,
+      siglas: cleanSiglas.slice(0, 14),
+      city: cleanCity || 'Estado Zulia, Venezuela',
+      custodialScope: cleanScope || 'Archivo Miembro de la Red',
+      description: cleanDesc,
+      logoUrl: cleanLogo,
+      ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
+    };
+
+    if (editingId) {
+      onUpdateMembers(members.map((m) => (m.id === editingId ? payload : m)));
+    } else {
+      onUpdateMembers([...members, payload]);
+    }
+    resetForm();
+  };
+
+  const handleDelete = (targetId: string) => {
+    if (readOnly) return;
+    if (members.length <= 1) {
+      setError('Debe permanecer al menos un archivo en la Red de Archivos.');
+      return;
+    }
+    if (editingId === targetId) {
+      resetForm();
+    } else {
+      setError('');
+    }
+    onUpdateMembers(members.filter((m) => m.id !== targetId));
+  };
+
+  return (
+    <div className="space-y-4">
+      <form
+        onSubmit={handleSubmit}
+        className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-lg p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-semibold text-[#1A1A1A]">
+              {editingId ? 'Editar archivo integrante de la red' : 'Agregar nuevo archivo a la red'}
+            </h4>
+            <p className="text-xs text-[#4A5568]">
+              Pegue el enlace directo (URL) del logotipo; se mostrará automáticamente en escala de grises dentro de la cinta continua del Portal Público.
+            </p>
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#4A5568] bg-white border border-[#E2E8F0] hover:text-[#1A1A1A] rounded-md cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Cancelar edición</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+          <div className="md:col-span-6">
+            <label
+              htmlFor="cfg-red-name"
+              className="block text-xs font-medium text-[#1A1A1A] mb-1"
+            >
+              Nombre de la institución o archivo *
+            </label>
+            <input
+              id="cfg-red-name"
+              type="text"
+              disabled={readOnly}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="Ej. Archivo Arquidiocesano de Maracaibo"
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label
+              htmlFor="cfg-red-siglas"
+              className="block text-xs font-medium text-[#1A1A1A] mb-1"
+            >
+              Siglas *
+            </label>
+            <input
+              id="cfg-red-siglas"
+              type="text"
+              disabled={readOnly}
+              maxLength={14}
+              value={siglas}
+              onChange={(e) => {
+                setSiglas(e.target.value.toUpperCase());
+                if (error) setError('');
+              }}
+              placeholder="Ej. AAM"
+              className="w-full px-3 py-2 text-xs sm:text-sm font-mono uppercase bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+            />
+          </div>
+
+          <div className="md:col-span-4">
+            <label
+              htmlFor="cfg-red-city"
+              className="block text-xs font-medium text-[#1A1A1A] mb-1"
+            >
+              Ciudad / Sede
+            </label>
+            <input
+              id="cfg-red-city"
+              type="text"
+              disabled={readOnly}
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              placeholder="Ej. Maracaibo, Estado Zulia"
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+            />
+          </div>
+
+          <div className="md:col-span-5">
+            <label
+              htmlFor="cfg-red-scope"
+              className="block text-xs font-medium text-[#1A1A1A] mb-1"
+            >
+              Especialidad / Ámbito documental
+            </label>
+            <input
+              id="cfg-red-scope"
+              type="text"
+              disabled={readOnly}
+              value={custodialScope}
+              onChange={(e) => setCustodialScope(e.target.value)}
+              placeholder="Ej. Documentación Eclesiástica y Parroquial"
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+            />
+          </div>
+
+          <div className="md:col-span-7">
+            <label
+              htmlFor="cfg-red-logo-url"
+              className="block text-xs font-medium text-[#1A1A1A] mb-1"
+            >
+              URL del logotipo (imagen) *
+            </label>
+            <div className="flex items-center gap-2.5">
+              <ArchiveNetworkLogoThumb
+                logoUrl={logoUrl}
+                siglas={siglas || 'LOGO'}
+                name={name}
+              />
+              <input
+                id="cfg-red-logo-url"
+                type="text"
+                disabled={readOnly}
+                value={logoUrl}
+                onChange={(e) => {
+                  setLogoUrl(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="https://institucion.gob.ve/assets/logo-archivo.png"
+                className="flex-1 min-w-0 px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          <div className="md:col-span-8">
+            <label
+              htmlFor="cfg-red-desc"
+              className="block text-xs font-medium text-[#1A1A1A] mb-1"
+            >
+              Información institucional y fondos custodiados *
+            </label>
+            <textarea
+              id="cfg-red-desc"
+              rows={2}
+              disabled={readOnly}
+              value={description}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="Describa los fondos documentales, cobertura cronológica o cooperación dentro de la Red de Archivos."
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+            />
+          </div>
+
+          <div className="md:col-span-4 flex flex-col justify-between gap-2">
+            <div>
+              <label
+                htmlFor="cfg-red-website"
+                className="block text-xs font-medium text-[#1A1A1A] mb-1"
+              >
+                Sitio web institucional (opcional)
+              </label>
+              <input
+                id="cfg-red-website"
+                type="url"
+                disabled={readOnly}
+                value={websiteUrl}
+                onChange={(e) => setWebsiteUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-50"
+              />
+            </div>
+
+            {!readOnly && (
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {editingId ? (
+                  <>
+                    <Check className="w-4 h-4 text-[#E6C98F]" aria-hidden="true" />
+                    <span>Guardar archivo</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 text-[#E6C98F]" aria-hidden="true" />
+                    <span>Agregar a la Red</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {error && (
+          <p role="alert" className="text-xs font-medium text-[#991B1B]">
+            {error}
+          </p>
+        )}
+      </form>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {members.map((member) => (
+          <div
+            key={member.id}
+            className={`p-3.5 rounded-lg border flex items-start justify-between gap-3 transition-colors ${
+              editingId === member.id
+                ? 'bg-[#EFF6FF]/60 border-[#0F2C59]'
+                : 'bg-[#F9F9F7] border-[#E2E8F0]'
+            }`}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <ArchiveNetworkLogoThumb
+                logoUrl={member.logoUrl}
+                siglas={member.siglas}
+                name={member.name}
+              />
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#4A5568]">
+                  <span className="font-mono font-semibold text-[#0F2C59]">
+                    {member.siglas}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{member.city}</span>
+                  {member.custodialScope && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#B48A3E] font-medium">
+                        {member.custodialScope}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <p className="text-sm font-semibold text-[#1A1A1A] leading-snug">
+                  {member.name}
+                </p>
+                <p className="text-xs text-[#4A5568] line-clamp-2 leading-relaxed">
+                  {member.description}
+                </p>
+                {member.websiteUrl && (
+                  <a
+                    href={member.websiteUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F2C59] hover:underline"
+                  >
+                    <span>{member.websiteUrl}</span>
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={() => handleStartEdit(member)}
+                aria-label={`Editar ${member.name}`}
+                title="Editar archivo y logo"
+                className="p-1.5 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={readOnly || members.length <= 1}
+                onClick={() => handleDelete(member.id)}
+                aria-label={`Eliminar ${member.name}`}
+                title={
+                  members.length <= 1
+                    ? 'Debe permanecer al menos un archivo en la red'
+                    : 'Eliminar archivo de la red'
+                }
+                className="p-1.5 text-[#4A5568] hover:text-[#991B1B] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function AdminSystemConfigTab({
   systemConfig,
   availability,
@@ -1480,6 +1970,96 @@ export function AdminSystemConfigTab({
                 }
               />
             </div>
+          </div>
+
+          {/* Configurable Blog (Boletín) Dropdown: Línea Temática */}
+          <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Catálogos Desplegables del Blog (Boletín)
+              </h3>
+              <p className="mt-1 text-xs text-[#4A5568]">
+                Agregue, edite o elimine las opciones disponibles en los campos desplegables «Línea Temática» y «Autor(es)» al redactar nuevos artículos del Boletín.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <CatalogOptionsPanel
+                title="Opciones del campo «Línea Temática»"
+                description="Líneas editoriales y áreas de investigación disponibles en el módulo Blog (Boletín)."
+                inputId="cfg-new-blog-thematic-line"
+                placeholder="Ej. Genealogía y Heráldica, Historia Eclesiástica..."
+                readOnly={!canCreateEditSystem}
+                options={
+                  systemConfig.blogThematicLines &&
+                  systemConfig.blogThematicLines.length > 0
+                    ? systemConfig.blogThematicLines
+                    : DEFAULT_BLOG_THEMATIC_LINES
+                }
+                onUpdateOptions={(nextLines) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, blogThematicLines: nextLines },
+                    true
+                  )
+                }
+              />
+
+              <CatalogOptionsPanel
+                title="Opciones del campo «Autor(es)»"
+                description="Investigadores, autores y comités editoriales disponibles en el selector del Blog (Boletín)."
+                inputId="cfg-new-blog-author"
+                placeholder="Ej. Dra. Mariela Quintero Vílchez, Equipo Editorial..."
+                readOnly={!canCreateEditSystem}
+                options={
+                  systemConfig.blogAuthors &&
+                  systemConfig.blogAuthors.length > 0
+                    ? systemConfig.blogAuthors
+                    : DEFAULT_BLOG_AUTHORS
+                }
+                onUpdateOptions={(nextAuthors) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, blogAuthors: nextAuthors },
+                    true
+                  )
+                }
+              />
+            </div>
+          </div>
+
+          {/* Configurable Red de Archivos (Logos + Institutional Information) */}
+          <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                  Red de Archivos (Franja de Logos e Información Institucional)
+                </h3>
+                <p className="mt-1 text-xs text-[#4A5568]">
+                  Agregue archivos integrantes subiendo la URL de su logotipo, edite su información institucional o elimínelos. Los logos se muestran en escala de grises dentro de la cinta continua de la sección «Red de Archivos» del Portal Público.
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-[#0F2C59] shrink-0">
+                {(systemConfig.archiveNetwork && systemConfig.archiveNetwork.length > 0
+                  ? systemConfig.archiveNetwork
+                  : DEFAULT_ARCHIVE_NETWORK
+                ).length}{' '}
+                archivos en red
+              </span>
+            </div>
+
+            <ArchiveNetworkConfigPanel
+              readOnly={!canCreateEditSystem}
+              members={
+                systemConfig.archiveNetwork && systemConfig.archiveNetwork.length > 0
+                  ? systemConfig.archiveNetwork
+                  : DEFAULT_ARCHIVE_NETWORK
+              }
+              onUpdateMembers={(nextMembers) =>
+                onChangeSystemConfig(
+                  { ...systemConfig, archiveNetwork: nextMembers },
+                  true
+                )
+              }
+            />
           </div>
         </div>
       )}

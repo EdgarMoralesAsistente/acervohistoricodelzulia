@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
+import { ArchiveNetworkSection } from './components/ArchiveNetworkSection';
 import { BulletinModal } from './components/BulletinModal';
 import { CatalogSearchSubpage } from './components/CatalogSearchSubpage';
 import { CollectionsSection } from './components/CollectionsSection';
@@ -16,12 +17,14 @@ import { ReservationModal } from './components/ReservationModal';
 import {
   ARCHIVAL_DOCUMENTS,
   BULLETIN_ENTRIES,
+  DEFAULT_ARCHIVE_NETWORK,
   DEFAULT_INSTITUTIONS,
   FEATURED_PIECE,
   INSTITUTION_INFO,
 } from './data/collections';
 import type {
   ArchivalDocument,
+  ArchiveNetworkMember,
   BulletinEntry,
   CollectionFund,
   FundId,
@@ -74,6 +77,10 @@ export default function App() {
   const [configuredCollections, setConfiguredCollections] = useState<string[]>([]);
   const [configuredInstitutions, setConfiguredInstitutions] =
     useState<string[]>(DEFAULT_INSTITUTIONS);
+  const [configuredBlogThematicLines, setConfiguredBlogThematicLines] = useState<string[]>([]);
+  const [configuredArchiveNetwork, setConfiguredArchiveNetwork] = useState<
+    ArchiveNetworkMember[]
+  >(DEFAULT_ARCHIVE_NETWORK);
   const [institutionInfo, setInstitutionInfo] = useState<
     InstitutionInfo & { publicReservationsEnabled?: boolean }
   >(INSTITUTION_INFO);
@@ -112,6 +119,8 @@ export default function App() {
           catalogDocuments?: ArchivalDocument[];
           inventoryCollections?: string[];
           inventoryInstitutions?: string[];
+          blogThematicLines?: string[];
+          archiveNetwork?: ArchiveNetworkMember[];
           institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
         };
         if (Array.isArray(contentData.blogPosts)) {
@@ -128,6 +137,18 @@ export default function App() {
           contentData.inventoryInstitutions.length > 0
         ) {
           setConfiguredInstitutions(contentData.inventoryInstitutions);
+        }
+        if (
+          Array.isArray(contentData.blogThematicLines) &&
+          contentData.blogThematicLines.length > 0
+        ) {
+          setConfiguredBlogThematicLines(contentData.blogThematicLines);
+        }
+        if (
+          Array.isArray(contentData.archiveNetwork) &&
+          contentData.archiveNetwork.length > 0
+        ) {
+          setConfiguredArchiveNetwork(contentData.archiveNetwork);
         }
         if (contentData.institution) {
           setInstitutionInfo(contentData.institution);
@@ -334,10 +355,6 @@ export default function App() {
     }
   };
 
-  const handleNavigateToLibrary = () => {
-    handleNavigateToPublicSection('biblioteca');
-  };
-
   const handleExploreFund = (fund: CollectionFund) => {
     setSelectedFundId(fund.id);
     setSelectedInstitution('Todas');
@@ -467,7 +484,6 @@ export default function App() {
         onOpenCatalog={handleOpenSearchSubpage}
         isCatalogActive={viewMode === 'search'}
         onNavigateToSection={handleNavigateToPublicSection}
-        onNavigateToLibrary={handleNavigateToLibrary}
         onOpenAdmin={handleOpenAdmin}
       />
 
@@ -527,8 +543,11 @@ export default function App() {
               }
             />
 
+            <ArchiveNetworkSection members={configuredArchiveNetwork} />
+
             <HistoricalBulletinSection
               entries={publishedBlogPosts}
+              thematicLines={configuredBlogThematicLines}
               selectedTag={selectedBlogTag}
               onSelectTag={setSelectedBlogTag}
               onSelectEntry={(entry) => setSelectedBulletin(entry)}
