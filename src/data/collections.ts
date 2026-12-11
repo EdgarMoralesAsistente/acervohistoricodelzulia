@@ -578,7 +578,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
   {
     id: 'bol-art-actas-diputacion-1835',
     slug: 'diplomatica-tintas-ferrogalicas-diputacion-maracaibo-1831-1845',
-    articleNumber: 'Art. 01 · Boletín N.º 42',
+    articleNumber: 'Art. 01 · Blog N.º 42',
     type: 'Paleografía y Diplomática',
     edition: 'Vol. VII · N.º 42',
     date: '25 de noviembre de 2026',
@@ -665,7 +665,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
   {
     id: 'bol-art-cartografia-cuenca-lago',
     slug: 'hidrografia-vapores-derroteros-lago-maracaibo-1870-1925',
-    articleNumber: 'Art. 02 · Boletín N.º 42',
+    articleNumber: 'Art. 02 · Blog N.º 42',
     type: 'Cartografía y Economía',
     edition: 'Vol. VII · N.º 42',
     date: '18 de noviembre de 2026',
@@ -745,7 +745,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
   {
     id: 'bol-art-prensa-tipografia-maracaibo',
     slug: 'talleres-tipograficos-esfera-publica-maracaibo-1856-1917',
-    articleNumber: 'Art. 03 · Boletín N.º 41',
+    articleNumber: 'Art. 03 · Blog N.º 41',
     type: 'Hemerografía',
     edition: 'Vol. VII · N.º 41',
     date: '04 de noviembre de 2026',
@@ -818,7 +818,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
   {
     id: 'bol-art-conservacion-microclima-tropical',
     slug: 'estabilizacion-fisicoquimica-microclima-colecciones-tropicales',
-    articleNumber: 'Art. 04 · Boletín N.º 41',
+    articleNumber: 'Art. 04 · Blog N.º 41',
     type: 'Conservación Científica',
     edition: 'Vol. VII · N.º 41',
     date: '22 de octubre de 2026',
@@ -890,7 +890,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
   {
     id: 'bol-art-alumbrado-ordenanzas-maracaibo',
     slug: 'alumbrado-publico-muelle-policia-urbana-gaceta-oficial-1888-1912',
-    articleNumber: 'Art. 05 · Boletín N.º 40',
+    articleNumber: 'Art. 05 · Blog N.º 40',
     type: 'Historia Urbana',
     edition: 'Vol. VII · N.º 40',
     date: '14 de octubre de 2026',

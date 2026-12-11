@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, Tag, X } from 'lucide-react';
+import { ArrowUpRight, Cake, Mail, Tag, X } from 'lucide-react';
 import type {
   AvailabilityConfig,
   BlogArticleRecord,
@@ -9,13 +9,19 @@ import type {
   ReadingRoomReservation,
   RegisteredUser,
   ReservationStatus,
+  StaffAccount,
   UserProfileType,
 } from '../../types/archive';
+import {
+  collectBirthdayContacts,
+  formatBirthdayDayMonth,
+} from '../../utils/birthdays';
 
 interface AdminDashboardTabProps {
   reservations: ReadingRoomReservation[];
   loans: ReadingRoomLoan[];
   registeredUsers: RegisteredUser[];
+  staffAccounts?: StaffAccount[];
   blogPosts: BlogArticleRecord[];
   inventory?: InventoryRecord[];
   newsletterSubscribers?: NewsletterSubscriberRecord[];
@@ -23,6 +29,7 @@ interface AdminDashboardTabProps {
   onNavigateTab: (
     tab: 'reservations' | 'loans' | 'inventory' | 'blog' | 'reports' | 'config-users'
   ) => void;
+  onPrepareBirthdayEmail?: (recipientId?: string) => void;
 }
 
 function getStatusClasses(status: ReservationStatus): string {
@@ -52,13 +59,27 @@ export function AdminDashboardTab({
   reservations,
   loans,
   registeredUsers,
+  staffAccounts = [],
   blogPosts,
   inventory = [],
   newsletterSubscribers = [],
   availability,
   onNavigateTab,
+  onPrepareBirthdayEmail,
 }: AdminDashboardTabProps) {
   const [selectedCloudTagKey, setSelectedCloudTagKey] = useState<string | null>(null);
+  const birthdayContacts = useMemo(
+    () => collectBirthdayContacts(registeredUsers, staffAccounts),
+    [registeredUsers, staffAccounts]
+  );
+  const todayBirthdayContacts = useMemo(
+    () => birthdayContacts.filter((c) => c.isToday),
+    [birthdayContacts]
+  );
+  const upcomingBirthdayContacts = useMemo(
+    () => birthdayContacts.filter((c) => !c.isToday && c.daysUntil <= 30),
+    [birthdayContacts]
+  );
   const analytics = useMemo(() => {
     const totalRes = reservations.length;
     const pendingRes = reservations.filter((r) => r.status === 'Pendiente').length;
@@ -436,7 +457,7 @@ export function AdminDashboardTab({
           </p>
           <p className="mt-1.5 text-xs text-[#4A5568] tabular-nums">
             {registeredUsers.length} usuarios registrados · {analytics.publishedBlogCount}{' '}
-            artículos en Boletín
+            artículos en el Blog
           </p>
         </div>
       </div>
@@ -616,7 +637,7 @@ export function AdminDashboardTab({
         </div>
       </div>
 
-      {/* Row 3: Top Requested Items & Boletín Editorial Summary */}
+      {/* Row 3: Top Requested Items & Blog Editorial Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
           <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-4">
@@ -669,7 +690,7 @@ export function AdminDashboardTab({
         <div className="lg:col-span-4 bg-white border border-[#E2E8F0] rounded-lg p-6 flex flex-col justify-between gap-5">
           <div>
             <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
-              Divulgación Científica (Boletín)
+              Divulgación Científica (Blog)
             </h2>
             <p className="mt-1 text-xs text-[#4A5568]">
               Producción editorial vinculada a signaturas del catálogo.
@@ -713,9 +734,121 @@ export function AdminDashboardTab({
             onClick={() => onNavigateTab('blog')}
             className="w-full px-4 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
           >
-            Administrar artículos del Boletín
+            Administrar artículos del Blog
           </button>
         </div>
+      </div>
+
+      {/* Birthday Alerts & Reminders Card */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Cake className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Cumpleaños de Usuarios y Personal Institucional
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#4A5568]">
+              Alertas del día y próximos 30 días para enviar felicitaciones personalizadas desde Email Marketing.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('config-users')}
+              className="px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer whitespace-nowrap"
+            >
+              Gestionar fechas
+            </button>
+            {onPrepareBirthdayEmail && (
+              <button
+                type="button"
+                onClick={() => onPrepareBirthdayEmail()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                <span>
+                  {todayBirthdayContacts.length > 0
+                    ? `Felicitar hoy (${todayBirthdayContacts.length})`
+                    : 'Plantilla de cumpleaños'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {birthdayContacts.length === 0 ? (
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 text-xs text-[#4A5568]">
+            No hay fechas de cumpleaños registradas todavía. Puede asignarlas en{' '}
+            <span className="font-medium text-[#1A1A1A]">
+              Configuración General → Usuarios y Permisos
+            </span>
+            .
+          </div>
+        ) : todayBirthdayContacts.length === 0 && upcomingBirthdayContacts.length === 0 ? (
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 text-xs text-[#4A5568]">
+            Sin cumpleaños hoy ni en los próximos 30 días ({birthdayContacts.length} perfil(es) con fecha registrada).
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {todayBirthdayContacts.map((c) => (
+              <div
+                key={c.id}
+                className="bg-[#FFFBEB] border border-[#FDE68A] rounded-md p-3.5 flex items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E] bg-white border border-[#FDE68A] rounded">
+                    Hoy · {formatBirthdayDayMonth(c.birthDate)}
+                  </span>
+                  <p className="mt-1 text-xs sm:text-sm font-semibold text-[#1A1A1A] truncate">
+                    {c.fullName}
+                  </p>
+                  <p className="text-[11px] text-[#4A5568] truncate">
+                    {c.kind} · {c.email}
+                  </p>
+                </div>
+                {onPrepareBirthdayEmail && (
+                  <button
+                    type="button"
+                    onClick={() => onPrepareBirthdayEmail(c.id)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded shrink-0 cursor-pointer"
+                  >
+                    Felicitar
+                  </button>
+                )}
+              </div>
+            ))}
+            {upcomingBirthdayContacts.slice(0, 6).map((c) => (
+              <div
+                key={c.id}
+                className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5 flex items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0">
+                  <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] rounded">
+                    En {c.daysUntil} día(s) · {formatBirthdayDayMonth(c.birthDate)}
+                  </span>
+                  <p className="mt-1 text-xs sm:text-sm font-medium text-[#1A1A1A] truncate">
+                    {c.fullName}
+                  </p>
+                  <p className="text-[11px] text-[#4A5568] truncate">
+                    {c.kind} · {c.subtitle}
+                  </p>
+                </div>
+                {onPrepareBirthdayEmail && (
+                  <button
+                    type="button"
+                    onClick={() => onPrepareBirthdayEmail(c.id)}
+                    className="px-2.5 py-1 text-[11px] font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded shrink-0 cursor-pointer"
+                  >
+                    Preparar
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Row 4: Content Tags Word Cloud from Inventory Records */}

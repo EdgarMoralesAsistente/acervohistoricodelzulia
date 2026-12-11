@@ -45,7 +45,7 @@ interface BulletinModalProps {
 const INITIAL_NEWSLETTER: NewsletterSubscription = {
   fullName: '',
   email: '',
-  interestArea: 'Boletín completo (artículos, noticias y eventos)',
+  interestArea: 'Blog completo (artículos, noticias y eventos)',
   acceptedTerms: false,
 };
 
@@ -93,14 +93,14 @@ export function BulletinModal({
   const activeInstitution = institution ?? DEFAULT_FOOTER_INSTITUTION;
   const articleShareUrl =
     typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}/#boletin`
-      : 'https://acervohistoricozulia.gob.ve/#boletin';
+      ? `${window.location.origin}/#blog`
+      : 'https://acervohistoricozulia.gob.ve/#blog';
   const firstProseSectionIndex = entry.sections.findIndex((sec) => {
     const bt = sec.blockType || 'section';
     return (bt === 'section' || bt === 'paragraph') && sec.paragraphs.some((p) => p.trim());
   });
 
-  const formattedCitation = `${entry.author.name} (${entry.date}). «${entry.title}». Boletín del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`;
+  const formattedCitation = `${entry.author.name} (${entry.date}). «${entry.title}». Blog del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`;
 
   const handleCopyCitation = async () => {
     try {
@@ -127,7 +127,7 @@ export function BulletinModal({
       return;
     }
     if (!subscription.acceptedTerms) {
-      setNewsletterError('Autorice el envío del boletín por correo electrónico.');
+      setNewsletterError('Autorice el envío del blog por correo electrónico.');
       return;
     }
 
@@ -143,7 +143,7 @@ export function BulletinModal({
           email: cleanEmail,
           interestArea: subscription.interestArea,
           acceptedTerms: subscription.acceptedTerms,
-          source: 'Artículo Boletín',
+          source: 'Artículo Blog',
         }),
       });
       const data = (await response.json()) as {
@@ -160,7 +160,7 @@ export function BulletinModal({
       }
 
       setNewsletterReceipt({
-        folio: data.folio || data.subscriber?.folio || `BOL-${new Date().getFullYear()}`,
+        folio: data.folio || data.subscriber?.folio || `BLG-${new Date().getFullYear()}`,
         email: data.subscriber?.email || cleanEmail,
         interestArea: data.subscriber?.interestArea || subscription.interestArea,
       });
@@ -183,7 +183,7 @@ export function BulletinModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1A1A1A]/65 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="modal-boletin-titulo"
+      aria-labelledby="modal-blog-titulo"
       onClick={onClose}
     >
       <div
@@ -205,7 +205,7 @@ export function BulletinModal({
               </span>
             </p>
             <h2
-              id="modal-boletin-titulo"
+              id="modal-blog-titulo"
               className="mt-1.5 font-serif text-xl sm:text-2xl lg:text-[1.75rem] font-semibold text-[#1A1A1A] leading-snug text-balance"
             >
               {entry.title}
@@ -483,7 +483,7 @@ export function BulletinModal({
             <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-5 space-y-3.5">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
-                  Newsletter del Boletín
+                  Newsletter del Blog
                 </p>
                 <h3 className="mt-1 font-serif text-base font-semibold text-[#1A1A1A]">
                   Reciba nuevas entregas por correo
@@ -605,8 +605,8 @@ export function BulletinModal({
                       }
                       className="w-full px-3 py-2 text-xs bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:border-[#0F2C59]"
                     >
-                      <option value="Boletín completo (artículos, noticias y eventos)">
-                        Boletín completo (artículos, fuentes y coloquios)
+                      <option value="Blog completo (artículos, noticias y eventos)">
+                        Blog completo (artículos, fuentes y coloquios)
                       </option>
                       <option value="Artículos de investigación histórica">
                         Artículos de investigación histórica
@@ -633,7 +633,7 @@ export function BulletinModal({
                       className="mt-0.5 h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0F2C59] focus:ring-[#0F2C59] cursor-pointer shrink-0"
                     />
                     <span>
-                      Autorizo recibir las entregas gratuitas del Boletín en mi correo.
+                      Autorizo recibir las entregas gratuitas del Blog en mi correo.
                     </span>
                   </label>
 

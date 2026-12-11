@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Building2,
+  Cake,
   Check,
   Eye,
   EyeOff,
@@ -24,6 +25,11 @@ import type {
   StaffAccount,
   UserProfileType,
 } from '../../types/archive';
+import {
+  formatBirthDateShort,
+  getLocalTodayYmd,
+  isBirthdayToday,
+} from '../../utils/birthdays';
 
 interface AdminUsersTabProps {
   roles: AdminRoleDefinition[];
@@ -45,6 +51,7 @@ interface AdminUsersTabProps {
     institution: string;
     roleId: string;
     password?: string;
+    birthDate?: string;
   }) => Promise<void>;
   onUpdateStaff: (
     id: string,
@@ -53,6 +60,7 @@ interface AdminUsersTabProps {
       status?: 'Activo' | 'Suspendido';
       institution?: string;
       password?: string;
+      birthDate?: string;
     }
   ) => Promise<void>;
   onDeleteStaff: (id: string) => Promise<void>;
@@ -67,6 +75,8 @@ interface AdminUsersTabProps {
     profile: UserProfileType;
     institution?: string;
     password?: string;
+    birthDate?: string;
+    emailConsent?: boolean;
   }) => Promise<void>;
   onUpdateVisitorUser: (
     id: string,
@@ -101,7 +111,7 @@ const MODULE_LABELS: Array<{
     label: 'Reportes de Gestión',
     hint: 'Consulta 1, varias o todas las instituciones según alcance · Exportar/Eliminar: descarga CSV, JSON, PDF y actas QR',
   },
-  { key: 'blog', label: 'Blog (Boletín)' },
+  { key: 'blog', label: 'Blog' },
   {
     key: 'config',
     label: 'Configuración General (Datos, Agenda y Google Sheets)',
@@ -177,11 +187,13 @@ export function AdminUsersTab({
     ? selectableInstitutions[0] || 'Acervo Histórico'
     : currentUser?.institution || selectableInstitutions[0] || 'Acervo Histórico';
 
-  // Staff creation form & inline password editing
+  // Staff creation form & inline password / birthday editing
+  const todayYmd = getLocalTodayYmd().ymd;
   const [showNewStaff, setShowNewStaff] = useState<boolean>(false);
   const [staffName, setStaffName] = useState<string>('');
   const [staffCedula, setStaffCedula] = useState<string>('');
   const [staffEmail, setStaffEmail] = useState<string>('');
+  const [staffBirthDate, setStaffBirthDate] = useState<string>('');
   const [staffPassword, setStaffPassword] = useState<string>('');
   const [showNewStaffPassword, setShowNewStaffPassword] = useState<boolean>(false);
   const [staffDept, setStaffDept] = useState<string>('Sala de Lectura');
@@ -195,7 +207,10 @@ export function AdminUsersTab({
   const [editingStaffPasswordId, setEditingStaffPasswordId] = useState<string | null>(null);
   const [inlineStaffPassword, setInlineStaffPassword] = useState<string>('');
   const [showInlineStaffPassword, setShowInlineStaffPassword] = useState<boolean>(false);
+  const [editingStaffBirthDateId, setEditingStaffBirthDateId] = useState<string | null>(null);
+  const [inlineStaffBirthDate, setInlineStaffBirthDate] = useState<string>('');
   const [savingPasswordId, setSavingPasswordId] = useState<string | null>(null);
+  const [savingBirthDateId, setSavingBirthDateId] = useState<string | null>(null);
 
   // Visitors directory
   const [visitorSearch, setVisitorSearch] = useState<string>('');
@@ -205,6 +220,8 @@ export function AdminUsersTab({
   const [editingVisitorPasswordId, setEditingVisitorPasswordId] = useState<string | null>(null);
   const [inlineVisitorPassword, setInlineVisitorPassword] = useState<string>('');
   const [showInlineVisitorPassword, setShowInlineVisitorPassword] = useState<boolean>(false);
+  const [editingVisitorBirthDateId, setEditingVisitorBirthDateId] = useState<string | null>(null);
+  const [inlineVisitorBirthDate, setInlineVisitorBirthDate] = useState<string>('');
   const [newVisitor, setNewVisitor] = useState<{
     cedula: string;
     firstName: string;
@@ -216,6 +233,8 @@ export function AdminUsersTab({
     profile: UserProfileType;
     institution: string;
     password: string;
+    birthDate: string;
+    emailConsent: boolean;
   }>({
     cedula: '',
     firstName: '',
@@ -227,6 +246,8 @@ export function AdminUsersTab({
     profile: 'Investigador',
     institution: defaultStaffInstitution,
     password: '',
+    birthDate: '',
+    emailConsent: false,
   });
 
   const activeRole = useMemo(
@@ -320,6 +341,9 @@ export function AdminUsersTab({
       'Parroquia',
       'Institucion',
       'Perfil',
+      'Fecha_Cumpleanos',
+      'Autoriza_Emails',
+      'Fecha_Baja_Email',
     ];
     const rows = filteredVisitors.map((u) =>
       [
@@ -333,6 +357,9 @@ export function AdminUsersTab({
         u.parish,
         u.institution || 'Acervo Histórico',
         u.profile,
+        u.birthDate || '',
+        u.emailConsent === false ? 'No' : 'Sí',
+        u.emailUnsubscribedAt || '',
       ]
         .map(escapeCsvCell)
         .join(',')
@@ -618,7 +645,7 @@ export function AdminUsersTab({
                   Personal Institucional y Asignación de Roles
                 </h3>
                 <p className="mt-0.5 text-xs text-[#4A5568]">
-                  Funcionarios autorizados para operar áreas de archivo, sala de lectura y edición del Boletín.
+                  Funcionarios autorizados para operar áreas de archivo, sala de lectura y edición del Blog.
                 </p>
               </div>
               {canCreateEdit ? (
@@ -661,10 +688,12 @@ export function AdminUsersTab({
                       : defaultStaffInstitution,
                     roleId: resolvedRoleId,
                     password: staffPassword.trim() || undefined,
+                    birthDate: staffBirthDate.trim() || undefined,
                   });
                   setStaffName('');
                   setStaffCedula('');
                   setStaffEmail('');
+                  setStaffBirthDate('');
                   setStaffPassword('');
                   setShowNewStaff(false);
                 }}
@@ -793,7 +822,20 @@ export function AdminUsersTab({
                     ))}
                   </select>
                 </div>
-                <div className="md:col-span-2 flex justify-end gap-2">
+                <div>
+                  <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                    Fecha de cumpleaños
+                  </label>
+                  <input
+                    type="date"
+                    min="1900-01-01"
+                    max={todayYmd}
+                    value={staffBirthDate}
+                    onChange={(e) => setStaffBirthDate(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                  />
+                </div>
+                <div className="md:col-span-1 flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowNewStaff(false)}
@@ -820,6 +862,7 @@ export function AdminUsersTab({
                     <th className="py-3 px-4">Coordinación</th>
                     <th className="py-3 px-4">Rol en Matriz</th>
                     <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-4">Cumpleaños</th>
                     <th className="py-3 px-4">Contraseña</th>
                     <th className="py-3 px-4 text-right">Acciones</th>
                   </tr>
@@ -836,7 +879,14 @@ export function AdminUsersTab({
                       (!isProtectedAccount ||
                         currentUser?.id === st.id ||
                         Boolean(currentUser?.isProtected));
+                    const canEditStaffBirthDate =
+                      (canCreateEdit || canApproveManage) &&
+                      (!isProtectedAccount ||
+                        currentUser?.id === st.id ||
+                        Boolean(currentUser?.isProtected));
                     const isEditingPassword = editingStaffPasswordId === st.id;
+                    const isEditingBirthDate = editingStaffBirthDateId === st.id;
+                    const staffBirthdayToday = isBirthdayToday(st.birthDate);
                     return (
                       <tr key={st.id} className="hover:bg-[#F9F9F7]">
                         <td className="py-2.5 px-4">
@@ -942,6 +992,85 @@ export function AdminUsersTab({
                           >
                             {st.status}
                           </button>
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          {isEditingBirthDate ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                setSavingBirthDateId(st.id);
+                                try {
+                                  await onUpdateStaff(st.id, {
+                                    birthDate: inlineStaffBirthDate.trim(),
+                                  });
+                                  setEditingStaffBirthDateId(null);
+                                  setInlineStaffBirthDate('');
+                                } finally {
+                                  setSavingBirthDateId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <input
+                                type="date"
+                                min="1900-01-01"
+                                max={todayYmd}
+                                autoFocus
+                                value={inlineStaffBirthDate}
+                                onChange={(e) => setInlineStaffBirthDate(e.target.value)}
+                                aria-label={`Fecha de cumpleaños de ${st.fullName}`}
+                                className="px-2 py-1 text-xs bg-white border border-[#0F2C59] rounded"
+                              />
+                              <button
+                                type="submit"
+                                disabled={savingBirthDateId === st.id}
+                                title="Guardar cumpleaños"
+                                className="p-1 text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingStaffBirthDateId(null);
+                                  setInlineStaffBirthDate('');
+                                }}
+                                title="Cancelar"
+                                className="p-1 text-[#4A5568] bg-white border border-[#E2E8F0] hover:bg-[#F1F5F9] rounded cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              {staffBirthdayToday && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded">
+                                  <Cake className="w-3 h-3 text-[#B48A3E]" aria-hidden="true" />
+                                  Hoy
+                                </span>
+                              )}
+                              <span
+                                className={`text-xs font-mono ${
+                                  st.birthDate ? 'text-[#1A1A1A]' : 'text-[#4A5568]'
+                                }`}
+                              >
+                                {formatBirthDateShort(st.birthDate)}
+                              </span>
+                              {canEditStaffBirthDate && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingStaffBirthDateId(st.id);
+                                    setInlineStaffBirthDate(st.birthDate || '');
+                                  }}
+                                  aria-label={`Editar fecha de cumpleaños de ${st.fullName}`}
+                                  className="px-2 py-0.5 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded cursor-pointer"
+                                >
+                                  {st.birthDate ? 'Editar' : 'Asignar'}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 whitespace-nowrap">
                           {isEditingPassword ? (
@@ -1168,6 +1297,8 @@ export function AdminUsersTab({
                     ? newVisitor.institution
                     : defaultStaffInstitution,
                   password: newVisitor.password.trim() || undefined,
+                  birthDate: newVisitor.birthDate.trim() || undefined,
+                  emailConsent: newVisitor.emailConsent,
                 });
                 setNewVisitor({
                   cedula: '',
@@ -1180,6 +1311,8 @@ export function AdminUsersTab({
                   profile: 'Investigador',
                   institution: defaultStaffInstitution,
                   password: '',
+                  birthDate: '',
+                  emailConsent: false,
                 });
                 setShowNewVisitorPassword(false);
                 setShowNewVisitor(false);
@@ -1329,6 +1462,21 @@ export function AdminUsersTab({
                   className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                  Fecha de cumpleaños
+                </label>
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  max={todayYmd}
+                  value={newVisitor.birthDate}
+                  onChange={(e) =>
+                    setNewVisitor({ ...newVisitor, birthDate: e.target.value })
+                  }
+                  className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
+                />
+              </div>
               <div className="sm:col-span-2 lg:col-span-2 flex items-end gap-2">
                 <div className="flex-1">
                   <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
@@ -1367,6 +1515,22 @@ export function AdminUsersTab({
                   Guardar
                 </button>
               </div>
+              <div className="sm:col-span-2 lg:col-span-4 pt-1">
+                <label className="flex items-start gap-2 p-2.5 bg-[#F9F9F7] border border-[#E2E8F0] rounded cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newVisitor.emailConsent}
+                    onChange={(e) =>
+                      setNewVisitor({ ...newVisitor, emailConsent: e.target.checked })
+                    }
+                    className="mt-0.5 rounded border-[#CBD5E1] text-[#0F2C59]"
+                  />
+                  <span className="text-xs text-[#1A1A1A] leading-snug">
+                    <strong>Autoriza recepción de correos electrónicos (Anti-Spam):</strong>{' '}
+                    Indique si el investigador autorizó al Acervo Histórico a enviarle correos informativos y entregas del Blog.
+                  </span>
+                </label>
+              </div>
             </form>
           )}
 
@@ -1382,12 +1546,16 @@ export function AdminUsersTab({
                     <th className="py-3 px-4">Contacto</th>
                     <th className="py-3 px-4">Municipio y Parroquia</th>
                     <th className="py-3 px-4">Perfil de Usuario</th>
+                    <th className="py-3 px-4">Cumpleaños</th>
+                    <th className="py-3 px-4">Autorización Email</th>
                     <th className="py-3 px-5">Contraseña</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
                   {filteredVisitors.map((u) => {
                     const isEditingVisitorPw = editingVisitorPasswordId === u.id;
+                    const isEditingVisitorBd = editingVisitorBirthDateId === u.id;
+                    const visitorBirthdayToday = isBirthdayToday(u.birthDate);
                     return (
                       <tr key={u.id} className="hover:bg-[#F9F9F7]">
                         <td className="py-2.5 px-4 font-mono text-xs font-semibold text-[#0F2C59] whitespace-nowrap">
@@ -1451,6 +1619,127 @@ export function AdminUsersTab({
                               </option>
                             ))}
                           </select>
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          {isEditingVisitorBd ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                setSavingBirthDateId(u.id);
+                                try {
+                                  await onUpdateVisitorUser(u.id, {
+                                    birthDate: inlineVisitorBirthDate.trim(),
+                                  });
+                                  setEditingVisitorBirthDateId(null);
+                                  setInlineVisitorBirthDate('');
+                                } finally {
+                                  setSavingBirthDateId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <input
+                                type="date"
+                                min="1900-01-01"
+                                max={todayYmd}
+                                autoFocus
+                                value={inlineVisitorBirthDate}
+                                onChange={(e) => setInlineVisitorBirthDate(e.target.value)}
+                                aria-label={`Fecha de cumpleaños de ${u.firstName} ${u.lastName}`}
+                                className="px-2 py-1 text-xs bg-white border border-[#0F2C59] rounded"
+                              />
+                              <button
+                                type="submit"
+                                disabled={savingBirthDateId === u.id}
+                                title="Guardar cumpleaños"
+                                className="p-1 text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingVisitorBirthDateId(null);
+                                  setInlineVisitorBirthDate('');
+                                }}
+                                title="Cancelar"
+                                className="p-1 text-[#4A5568] bg-white border border-[#E2E8F0] hover:bg-[#F1F5F9] rounded cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              {visitorBirthdayToday && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded">
+                                  <Cake className="w-3 h-3 text-[#B48A3E]" aria-hidden="true" />
+                                  Hoy
+                                </span>
+                              )}
+                              <span
+                                className={`text-xs font-mono ${
+                                  u.birthDate ? 'text-[#1A1A1A]' : 'text-[#4A5568]'
+                                }`}
+                              >
+                                {formatBirthDateShort(u.birthDate)}
+                              </span>
+                              {canCreateEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingVisitorBirthDateId(u.id);
+                                    setInlineVisitorBirthDate(u.birthDate || '');
+                                  }}
+                                  aria-label={`Editar fecha de cumpleaños de ${u.firstName} ${u.lastName}`}
+                                  className="px-2 py-0.5 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded cursor-pointer"
+                                >
+                                  {u.birthDate ? 'Editar' : 'Asignar'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`inline-block px-2 py-0.5 text-[11px] font-medium border rounded ${
+                                u.emailConsent === false
+                                  ? u.emailUnsubscribedAt
+                                    ? 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]'
+                                    : 'text-[#4A5568] bg-[#F1F5F9] border-[#CBD5E1]'
+                                  : 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                              }`}
+                            >
+                              {u.emailConsent === false
+                                ? u.emailUnsubscribedAt
+                                  ? 'Dado de baja'
+                                  : 'No autoriza'
+                                : 'Autorizado'}
+                            </span>
+                            {u.emailConsent === false && u.emailUnsubscribedAt && (
+                              <span className="text-[10px] font-mono text-[#4A5568]">
+                                Baja:{' '}
+                                {new Date(u.emailUnsubscribedAt).toLocaleDateString(
+                                  'es-VE'
+                                )}
+                              </span>
+                            )}
+                            {canCreateEdit && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateVisitorUser(u.id, {
+                                    emailConsent: u.emailConsent === false,
+                                  })
+                                }
+                                className="text-[10px] font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                              >
+                                {u.emailConsent === false
+                                  ? 'Reactivar autorización'
+                                  : 'Dar de baja'}
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-5 whitespace-nowrap">
                           {isEditingVisitorPw ? (

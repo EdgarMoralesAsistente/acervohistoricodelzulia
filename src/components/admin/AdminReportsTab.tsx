@@ -75,7 +75,7 @@ const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }
   },
   {
     id: 'blog',
-    label: 'Informe de Producción Editorial (Boletín)',
+    label: 'Informe de Producción Editorial (Blog)',
     description: 'Artículos divulgativos, líneas temáticas, autores y aparato de fuentes citadas.',
   },
 ];
@@ -953,7 +953,7 @@ export function AdminReportsTab({
 
     if (reportType === 'blog') {
       const headers = [
-        'Folio_Boletin',
+        'Folio_Blog',
         'Edicion',
         'Linea_Tematica',
         'Titulo',
@@ -1030,7 +1030,7 @@ export function AdminReportsTab({
       const charts: ReportChartSpec[] = [
         {
           id: 'blog-status-donut',
-          title: 'Estado Editorial del Boletín',
+          title: 'Estado Editorial del Blog',
           subtitle: 'Distribución entre publicaciones activas, revisión y borradores',
           kind: 'donut',
           unitLabel: 'artículos',

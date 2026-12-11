@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpenCheck,
+  Cake,
   ClipboardList,
   Download,
   FileBarChart2,
@@ -12,6 +13,7 @@ import {
   Newspaper,
   RefreshCw,
   Settings,
+  X,
 } from 'lucide-react';
 import type {
   AdminRoleDefinition,
@@ -35,6 +37,10 @@ import type {
   UserProfileType,
 } from '../types/archive';
 import { DEFAULT_ARCHIVE_NETWORK } from '../data/collections';
+import {
+  collectBirthdayContacts,
+  getLocalTodayYmd,
+} from '../utils/birthdays';
 import type { InventoryImportRowPayload } from '../utils/inventorySheetCsv';
 import { notifySyncChange, subscribeSyncChange } from '../utils/syncChannel';
 import { AdminBlogTab } from './admin/AdminBlogTab';
@@ -68,7 +74,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   loans: 'Préstamos y Circulación en Sala',
   inventory: 'Base de Datos de Inventario',
   reports: 'Reportes de Gestión Institucional',
-  blog: 'Gestión Editorial del Blog (Boletín)',
+  blog: 'Gestión Editorial del Blog',
   config: 'Configuración General, Usuarios y Permisos',
 };
 
@@ -229,6 +235,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   // Cross-tab selections and async flags
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
   const [configSubTabRequest, setConfigSubTabRequest] = useState<ConfigSection | null>(null);
+  const [birthdayPresetRequest, setBirthdayPresetRequest] = useState<{
+    nonce: number;
+    recipientId?: string;
+  } | null>(null);
+  const [dismissedBirthdayBannerYmd, setDismissedBirthdayBannerYmd] = useState<string>('');
   const [loadingData, setLoadingData] = useState<boolean>(false);
   const [statusFeedback, setStatusFeedback] = useState<string>('');
   const [statusError, setStatusError] = useState<string>('');
@@ -251,6 +262,17 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const editingConfigGuardRef = useRef<boolean>(false);
   const lastOverviewSyncAtRef = useRef<number>(0);
   const overviewInFlightRef = useRef<boolean>(false);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!authToken) {
+      const frameId = window.requestAnimationFrame(() => {
+        emailInputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(frameId);
+    }
+    return undefined;
+  }, [authToken]);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -761,7 +783,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
-  // --- Handlers: Blog (Boletín) ---
+  // --- Handlers: Blog ---
   const handleCreateBlogPost = async (payload: Partial<BlogArticleRecord>) => {
     setStatusFeedback('');
     setStatusError('');
@@ -784,16 +806,16 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         error?: string;
       };
       if (!res.ok || !data.blogPosts) {
-        setStatusError(data.error || 'No se pudo crear el artículo del Boletín.');
+        setStatusError(data.error || 'No se pudo crear el artículo del Blog.');
         return;
       }
       setBlogPosts(data.blogPosts);
       setStatusFeedback(
-        `Artículo «${data.post?.title ?? 'Boletín'}» guardado en el Boletín institucional.`
+        `Artículo «${data.post?.title ?? 'Blog'}» guardado en el Blog institucional.`
       );
       notifySyncChange('admin');
     } catch {
-      setStatusError('Error al publicar artículo en el Boletín.');
+      setStatusError('Error al publicar artículo en el Blog.');
     }
   };
 
@@ -851,7 +873,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return;
       }
       setBlogPosts(data.blogPosts);
-      setStatusFeedback('Artículo eliminado del Boletín.');
+      setStatusFeedback('Artículo eliminado del Blog.');
       notifySyncChange('admin');
     } catch {
       setStatusError('Error al eliminar el artículo.');
@@ -928,6 +950,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       const data = (await res.json()) as {
         subscriber?: NewsletterSubscriberRecord;
         newsletterSubscribers?: NewsletterSubscriberRecord[];
+        registeredUsers?: RegisteredUser[];
         googleSheets?: GoogleSheetsConfig;
         error?: string;
       };
@@ -936,6 +959,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return;
       }
       setNewsletterSubscribers(data.newsletterSubscribers);
+      if (Array.isArray(data.registeredUsers)) {
+        setRegisteredUsers(data.registeredUsers);
+      }
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
       setStatusFeedback(
         `Suscriptor «${data.subscriber?.email ?? ''}» actualizado (${data.subscriber?.status ?? ''}).`
@@ -969,7 +995,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       setNewsletterSubscribers(data.newsletterSubscribers);
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
-      setStatusFeedback('Suscriptor eliminado de la lista del Boletín.');
+      setStatusFeedback('Suscriptor eliminado de la lista del Blog.');
       notifySyncChange('admin');
     } catch {
       setStatusError('Error de conexión al eliminar el suscriptor.');
@@ -981,6 +1007,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     campaignName: string;
     subject: string;
     introText: string;
+    blocks?: import('../types/archive').EmailCampaignBlock[];
     ctaLabel?: string;
     ctaUrl?: string;
     articleIds: string[];
@@ -1126,6 +1153,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     campaignName?: string;
     subject: string;
     introText: string;
+    blocks?: import('../types/archive').EmailCampaignBlock[];
     ctaLabel?: string;
     ctaUrl?: string;
     articleIds: string[];
@@ -1157,7 +1185,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         error?: string;
       };
       if (!res.ok || !data.campaign) {
-        setStatusError(data.error || 'No se pudo procesar el envío del boletín.');
+        setStatusError(data.error || 'No se pudo procesar el envío del Blog.');
         return null;
       }
       if (Array.isArray(data.newsletterCampaigns)) {
@@ -1178,13 +1206,13 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         );
       } else {
         setStatusFeedback(
-          `Boletín enviado (${data.campaign.sentCount}/${data.campaign.recipientCount} correos entregados) y guardado en Google Sheets.`
+          `Campaña del Blog enviada (${data.campaign.sentCount}/${data.campaign.recipientCount} correos entregados) y guardada en Google Sheets.`
         );
       }
       notifySyncChange('admin');
       return data.campaign;
     } catch {
-      setStatusError('Error de conexión al enviar la campaña del boletín.');
+      setStatusError('Error de conexión al enviar la campaña del Blog.');
       return null;
     }
   };
@@ -1518,6 +1546,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     institution: string;
     roleId: string;
     password?: string;
+    birthDate?: string;
   }) => {
     setStatusFeedback('');
     setStatusError('');
@@ -1558,6 +1587,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       status?: 'Activo' | 'Suspendido';
       institution?: string;
       password?: string;
+      birthDate?: string;
     }
   ) => {
     setStatusFeedback('');
@@ -1588,7 +1618,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusFeedback(
         payload.password !== undefined
           ? 'Contraseña de funcionario actualizada y sincronizada.'
-          : 'Cuenta institucional actualizada.'
+          : payload.birthDate !== undefined
+            ? 'Fecha de cumpleaños de funcionario actualizada.'
+            : 'Cuenta institucional actualizada.'
       );
       notifySyncChange('admin');
       void loadOverview(authToken, { silent: true });
@@ -1639,6 +1671,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     profile: UserProfileType;
     institution?: string;
     password?: string;
+    birthDate?: string;
+    emailConsent?: boolean;
   }) => {
     setStatusFeedback('');
     setStatusError('');
@@ -1657,6 +1691,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       const data = (await res.json()) as {
         registeredUsers?: RegisteredUser[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
         error?: string;
       };
       if (!res.ok || !data.registeredUsers) {
@@ -1664,6 +1699,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return;
       }
       setRegisteredUsers(data.registeredUsers);
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
       setStatusFeedback(
         `Usuario ${payload.firstName} ${payload.lastName} (${payload.cedula}) registrado.`
       );
@@ -1694,6 +1732,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       const data = (await res.json()) as {
         registeredUsers?: RegisteredUser[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
         error?: string;
       };
       if (!res.ok || !data.registeredUsers) {
@@ -1701,10 +1740,19 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return;
       }
       setRegisteredUsers(data.registeredUsers);
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
       setStatusFeedback(
         payload.password !== undefined
           ? 'Contraseña de usuario actualizada y sincronizada.'
-          : 'Perfil de investigador actualizado.'
+          : payload.birthDate !== undefined
+            ? 'Fecha de cumpleaños de usuario actualizada.'
+            : payload.emailConsent !== undefined
+              ? payload.emailConsent
+                ? 'Autorización de correos activada para el usuario.'
+                : 'Usuario marcado como «Dado de baja / No autoriza correos».'
+              : 'Perfil de investigador actualizado.'
       );
       notifySyncChange('admin');
     } catch {
@@ -1993,6 +2041,27 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  const todayYmd = getLocalTodayYmd().ymd;
+  const birthdayContacts = useMemo(
+    () => collectBirthdayContacts(registeredUsers, staffAccounts),
+    [registeredUsers, staffAccounts]
+  );
+  const todayBirthdays = useMemo(
+    () => birthdayContacts.filter((c) => c.isToday && c.emailAllowed),
+    [birthdayContacts]
+  );
+  const birthdayCampaignSentToday = useMemo(
+    () =>
+      newsletterCampaigns.some((cmp) => {
+        if (cmp.segment !== 'Cumpleaños') return false;
+        if (cmp.status !== 'Enviada' && cmp.status !== 'Parcial') return false;
+        const created = new Date(cmp.createdAt);
+        if (Number.isNaN(created.getTime())) return false;
+        return getLocalTodayYmd(created).ymd === todayYmd;
+      }),
+    [newsletterCampaigns, todayYmd]
+  );
+
   const navCounts = useMemo(
     () => ({
       pendingReservations: reservations.filter((r) => r.status === 'Pendiente').length,
@@ -2000,8 +2069,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         (l) => l.status === 'Activo en sala' || l.status === 'Por entregar' || l.status === 'Devolución parcial'
       ).length,
       inventoryTotal: inventory.length,
+      todayBirthdays: todayBirthdays.length,
     }),
-    [reservations, loans, inventory]
+    [reservations, loans, inventory, todayBirthdays]
   );
 
   // Unauthenticated view
@@ -2054,9 +2124,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                   Email
                 </label>
                 <input
+                  ref={emailInputRef}
                   id="admin-email"
                   type="email"
                   required
+                  autoFocus
                   autoComplete="email"
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
@@ -2257,14 +2329,29 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               <button
                 type="button"
                 onClick={() => setActiveTab('blog')}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'blog'
                     ? 'bg-white text-[#0F2C59]'
                     : 'text-[#E2E8F0] hover:bg-white/10'
                 }`}
               >
-                <Newspaper className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Blog (Boletín)</span>
+                <span className="flex items-center gap-2.5">
+                  <Newspaper className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Blog</span>
+                </span>
+                {navCounts.todayBirthdays > 0 && (
+                  <span
+                    title="Cumpleaños registrados hoy"
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono rounded-full ${
+                      activeTab === 'blog'
+                        ? 'bg-[#B48A3E] text-white'
+                        : 'bg-[#FFFBEB] text-[#92400E]'
+                    }`}
+                  >
+                    <Cake className="w-2.5 h-2.5" aria-hidden="true" />
+                    {navCounts.todayBirthdays}
+                  </span>
+                )}
               </button>
             )}
 
@@ -2347,6 +2434,58 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         </header>
 
         <main className="flex-1 p-4 sm:p-8 space-y-6">
+          {todayBirthdays.length > 0 && dismissedBirthdayBannerYmd !== todayYmd && (
+            <div
+              role="status"
+              className="px-4 py-3.5 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-3 print:hidden"
+            >
+              <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[#1A1A1A]">
+                <Cake className="w-4 h-4 text-[#B48A3E] shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <span className="font-semibold text-[#92400E]">
+                    {todayBirthdays.length === 1
+                      ? 'Cumpleaños hoy:'
+                      : `${todayBirthdays.length} cumpleaños hoy:`}
+                  </span>{' '}
+                  <span>
+                    {todayBirthdays
+                      .map((c) => `${c.fullName} (${c.kind})`)
+                      .join(' · ')}
+                  </span>
+                  <span className="block text-[11px] text-[#4A5568] mt-0.5">
+                    {birthdayCampaignSentToday
+                      ? 'Ya se registró un envío de felicitación de cumpleaños en la jornada de hoy.'
+                      : 'Pendiente por enviar correo de felicitación personalizado desde Email Marketing.'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {canViewModule('blog') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBirthdayPresetRequest({ nonce: Date.now() });
+                      setActiveTab('blog');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Cake className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                    <span>Cargar plantilla y felicitar</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDismissedBirthdayBannerYmd(todayYmd)}
+                  aria-label="Ocultar aviso de cumpleaños por hoy"
+                  className="p-1.5 text-[#4A5568] hover:text-[#1A1A1A] bg-white border border-[#FDE68A] rounded cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {statusFeedback && (
             <div
               role="status"
@@ -2369,6 +2508,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               reservations={reservations}
               loans={loans}
               registeredUsers={registeredUsers}
+              staffAccounts={staffAccounts}
               blogPosts={blogPosts}
               inventory={inventory}
               newsletterSubscribers={newsletterSubscribers}
@@ -2381,6 +2521,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 }
                 setActiveTab(tab);
               }}
+              onPrepareBirthdayEmail={
+                canViewModule('blog')
+                  ? (recipientId) => {
+                      setBirthdayPresetRequest({ nonce: Date.now(), recipientId });
+                      setActiveTab('blog');
+                    }
+                  : undefined
+              }
             />
           )}
 
@@ -2486,11 +2634,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               subscribers={newsletterSubscribers}
               campaigns={newsletterCampaigns}
               registeredUsers={registeredUsers}
+              staffAccounts={staffAccounts}
               systemConfig={systemConfig}
               sheetsConnected={Boolean(sheetsConfig.webhookUrl)}
               mailTransport={mailTransport}
               testingEmail={testingEmail}
               onTestEmailDelivery={handleTestEmailDelivery}
+              birthdayPresetRequest={birthdayPresetRequest}
+              onClearBirthdayPresetRequest={() => setBirthdayPresetRequest(null)}
               canCreateEdit={hasModulePermission('blog', 'createEdit')}
               canApproveManage={hasModulePermission('blog', 'approveManage')}
               canDeleteExport={hasModulePermission('blog', 'exportDelete')}

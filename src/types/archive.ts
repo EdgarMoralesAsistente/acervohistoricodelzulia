@@ -175,7 +175,7 @@ export interface BulletinEntry {
 }
 
 export type NewsletterInterestArea =
-  | 'Boletín completo (artículos, noticias y eventos)'
+  | 'Blog completo (artículos, noticias y eventos)'
   | 'Artículos de investigación histórica'
   | 'Noticias y nuevas catalogaciones'
   | 'Agenda de eventos y coloquios';
@@ -189,7 +189,8 @@ export interface NewsletterSubscription {
 
 export type NewsletterSubscriberSource =
   | 'Portal Web'
-  | 'Artículo Boletín'
+  | 'Artículo Blog'
+  | 'Registro de Usuario'
   | 'Administrador';
 
 export type NewsletterSubscriberStatus = 'Activo' | 'Dado de baja';
@@ -204,6 +205,7 @@ export interface NewsletterSubscriberRecord {
   status: NewsletterSubscriberStatus;
   createdAt: string;
   lastSentAt?: string;
+  unsubscribedAt?: string;
 }
 
 export type NewsletterCampaignStatus =
@@ -213,11 +215,28 @@ export type NewsletterCampaignStatus =
   | 'Registrada (sin webhook)'
   | 'Error';
 
+export type EmailCampaignBlockType =
+  | 'text'
+  | 'articles'
+  | 'callout'
+  | 'cta'
+  | 'divider';
+
+export interface EmailCampaignBlock {
+  id: string;
+  type: EmailCampaignBlockType;
+  heading?: string;
+  content?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}
+
 export interface NewsletterCampaignRecord {
   id: string;
   campaignName?: string;
   subject: string;
   introText: string;
+  blocks?: EmailCampaignBlock[];
   ctaLabel?: string;
   ctaUrl?: string;
   articleIds: string[];
@@ -225,6 +244,7 @@ export interface NewsletterCampaignRecord {
   segment:
     | 'Todos los activos'
     | 'No registrados como usuario'
+    | 'Cumpleaños'
     | NewsletterInterestArea
     | 'Intereses múltiples'
     | 'Selección manual';
@@ -274,6 +294,9 @@ export interface RegisteredUser {
   parish: string;
   profile: UserProfileType;
   institution?: string;
+  birthDate?: string;
+  emailConsent?: boolean;
+  emailUnsubscribedAt?: string;
   hasPassword?: boolean;
   createdAt: string;
 }
@@ -516,6 +539,7 @@ export interface StaffAccount {
   roleId: string;
   status: 'Activo' | 'Suspendido';
   isProtected?: boolean;
+  birthDate?: string;
   hasPassword?: boolean;
   lastActiveAt: string;
 }

@@ -89,12 +89,35 @@ export function getDirectMailConfigStatus(): DirectMailConfigStatus {
   };
 }
 
+function sanitizeHeaderUrl(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const clean = raw.replace(/[\r\n<>]/g, '').trim();
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Invalid URL
+  }
+  return '';
+}
+
 export async function sendNewsletterViaDirectSmtp(payload: {
   subject: string;
   htmlBody: string;
   textBody: string;
   senderName: string;
-  recipients: Array<{ email: string; name: string }>;
+  recipients: Array<{
+    email: string;
+    name: string;
+    subject?: string;
+    htmlBody?: string;
+    textBody?: string;
+    unsubscribeUrl?: string;
+    listUnsubscribeUrl?: string;
+  }>;
 }): Promise<{
   ok: boolean;
   sentCount: number;
@@ -132,13 +155,26 @@ export async function sendNewsletterViaDirectSmtp(payload: {
   for (const recipient of payload.recipients) {
     const email = (recipient.email || '').trim();
     if (!email) continue;
+    const itemSubject = recipient.subject || payload.subject;
+    const itemText = recipient.textBody || payload.textBody || itemSubject;
+    const itemHtml = recipient.htmlBody || payload.htmlBody || undefined;
+    const oneClickUrl = sanitizeHeaderUrl(
+      recipient.listUnsubscribeUrl || recipient.unsubscribeUrl
+    );
+    const headers: Record<string, string> | undefined = oneClickUrl
+      ? {
+          'List-Unsubscribe': `<${oneClickUrl}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        }
+      : undefined;
     try {
       await transporter.sendMail({
         from: `"${safeSenderName}" <${cfg.senderEmail}>`,
         to: email,
-        subject: payload.subject,
-        text: payload.textBody || payload.subject,
-        html: payload.htmlBody || undefined,
+        subject: itemSubject,
+        text: itemText,
+        html: itemHtml,
+        ...(headers ? { headers } : {}),
       });
       sentCount += 1;
     } catch (err) {
@@ -152,7 +188,7 @@ export async function sendNewsletterViaDirectSmtp(payload: {
       ok: true,
       sentCount,
       failedCount,
-      message: `Boletín enviado desde ${cfg.senderEmail} a ${sentCount} suscriptor(es)${
+      message: `Blog enviado desde ${cfg.senderEmail} a ${sentCount} suscriptor(es)${
         failedCount > 0 ? ` (${failedCount} con error).` : '.'
       }`,
     };
@@ -162,7 +198,7 @@ export async function sendNewsletterViaDirectSmtp(payload: {
     ok: false,
     sentCount: 0,
     failedCount: Math.max(failedCount, payload.recipients.length),
-    message: `No se pudo enviar el boletín desde ${cfg.senderEmail}: ${
+    message: `No se pudo enviar el blog desde ${cfg.senderEmail}: ${
       lastError || 'verifique GMAIL_USER y GMAIL_APP_PASSWORD.'
     }`,
   };
@@ -191,7 +227,7 @@ export async function sendTestEmailViaDirectSmtp(params: {
       to: params.recipientEmail,
       subject: `Prueba de envío — ${safeSenderName}`,
       text: `Confirmación técnica: el envío automático de correos desde ${cfg.senderEmail} está funcionando correctamente.`,
-      html: `<div style="font-family:Georgia,serif;color:#1A1A1A;padding:20px;border:1px solid #E2E8F0;border-radius:6px;background:#F9F9F7;"><p style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#B48A3E;margin:0 0 8px;">${safeSenderName}</p><h2 style="margin:0 0 12px;color:#0F2C59;">Envío de correo verificado</h2><p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;margin:0;">Este correo confirma que la cuenta <strong>${cfg.senderEmail}</strong> ya está habilitada para enviar campañas del Boletín Histórico automáticamente.</p></div>`,
+      html: `<div style="font-family:Georgia,serif;color:#1A1A1A;padding:20px;border:1px solid #E2E8F0;border-radius:6px;background:#F9F9F7;"><p style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#B48A3E;margin:0 0 8px;">${safeSenderName}</p><h2 style="margin:0 0 12px;color:#0F2C59;">Envío de correo verificado</h2><p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;margin:0;">Este correo confirma que la cuenta <strong>${cfg.senderEmail}</strong> ya está habilitada para enviar campañas del Blog Histórico automáticamente.</p></div>`,
     });
     return {
       ok: true,

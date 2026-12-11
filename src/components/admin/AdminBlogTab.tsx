@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
   BookOpen,
+  Cake,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,12 +13,14 @@ import {
   Edit3,
   FileText,
   Filter,
+  GripVertical,
   Heading1,
   Heading2,
   Image as ImageIcon,
   Link2,
   List,
   Mail,
+  Minus,
   Newspaper,
   Plus,
   Quote,
@@ -38,12 +41,19 @@ import type {
   BlogSectionRecord,
   BlogSourceRecord,
   BulletinCategoryType,
+  EmailCampaignBlock,
+  EmailCampaignBlockType,
   NewsletterCampaignRecord,
   NewsletterInterestArea,
   NewsletterSubscriberRecord,
   RegisteredUser,
+  StaffAccount,
   SystemGeneralConfig,
 } from '../../types/archive';
+import {
+  collectBirthdayContacts,
+  formatBirthdayDayMonth,
+} from '../../utils/birthdays';
 import {
   ArticleInstitutionalFooter,
   ArticleShareSection,
@@ -56,6 +66,7 @@ interface CampaignComposerPayload {
   campaignName: string;
   subject: string;
   introText: string;
+  blocks?: EmailCampaignBlock[];
   ctaLabel?: string;
   ctaUrl?: string;
   articleIds: string[];
@@ -70,6 +81,7 @@ interface AdminBlogTabProps {
   subscribers: NewsletterSubscriberRecord[];
   campaigns: NewsletterCampaignRecord[];
   registeredUsers?: RegisteredUser[];
+  staffAccounts?: StaffAccount[];
   systemConfig?: SystemGeneralConfig;
   sheetsConnected: boolean;
   mailTransport?: {
@@ -79,6 +91,8 @@ interface AdminBlogTabProps {
   };
   testingEmail?: boolean;
   onTestEmailDelivery?: () => Promise<void>;
+  birthdayPresetRequest?: { nonce: number; recipientId?: string } | null;
+  onClearBirthdayPresetRequest?: () => void;
   canCreateEdit: boolean;
   canApproveManage: boolean;
   canDeleteExport: boolean;
@@ -125,11 +139,181 @@ const DEFAULT_BLOG_AUTHORS: string[] = [
 ];
 
 const NEWSLETTER_INTEREST_AREAS: NewsletterInterestArea[] = [
-  'Boletín completo (artículos, noticias y eventos)',
+  'Blog completo (artículos, noticias y eventos)',
   'Artículos de investigación histórica',
   'Noticias y nuevas catalogaciones',
   'Agenda de eventos y coloquios',
 ];
+
+const CAMPAIGN_VARIABLES: ReadonlyArray<{
+  token: string;
+  label: string;
+  description: string;
+}> = [
+  {
+    token: '[nombre]',
+    label: 'Nombre',
+    description: 'Primer nombre del destinatario',
+  },
+  {
+    token: '[apellido]',
+    label: 'Apellido',
+    description: 'Apellido(s) registrado(s) del destinatario',
+  },
+  {
+    token: '[nombre_completo]',
+    label: 'Nombre completo',
+    description: 'Nombre y apellido completo del destinatario',
+  },
+  {
+    token: '[correo]',
+    label: 'Correo',
+    description: 'Dirección de correo electrónico del destinatario',
+  },
+  {
+    token: '[perfil]',
+    label: 'Perfil',
+    description: 'Perfil académico o cargo institucional',
+  },
+  {
+    token: '[institucion]',
+    label: 'Institución',
+    description: 'Institución o dependencia asociada',
+  },
+  {
+    token: '[municipio]',
+    label: 'Municipio',
+    description: 'Municipio registrado en la ficha del usuario',
+  },
+  {
+    token: '[interes]',
+    label: 'Interés',
+    description: 'Área temática de suscripción al Blog',
+  },
+];
+
+const CAMPAIGN_VARIABLE_DETECT_REGEX =
+  /\[\s*(?:nombre|primer_nombre|apellidos?|nombre_completo|correo|email|perfil|instituci[oó]n|municipio|inter[eé]s)\s*\]|\{\{\s*(?:nombre|primer_nombre|apellidos?|nombre_completo|correo|email|perfil|instituci[oó]n|municipio|inter[eé]s)\s*\}\}/i;
+
+const resolveCampaignVariables = (
+  template: string,
+  recipient: { fullName: string; email: string; interestArea?: string; source?: string } | undefined,
+  matchedUser: RegisteredUser | undefined,
+  matchedStaff: StaffAccount | undefined,
+  defaultInstitutionName: string
+): string => {
+  if (!template) return '';
+  const hasRecipient = Boolean(recipient);
+  const fullName = hasRecipient
+    ? (matchedUser ? `${matchedUser.firstName} ${matchedUser.lastName}`.trim() : '') ||
+      (matchedStaff?.fullName || '').trim() ||
+      (recipient?.fullName || '').trim() ||
+      'Estimado(a) lector(a)'
+    : 'María Urdaneta';
+
+  const firstSpaceIdx = fullName.indexOf(' ');
+  const firstName = hasRecipient
+    ? (matchedUser?.firstName || '').trim() ||
+      (firstSpaceIdx > 0 ? fullName.slice(0, firstSpaceIdx).trim() : fullName)
+    : 'María';
+  const lastName = hasRecipient
+    ? (matchedUser?.lastName || '').trim() ||
+      (firstSpaceIdx > 0 ? fullName.slice(firstSpaceIdx + 1).trim() : '')
+    : 'Urdaneta';
+
+  const email = hasRecipient ? (recipient?.email || '').trim() : 'investigacion@ejemplo.org';
+  const profile = hasRecipient
+    ? (
+        matchedUser?.profile ||
+        matchedStaff?.department ||
+        (recipient?.source &&
+        recipient.source !== 'Portal Web' &&
+        recipient.source !== 'Artículo Blog'
+          ? recipient.source
+          : 'Suscriptor del Blog')
+      ).trim()
+    : 'Investigador';
+  const institution = hasRecipient
+    ? (
+        matchedUser?.institution ||
+        matchedStaff?.institution ||
+        defaultInstitutionName ||
+        'Acervo Histórico del Estado Zulia'
+      ).trim()
+    : defaultInstitutionName || 'Acervo Histórico del Estado Zulia';
+  const municipality = hasRecipient ? (matchedUser?.municipality || '').trim() : 'Maracaibo';
+  const interest = hasRecipient
+    ? (recipient?.interestArea || 'Blog completo (artículos, noticias y eventos)').trim()
+    : 'Blog completo (artículos, noticias y eventos)';
+
+  return template
+    .replace(/\[\s*(?:nombre|primer_nombre)\s*\]|\{\{\s*primer_nombre\s*\}\}/gi, firstName)
+    .replace(/\[\s*apellidos?\s*\]|\{\{\s*apellidos?\s*\}\}/gi, lastName)
+    .replace(/\[\s*nombre_completo\s*\]|\{\{\s*nombre(?:_completo)?\s*\}\}/gi, fullName)
+    .replace(/\[\s*(?:correo|email)\s*\]|\{\{\s*(?:correo|email)\s*\}\}/gi, email)
+    .replace(/\[\s*perfil\s*\]|\{\{\s*perfil\s*\}\}/gi, profile)
+    .replace(/\[\s*instituci[oó]n\s*\]|\{\{\s*instituci[oó]n\s*\}\}/gi, institution)
+    .replace(/\[\s*municipio\s*\]|\{\{\s*municipio\s*\}\}/gi, municipality)
+    .replace(/\[\s*inter[eé]s\s*\]|\{\{\s*inter[eé]s\s*\}\}/gi, interest)
+    .replace(/[^\S\r\n]{2,}/g, ' ')
+    .replace(/[^\S\r\n]+([,.;:!?])/g, '$1')
+    .trim();
+};
+
+const DEFAULT_CAMPAIGN_INTRO =
+  'Estimado lector e investigador: ponemos a su disposición las más recientes investigaciones documentales, transcripciones paleográficas y reseñas de nuestro acervo zuliano.';
+
+const createCampaignBlockId = (): string =>
+  `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+const buildDefaultCampaignBlocks = (introContent: string): EmailCampaignBlock[] => [
+  {
+    id: createCampaignBlockId(),
+    type: 'text',
+    heading: '',
+    content: introContent,
+  },
+  {
+    id: createCampaignBlockId(),
+    type: 'articles',
+  },
+];
+
+const deriveCampaignIntroFromBlocks = (blocks: EmailCampaignBlock[]): string =>
+  blocks
+    .filter((b) => b.type === 'text' || b.type === 'callout')
+    .map((b) => [b.heading?.trim(), b.content?.trim()].filter(Boolean).join('\n'))
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, 2400);
+
+const hasCampaignComposerContent = (
+  blocks: EmailCampaignBlock[],
+  articleIds: string[]
+): boolean => {
+  if (articleIds.length > 0) return true;
+  return blocks.some(
+    (b) =>
+      ((b.type === 'text' || b.type === 'callout') &&
+        (Boolean(b.content?.trim()) || Boolean(b.heading?.trim()))) ||
+      (b.type === 'cta' && Boolean(b.ctaLabel?.trim()) && Boolean(b.ctaUrl?.trim()))
+  );
+};
+
+const getCampaignBlockLabel = (type: EmailCampaignBlockType): string => {
+  switch (type) {
+    case 'text':
+      return 'Texto editorial';
+    case 'articles':
+      return 'Artículos del Blog';
+    case 'callout':
+      return 'Recuadro destacado';
+    case 'cta':
+      return 'Botón de enlace';
+    case 'divider':
+      return 'Separador';
+  }
+};
 
 const IMAGE_PRESETS = [
   {
@@ -318,6 +502,8 @@ function downloadSubscribersCsv(
     'Estado',
     'Fecha_Suscripcion',
     'Ultimo_Envio',
+    'Fecha_Baja',
+    'Autoriza_Emails_Usuario',
   ];
   const lines = [headers.join(',')];
   for (const sub of subscribers) {
@@ -336,6 +522,12 @@ function downloadSubscribersCsv(
         sub.status,
         sub.createdAt,
         sub.lastSentAt || '',
+        sub.unsubscribedAt || '',
+        matchedUser
+          ? matchedUser.emailConsent === false
+            ? 'No'
+            : 'Sí'
+          : '',
       ]
         .map(escapeCsvCell)
         .join(',')
@@ -347,7 +539,7 @@ function downloadSubscribersCsv(
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `suscriptores_boletin_ahez_${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `suscriptores_blog_ahez_${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -470,11 +662,14 @@ export function AdminBlogTab({
   subscribers,
   campaigns,
   registeredUsers = [],
+  staffAccounts = [],
   systemConfig,
   sheetsConnected,
   mailTransport,
   testingEmail = false,
   onTestEmailDelivery,
+  birthdayPresetRequest,
+  onClearBirthdayPresetRequest,
   canCreateEdit,
   canApproveManage,
   canDeleteExport,
@@ -561,7 +756,7 @@ export function AdminBlogTab({
   const [newSubName, setNewSubName] = useState<string>('');
   const [newSubEmail, setNewSubEmail] = useState<string>('');
   const [newSubInterest, setNewSubInterest] = useState<NewsletterInterestArea>(
-    'Boletín completo (artículos, noticias y eventos)'
+    'Blog completo (artículos, noticias y eventos)'
   );
   const [addingSubscriber, setAddingSubscriber] = useState<boolean>(false);
 
@@ -576,16 +771,20 @@ export function AdminBlogTab({
       month: 'long',
       year: 'numeric',
     });
-    return `Boletín Institucional AHEZ — ${monthLabel}`;
+    return `Blog Institucional AHEZ — ${monthLabel}`;
   });
   const [campaignSubject, setCampaignSubject] = useState<string>(() => {
     const first = blogPosts.find((p) => p.status === 'Publicado') ?? blogPosts[0];
     return first
-      ? `Boletín Histórico AHEZ — ${first.title}`
-      : 'Nueva edición del Boletín del Acervo Histórico del Estado Zulia';
+      ? `Blog Histórico AHEZ — ${first.title}`
+      : 'Nueva edición del Blog del Acervo Histórico del Estado Zulia';
   });
-  const [campaignIntro, setCampaignIntro] = useState<string>(
-    'Estimado lector e investigador: ponemos a su disposición las más recientes investigaciones documentales, transcripciones paleográficas y reseñas de nuestro acervo zuliano.'
+  const [campaignBlocks, setCampaignBlocks] = useState<EmailCampaignBlock[]>(() =>
+    buildDefaultCampaignBlocks(DEFAULT_CAMPAIGN_INTRO)
+  );
+  const campaignIntro = useMemo(
+    () => deriveCampaignIntroFromBlocks(campaignBlocks),
+    [campaignBlocks]
   );
   const [ctaLabel, setCtaLabel] = useState<string>('Explorar el portal del Acervo Histórico');
   const [ctaUrl, setCtaUrl] = useState<string>('');
@@ -594,19 +793,33 @@ export function AdminBlogTab({
     return first ? [first.id] : [];
   });
   const [segmentationMode, setSegmentationMode] = useState<
-    'all' | 'unregistered' | 'interests' | 'manual'
+    'all' | 'unregistered' | 'interests' | 'manual' | 'birthday'
   >('all');
   const [selectedInterests, setSelectedInterests] = useState<NewsletterInterestArea[]>([
     'Artículos de investigación histórica',
   ]);
   const [includeFullBulletin, setIncludeFullBulletin] = useState<boolean>(true);
   const [manualRecipientIds, setManualRecipientIds] = useState<string[]>([]);
+  const [selectedBirthdayIds, setSelectedBirthdayIds] = useState<string[]>([]);
   const [showRecipientsList, setShowRecipientsList] = useState<boolean>(false);
   const [savingDraft, setSavingDraft] = useState<boolean>(false);
   const [sendingCampaign, setSendingCampaign] = useState<boolean>(false);
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const [copiedEmails, setCopiedEmails] = useState<boolean>(false);
   const [copiedShareLink, setCopiedShareLink] = useState<boolean>(false);
+  const [dragReadyBlockId, setDragReadyBlockId] = useState<string | null>(null);
+  const [draggingBlockId, setDraggingBlockId] = useState<string | null>(null);
+  const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
+  const [activeVariableTarget, setActiveVariableTarget] = useState<
+    | { kind: 'subject' }
+    | { kind: 'block'; blockId: string; field: 'heading' | 'content' | 'ctaLabel' }
+  >(() => ({
+    kind: 'block',
+    blockId: '',
+    field: 'content',
+  }));
+  const campaignSubjectRef = useRef<HTMLInputElement | null>(null);
+  const blockFieldRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
 
   const filteredPosts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -631,9 +844,28 @@ export function AdminBlogTab({
     return map;
   }, [registeredUsers]);
 
+  const staffAccountByEmail = useMemo(() => {
+    const map = new Map<string, StaffAccount>();
+    for (const staff of staffAccounts) {
+      const normalizedEmail = (staff.email || '').trim().toLowerCase();
+      if (normalizedEmail && !map.has(normalizedEmail)) {
+        map.set(normalizedEmail, staff);
+      }
+    }
+    return map;
+  }, [staffAccounts]);
+
   const activeSubscribers = useMemo(
-    () => subscribers.filter((s) => s.status === 'Activo'),
-    [subscribers]
+    () =>
+      subscribers.filter((s) => {
+        if (s.status !== 'Activo') return false;
+        const matchedUser = registeredUserByEmail.get(
+          (s.email || '').trim().toLowerCase()
+        );
+        if (matchedUser && matchedUser.emailConsent === false) return false;
+        return true;
+      }),
+    [subscribers, registeredUserByEmail]
   );
 
   const registeredSubscribersCount = useMemo(
@@ -654,7 +886,7 @@ export function AdminBlogTab({
 
   const interestCounts = useMemo(() => {
     const counts: Record<NewsletterInterestArea, number> = {
-      'Boletín completo (artículos, noticias y eventos)': 0,
+      'Blog completo (artículos, noticias y eventos)': 0,
       'Artículos de investigación histórica': 0,
       'Noticias y nuevas catalogaciones': 0,
       'Agenda de eventos y coloquios': 0,
@@ -665,10 +897,49 @@ export function AdminBlogTab({
     return counts;
   }, [activeSubscribers]);
 
+  const unsubscribedEmailSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const sub of subscribers) {
+      if (sub.status === 'Dado de baja' && sub.email) {
+        set.add(sub.email.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [subscribers]);
+
+  const birthdayContacts = useMemo(
+    () =>
+      collectBirthdayContacts(registeredUsers, staffAccounts).map((c) => ({
+        ...c,
+        emailAllowed:
+          c.emailAllowed && !unsubscribedEmailSet.has((c.email || '').trim().toLowerCase()),
+      })),
+    [registeredUsers, staffAccounts, unsubscribedEmailSet]
+  );
+
+  const birthdayContactById = useMemo(() => {
+    const map = new Map<string, (typeof birthdayContacts)[number]>();
+    for (const contact of birthdayContacts) {
+      map.set(contact.id, contact);
+    }
+    return map;
+  }, [birthdayContacts]);
+
+  const todayBirthdayContacts = useMemo(
+    () => birthdayContacts.filter((c) => c.isToday && c.emailAllowed),
+    [birthdayContacts]
+  );
+
+  const upcomingBirthdayContacts = useMemo(
+    () => birthdayContacts.filter((c) => !c.isToday && c.daysUntil <= 30 && c.emailAllowed),
+    [birthdayContacts]
+  );
+
   const resolvedSegmentType: NewsletterCampaignRecord['segment'] = useMemo(() => {
     if (segmentationMode === 'all') return 'Todos los activos';
     if (segmentationMode === 'unregistered') return 'No registrados como usuario';
     if (segmentationMode === 'manual') return 'Selección manual';
+    if (segmentationMode === 'birthday') return 'Cumpleaños';
     if (selectedInterests.length === 1) return selectedInterests[0];
     if (selectedInterests.length > 1) return 'Intereses múltiples';
     return 'Todos los activos';
@@ -702,6 +973,24 @@ export function AdminBlogTab({
   ]);
 
   const matchedCampaignRecipients = useMemo(() => {
+    if (segmentationMode === 'birthday') {
+      const selectedSet = new Set(selectedBirthdayIds);
+      const chosen =
+        selectedBirthdayIds.length > 0
+          ? birthdayContacts.filter((c) => c.emailAllowed && selectedSet.has(c.id))
+          : todayBirthdayContacts;
+      return chosen.map((c) => ({
+        id: c.id,
+        folio: c.kind === 'Personal Institucional' ? 'STAFF' : 'USR',
+        fullName: c.fullName,
+        email: c.email,
+        interestArea: 'Blog completo (artículos, noticias y eventos)' as NewsletterInterestArea,
+        source: c.kind,
+        status: 'Activo' as const,
+        createdAt: c.birthDate,
+      }));
+    }
+
     return activeSubscribers.filter((sub) => {
       if (segmentationMode === 'all') return true;
       if (segmentationMode === 'unregistered') {
@@ -714,7 +1003,7 @@ export function AdminBlogTab({
       if (selectedInterests.includes(sub.interestArea)) return true;
       if (
         includeFullBulletin &&
-        sub.interestArea === 'Boletín completo (artículos, noticias y eventos)'
+        sub.interestArea === 'Blog completo (artículos, noticias y eventos)'
       ) {
         return true;
       }
@@ -723,6 +1012,9 @@ export function AdminBlogTab({
   }, [
     activeSubscribers,
     segmentationMode,
+    selectedBirthdayIds,
+    birthdayContacts,
+    todayBirthdayContacts,
     selectedInterests,
     includeFullBulletin,
     manualRecipientIds,
@@ -734,6 +1026,18 @@ export function AdminBlogTab({
     [blogPosts, selectedArticleIds]
   );
 
+  const setSingleIntroBlockContent = useCallback((introContent: string) => {
+    const nextBlocks = buildDefaultCampaignBlocks(introContent);
+    setCampaignBlocks(nextBlocks);
+    if (nextBlocks[0]) {
+      setActiveVariableTarget({
+        kind: 'block',
+        blockId: nextBlocks[0].id,
+        field: 'content',
+      });
+    }
+  }, []);
+
   const handleGenerateTemplateForInterest = (
     target: 'all' | NewsletterInterestArea
   ) => {
@@ -743,24 +1047,24 @@ export function AdminBlogTab({
     });
     const topPublished = publishedPosts.slice(0, 3);
 
-    if (target === 'all' || target === 'Boletín completo (artículos, noticias y eventos)') {
+    if (target === 'all' || target === 'Blog completo (artículos, noticias y eventos)') {
       if (target === 'all') {
         setSegmentationMode('all');
       } else {
         setSegmentationMode('interests');
         setSelectedInterests([target]);
       }
-      setCampaignName(`Edición General Boletín — ${monthYear}`);
+      setCampaignName(`Edición General del Blog — ${monthYear}`);
       setCampaignSubject(
         topPublished[0]
-          ? `Boletín Histórico AHEZ — ${topPublished[0].title}`
-          : `Nueva entrega del Boletín Histórico del Estado Zulia (${monthYear})`
+          ? `Blog Histórico AHEZ — ${topPublished[0].title}`
+          : `Nueva entrega del Blog Histórico del Estado Zulia (${monthYear})`
       );
-      setCampaignIntro(
-        'Estimado suscriptor e investigador: compartimos la edición completa del Boletín del Acervo Histórico del Estado Zulia, con artículos arbitrados, nuevas catalogaciones documentales y próximos encuentros académicos.'
+      setSingleIntroBlockContent(
+        'Estimado suscriptor e investigador: compartimos la edición completa del Blog del Acervo Histórico del Estado Zulia, con artículos arbitrados, nuevas catalogaciones documentales y próximos encuentros académicos.'
       );
       setSelectedArticleIds(topPublished.map((p) => p.id));
-      setCtaLabel('Leer el Boletín completo en el portal');
+      setCtaLabel('Leer el Blog completo en el portal');
       return;
     }
 
@@ -783,7 +1087,7 @@ export function AdminBlogTab({
           ? `Investigación Histórica AHEZ — ${chosen[0].title}`
           : `Nuevos artículos de investigación histórica (${monthYear})`
       );
-      setCampaignIntro(
+      setSingleIntroBlockContent(
         'Estimado investigador: ponemos a su alcance los más recientes estudios historiográficos, transcripciones paleográficas y análisis de fuentes primarias elaborados sobre los fondos del Acervo Histórico del Estado Zulia.'
       );
       setSelectedArticleIds(chosen.map((p) => p.id));
@@ -799,7 +1103,7 @@ export function AdminBlogTab({
       setCampaignSubject(
         `Novedades y Nuevas Catalogaciones del Acervo Histórico del Zulia`
       );
-      setCampaignIntro(
+      setSingleIntroBlockContent(
         'Le informamos sobre los nuevos fondos documentales, tomos de la Biblioteca de Temas Zulianos y ediciones hemerográficas incorporadas recientemente al catálogo público para consulta presencial en sala.'
       );
       setSelectedArticleIds(
@@ -813,7 +1117,7 @@ export function AdminBlogTab({
       setCampaignSubject(
         `Agenda de Eventos, Coloquios y Visitas — Acervo Histórico del Zulia`
       );
-      setCampaignIntro(
+      setSingleIntroBlockContent(
         'Le invitamos a conocer la programación de coloquios historiográficos, jornadas de divulgación documental y horarios habilitados de nuestra Sala de Lectura y espacios culturales asociados en Maracaibo.'
       );
       setSelectedArticleIds([]);
@@ -849,14 +1153,69 @@ export function AdminBlogTab({
     setCampaignSubject(
       'Complete su registro de usuario — Acervo Histórico del Estado Zulia'
     );
-    setCampaignIntro(
-      'Estimado suscriptor del Boletín Histórico: detectamos que ya forma parte de nuestra lista de lectores, pero aún no ha formalizado su registro en la base de datos de usuarios del portal.\n\nAl registrarse como usuario podrá solicitar turnos de consulta en Sala de Lectura, reservar fondos documentales y recibir seguimiento personalizado de sus solicitudes de investigación.'
+    setSingleIntroBlockContent(
+      'Estimado suscriptor del Blog Histórico: detectamos que ya forma parte de nuestra lista de lectores, pero aún no ha formalizado su registro en la base de datos de usuarios del portal.\n\nAl registrarse como usuario podrá solicitar turnos de consulta en Sala de Lectura, reservar fondos documentales y recibir seguimiento personalizado de sus solicitudes de investigación.'
     );
     setSelectedArticleIds([]);
     setCtaLabel('Registrarme como usuario en el portal');
     setCtaUrl(consultationPortalUrl);
     setSection('marketing');
   };
+
+  const handleGenerateBirthdayCampaign = useCallback(
+    (specificRecipientId?: string) => {
+      const todayLabel = new Date().toLocaleDateString('es-VE', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+      const portalOriginUrl =
+        typeof window !== 'undefined' &&
+        window.location?.origin &&
+        /^https?:\/\//i.test(window.location.origin)
+          ? window.location.origin
+          : '';
+
+      const specificContact = specificRecipientId
+        ? birthdayContacts.find((c) => c.id === specificRecipientId)
+        : undefined;
+      const targetContacts = specificContact
+        ? [specificContact]
+        : todayBirthdayContacts.length > 0
+          ? todayBirthdayContacts
+          : birthdayContacts.slice(0, 1);
+
+      setEditingCampaignId(null);
+      setSegmentationMode('birthday');
+      setSelectedBirthdayIds(targetContacts.map((c) => c.id));
+      setCampaignName(
+        targetContacts.length === 1
+          ? `Felicitación de Cumpleaños — ${targetContacts[0].fullName} (${todayLabel})`
+          : `Felicitaciones de Cumpleaños (${todayLabel})`
+      );
+      setCampaignSubject(
+        '¡Feliz cumpleaños, [nombre_completo]! — Acervo Histórico del Estado Zulia'
+      );
+      setSingleIntroBlockContent(
+        'Estimado(a) [nombre_completo]:\n\nEn este día tan especial, todo el equipo del Acervo Histórico del Estado Zulia y su red de espacios culturales le extiende las más cordiales felicitaciones de cumpleaños.\n\nAgradecemos su valioso vínculo con la preservación, estudio y consulta de nuestra memoria histórica zuliana. Le deseamos un nuevo año colmado de salud, bienestar y éxitos académicos y personales.'
+      );
+      setSelectedArticleIds([]);
+      setCtaLabel('Visitar el portal del Acervo Histórico');
+      setCtaUrl(portalOriginUrl);
+      setSection('marketing');
+    },
+    [birthdayContacts, todayBirthdayContacts, setSingleIntroBlockContent]
+  );
+
+  useEffect(() => {
+    if (!birthdayPresetRequest) return;
+    handleGenerateBirthdayCampaign(birthdayPresetRequest.recipientId);
+    onClearBirthdayPresetRequest?.();
+  }, [
+    birthdayPresetRequest,
+    handleGenerateBirthdayCampaign,
+    onClearBirthdayPresetRequest,
+  ]);
 
   const handleLoadCampaignIntoComposer = (
     cmp: NewsletterCampaignRecord,
@@ -869,7 +1228,20 @@ export function AdminBlogTab({
         : `${cmp.campaignName || cmp.subject} (Copia)`
     );
     setCampaignSubject(cmp.subject);
-    setCampaignIntro(cmp.introText);
+    if (Array.isArray(cmp.blocks) && cmp.blocks.length > 0) {
+      const clonedBlocks = cmp.blocks.map((b) => ({ ...b }));
+      setCampaignBlocks(clonedBlocks);
+      const firstEditable = clonedBlocks.find((b) => b.type === 'text' || b.type === 'callout');
+      if (firstEditable) {
+        setActiveVariableTarget({
+          kind: 'block',
+          blockId: firstEditable.id,
+          field: 'content',
+        });
+      }
+    } else {
+      setSingleIntroBlockContent(cmp.introText);
+    }
     setCtaLabel(cmp.ctaLabel || '');
     setCtaUrl(cmp.ctaUrl || '');
     setSelectedArticleIds(cmp.articleIds);
@@ -882,6 +1254,9 @@ export function AdminBlogTab({
     } else if (cmp.segment === 'Selección manual') {
       setSegmentationMode('manual');
       setManualRecipientIds(cmp.recipientIds || []);
+    } else if (cmp.segment === 'Cumpleaños') {
+      setSegmentationMode('birthday');
+      setSelectedBirthdayIds(cmp.recipientIds || []);
     } else {
       setSegmentationMode('interests');
       setSelectedInterests(
@@ -889,7 +1264,7 @@ export function AdminBlogTab({
           ? cmp.targetInterests
           : cmp.segment !== 'Intereses múltiples'
             ? [cmp.segment]
-            : ['Boletín completo (artículos, noticias y eventos)']
+            : ['Blog completo (artículos, noticias y eventos)']
       );
     }
     setSection('marketing');
@@ -899,8 +1274,8 @@ export function AdminBlogTab({
     setEditingCampaignId(null);
     setSelectedArticleIds([post.id]);
     setCampaignName(`Difusión artículo — ${post.edition}`);
-    setCampaignSubject(`Boletín AHEZ (${post.edition}) — ${post.title}`);
-    setCampaignIntro(
+    setCampaignSubject(`Blog AHEZ (${post.edition}) — ${post.title}`);
+    setSingleIntroBlockContent(
       `Compartimos la nueva entrega de nuestra línea «${post.type}», preparada por ${post.author.name}: ${post.subtitle || post.title}.`
     );
     setSegmentationMode('interests');
@@ -943,14 +1318,29 @@ export function AdminBlogTab({
     campaignName: campaignName.trim() || campaignSubject.trim(),
     subject: campaignSubject.trim(),
     introText: campaignIntro.trim(),
+    blocks: campaignBlocks.map((b) => ({
+      id: b.id,
+      type: b.type,
+      ...(b.heading?.trim() ? { heading: b.heading.trim() } : {}),
+      ...(b.content?.trim() ? { content: b.content.trim() } : {}),
+      ...(b.ctaLabel?.trim() ? { ctaLabel: b.ctaLabel.trim() } : {}),
+      ...(b.ctaUrl?.trim() ? { ctaUrl: b.ctaUrl.trim() } : {}),
+    })),
     ctaLabel: ctaLabel.trim() || undefined,
     ctaUrl: ctaUrl.trim() || undefined,
-    articleIds: selectedArticleIds,
+    articleIds: campaignBlocks.some((b) => b.type === 'articles')
+      ? selectedArticleIds
+      : [],
     segment: resolvedSegmentType,
     targetInterests: segmentationMode === 'interests' ? selectedInterests : undefined,
     includeFullBulletinSubscribers:
       segmentationMode === 'interests' ? includeFullBulletin : true,
-    recipientIds: segmentationMode === 'manual' ? manualRecipientIds : undefined,
+    recipientIds:
+      segmentationMode === 'manual'
+        ? manualRecipientIds
+        : segmentationMode === 'birthday'
+          ? selectedBirthdayIds
+          : undefined,
   });
 
   const handleSaveDraftClick = async () => {
@@ -1005,9 +1395,9 @@ export function AdminBlogTab({
       }
     }
     if (typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}/#boletin`;
+      return `${window.location.origin}/#blog`;
     }
-    return 'https://acervohistoricozulia.gob.ve/#boletin';
+    return 'https://acervohistoricozulia.gob.ve/#blog';
   }, [ctaUrl]);
 
   const institutionFooter = useMemo(
@@ -1025,7 +1415,7 @@ export function AdminBlogTab({
     [systemConfig]
   );
 
-  const shareTextPayload = `${campaignSubject.trim() || 'Boletín Histórico Institucional'} — ${institutionFooter.name}`;
+  const shareTextPayload = `${campaignSubject.trim() || 'Blog Histórico Institucional'} — ${institutionFooter.name}`;
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
     `${shareTextPayload}\n${previewShareUrl}`
   )}`;
@@ -1041,17 +1431,286 @@ export function AdminBlogTab({
   const mailShareUrl = `mailto:?subject=${encodeURIComponent(
     shareTextPayload
   )}&body=${encodeURIComponent(
-    `Le comparto esta edición del Boletín Histórico Institucional del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Boletín Histórico'}\n${previewShareUrl}`
+    `Le comparto esta edición del Blog Histórico Institucional del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Blog Histórico'}\n${previewShareUrl}`
   )}`;
+
+  const handleUpdateCampaignBlock = (
+    blockId: string,
+    patch: Partial<EmailCampaignBlock>
+  ) => {
+    setCampaignBlocks((prev) =>
+      prev.map((block) => (block.id === blockId ? { ...block, ...patch } : block))
+    );
+  };
+
+  const handleMoveCampaignBlock = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    setCampaignBlocks((prev) => {
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleDropCampaignBlock = (targetBlockId: string) => {
+    if (!draggingBlockId || draggingBlockId === targetBlockId) {
+      setDraggingBlockId(null);
+      setDragOverBlockId(null);
+      setDragReadyBlockId(null);
+      return;
+    }
+    setCampaignBlocks((prev) => {
+      const fromIdx = prev.findIndex((b) => b.id === draggingBlockId);
+      const toIdx = prev.findIndex((b) => b.id === targetBlockId);
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+    setDraggingBlockId(null);
+    setDragOverBlockId(null);
+    setDragReadyBlockId(null);
+  };
+
+  const handleAddCampaignBlock = (type: EmailCampaignBlockType) => {
+    if (type === 'articles' && campaignBlocks.some((b) => b.type === 'articles')) {
+      return;
+    }
+    const newId = createCampaignBlockId();
+    const newBlock: EmailCampaignBlock =
+      type === 'text'
+        ? { id: newId, type: 'text', heading: '', content: '' }
+        : type === 'callout'
+          ? {
+              id: newId,
+              type: 'callout',
+              heading: 'Nota o invitación destacada',
+              content: '',
+            }
+          : type === 'cta'
+            ? {
+                id: newId,
+                type: 'cta',
+                ctaLabel: 'Más información',
+                ctaUrl: previewShareUrl,
+              }
+            : { id: newId, type };
+
+    setCampaignBlocks((prev) => [...prev, newBlock]);
+
+    if (type === 'text' || type === 'callout') {
+      setActiveVariableTarget({ kind: 'block', blockId: newId, field: 'content' });
+      window.requestAnimationFrame(() => {
+        blockFieldRefs.current[`${newId}:content`]?.focus();
+      });
+    } else if (type === 'cta') {
+      setActiveVariableTarget({ kind: 'block', blockId: newId, field: 'ctaLabel' });
+      window.requestAnimationFrame(() => {
+        blockFieldRefs.current[`${newId}:ctaLabel`]?.focus();
+      });
+    }
+  };
+
+  const handleRemoveCampaignBlock = (blockId: string) => {
+    setCampaignBlocks((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((b) => b.id !== blockId);
+    });
+  };
+
+  const resolvedVariableTarget = useMemo(() => {
+    if (activeVariableTarget.kind === 'subject') {
+      return activeVariableTarget;
+    }
+    const matchedBlock = campaignBlocks.find(
+      (b) =>
+        b.id === activeVariableTarget.blockId &&
+        (b.type === 'text' || b.type === 'callout' || b.type === 'cta')
+    );
+    if (matchedBlock) return activeVariableTarget;
+    const fallbackBlock = campaignBlocks.find(
+      (b) => b.type === 'text' || b.type === 'callout' || b.type === 'cta'
+    );
+    if (fallbackBlock) {
+      return {
+        kind: 'block' as const,
+        blockId: fallbackBlock.id,
+        field: (fallbackBlock.type === 'cta' ? 'ctaLabel' : 'content') as
+          | 'heading'
+          | 'content'
+          | 'ctaLabel',
+      };
+    }
+    return { kind: 'subject' as const };
+  }, [activeVariableTarget, campaignBlocks]);
+
+  const activeVariableTargetDescription = useMemo(() => {
+    if (resolvedVariableTarget.kind === 'subject') {
+      return 'Asunto del correo';
+    }
+    const idx = campaignBlocks.findIndex((b) => b.id === resolvedVariableTarget.blockId);
+    const block = campaignBlocks[idx];
+    const blockTitle = block ? getCampaignBlockLabel(block.type) : 'Bloque de texto';
+    const fieldName =
+      resolvedVariableTarget.field === 'heading'
+        ? 'Título'
+        : resolvedVariableTarget.field === 'ctaLabel'
+          ? 'Texto del botón'
+          : 'Contenido';
+    return `Bloque ${idx + 1} (${blockTitle}) · ${fieldName}`;
+  }, [resolvedVariableTarget, campaignBlocks]);
+
+  const handleInsertCampaignVariable = (token: string) => {
+    if (resolvedVariableTarget.kind === 'subject') {
+      const input = campaignSubjectRef.current;
+      const start = input?.selectionStart ?? campaignSubject.length;
+      const end = input?.selectionEnd ?? campaignSubject.length;
+      const nextValue = `${campaignSubject.slice(0, start)}${token}${campaignSubject.slice(end)}`;
+      const nextCursor = start + token.length;
+      setCampaignSubject(nextValue);
+      window.requestAnimationFrame(() => {
+        input?.focus();
+        input?.setSelectionRange(nextCursor, nextCursor);
+      });
+      return;
+    }
+
+    const { blockId, field } = resolvedVariableTarget;
+    const targetBlock = campaignBlocks.find((b) => b.id === blockId);
+    if (!targetBlock) return;
+    const currentValue = (targetBlock[field] || '') as string;
+    const el = blockFieldRefs.current[`${blockId}:${field}`];
+    const start = el?.selectionStart ?? currentValue.length;
+    const end = el?.selectionEnd ?? currentValue.length;
+    const nextValue = `${currentValue.slice(0, start)}${token}${currentValue.slice(end)}`;
+    const nextCursor = start + token.length;
+    handleUpdateCampaignBlock(blockId, { [field]: nextValue });
+    window.requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(nextCursor, nextCursor);
+    });
+  };
+
+  const previewRecipient = matchedCampaignRecipients[0];
+  const previewRecipientEmailKey = (previewRecipient?.email || '').trim().toLowerCase();
+  const previewMatchedUser = previewRecipientEmailKey
+    ? registeredUserByEmail.get(previewRecipientEmailKey)
+    : undefined;
+  const previewMatchedStaff = previewRecipientEmailKey
+    ? staffAccountByEmail.get(previewRecipientEmailKey)
+    : undefined;
+
+  const hasCampaignPersonalizationVars =
+    CAMPAIGN_VARIABLE_DETECT_REGEX.test(campaignSubject) ||
+    campaignBlocks.some(
+      (b) =>
+        CAMPAIGN_VARIABLE_DETECT_REGEX.test(b.heading || '') ||
+        CAMPAIGN_VARIABLE_DETECT_REGEX.test(b.content || '') ||
+        CAMPAIGN_VARIABLE_DETECT_REGEX.test(b.ctaLabel || '')
+    );
+
+  const previewResolvedSubject = useMemo(
+    () =>
+      resolveCampaignVariables(
+        campaignSubject.trim() || 'Asunto del correo',
+        previewRecipient,
+        previewMatchedUser,
+        previewMatchedStaff,
+        institutionFooter.name
+      ),
+    [
+      campaignSubject,
+      previewRecipient,
+      previewMatchedUser,
+      previewMatchedStaff,
+      institutionFooter.name,
+    ]
+  );
+
+  const previewResolvedBlocks = useMemo(
+    () =>
+      campaignBlocks.map((block) => ({
+        ...block,
+        heading: block.heading
+          ? resolveCampaignVariables(
+              block.heading,
+              previewRecipient,
+              previewMatchedUser,
+              previewMatchedStaff,
+              institutionFooter.name
+            )
+          : undefined,
+        content: block.content
+          ? resolveCampaignVariables(
+              block.content,
+              previewRecipient,
+              previewMatchedUser,
+              previewMatchedStaff,
+              institutionFooter.name
+            )
+          : undefined,
+        ctaLabel: block.ctaLabel
+          ? resolveCampaignVariables(
+              block.ctaLabel,
+              previewRecipient,
+              previewMatchedUser,
+              previewMatchedStaff,
+              institutionFooter.name
+            )
+          : undefined,
+      })),
+    [
+      campaignBlocks,
+      previewRecipient,
+      previewMatchedUser,
+      previewMatchedStaff,
+      institutionFooter.name,
+    ]
+  );
 
   const gmailComposeUrl = useMemo(() => {
     const bccList = matchedCampaignRecipients.map((r) => r.email).join(',');
+    const resolvedSubject = resolveCampaignVariables(
+      campaignSubject.trim() || 'Blog Histórico AHEZ',
+      previewRecipient,
+      previewMatchedUser,
+      previewMatchedStaff,
+      institutionFooter.name
+    );
     const articlesDigest = selectedArticlesForEmail
       .map((art) => `• ${art.title} (${art.edition}) — ${art.summary}`)
       .join('\n\n');
+
+    const blockBodyParts: string[] = [];
+    let articlesIncluded = false;
+    for (const block of previewResolvedBlocks) {
+      if (block.type === 'articles') {
+        if (!articlesIncluded && articlesDigest) {
+          blockBodyParts.push(`ARTÍCULOS DEL BLOG:\n\n${articlesDigest}`);
+        }
+        articlesIncluded = true;
+      } else if (block.type === 'divider') {
+        blockBodyParts.push('----------------------------------------');
+      } else if (block.type === 'cta') {
+        if (block.ctaLabel?.trim() && block.ctaUrl?.trim()) {
+          blockBodyParts.push(`${block.ctaLabel.trim()}: ${block.ctaUrl.trim()}`);
+        }
+      } else if (block.type === 'text' || block.type === 'callout') {
+        const textChunk = [block.heading?.trim(), block.content?.trim()]
+          .filter(Boolean)
+          .join('\n');
+        if (textChunk) blockBodyParts.push(textChunk);
+      }
+    }
+    if (!articlesIncluded && articlesDigest) {
+      blockBodyParts.push(`ARTÍCULOS DEL BLOG:\n\n${articlesDigest}`);
+    }
+
     const bodyParts = [
-      campaignIntro.trim(),
-      articlesDigest ? `ARTÍCULOS DEL BOLETÍN:\n\n${articlesDigest}` : '',
+      ...blockBodyParts,
       ctaLabel.trim() ? `${ctaLabel.trim()}: ${previewShareUrl}` : previewShareUrl,
       `— ${institutionFooter.name}`,
     ]
@@ -1059,13 +1718,14 @@ export function AdminBlogTab({
       .join('\n\n');
     return `https://mail.google.com/mail/?view=cm&fs=1&bcc=${encodeURIComponent(
       bccList
-    )}&su=${encodeURIComponent(
-      campaignSubject.trim() || 'Boletín Histórico AHEZ'
-    )}&body=${encodeURIComponent(bodyParts)}`;
+    )}&su=${encodeURIComponent(resolvedSubject)}&body=${encodeURIComponent(bodyParts)}`;
   }, [
     matchedCampaignRecipients,
+    previewRecipient,
+    previewMatchedUser,
+    previewMatchedStaff,
+    previewResolvedBlocks,
     selectedArticlesForEmail,
-    campaignIntro,
     campaignSubject,
     ctaLabel,
     previewShareUrl,
@@ -1176,9 +1836,9 @@ export function AdminBlogTab({
 
   const articlePreviewUrl = useMemo(() => {
     if (typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}/#boletin`;
+      return `${window.location.origin}/#blog`;
     }
-    return 'https://acervohistoricozulia.gob.ve/#boletin';
+    return 'https://acervohistoricozulia.gob.ve/#blog';
   }, []);
 
   if (editingDraft) {
@@ -1190,12 +1850,12 @@ export function AdminBlogTab({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#B48A3E]">
-              Editor Científico del Boletín
+              Editor Científico del Blog
             </p>
             <h2 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
               {editingDraft.id
                 ? 'Editar artículo institucional'
-                : 'Redactar nuevo artículo del Boletín'}
+                : 'Redactar nuevo artículo del Blog'}
             </h2>
           </div>
 
@@ -1463,7 +2123,7 @@ export function AdminBlogTab({
               }
               className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
             />
-            <span>Marcar como artículo destacado en la portada del Boletín</span>
+            <span>Marcar como artículo destacado en la portada del Blog</span>
           </label>
         </div>
 
@@ -1885,7 +2545,7 @@ export function AdminBlogTab({
                 {/* Institutional Header Banner */}
                 <div className="bg-[#0F2C59] px-5 py-4 text-white">
                   <p className="text-[10px] uppercase tracking-[0.18em] text-[#E6C98F]">
-                    Boletín Histórico Institucional
+                    Blog Histórico Institucional
                   </p>
                   <p className="mt-1 font-serif text-base font-semibold">
                     {institutionFooter.name}
@@ -1900,7 +2560,7 @@ export function AdminBlogTab({
                 <div className="p-5 bg-[#F9F9F7] space-y-4 max-h-[72vh] overflow-y-auto">
                   <div className="space-y-1.5">
                     <p className="font-serif text-lg font-semibold text-[#1A1A1A] leading-snug text-balance">
-                      {editingDraft.title.trim() || 'Título del artículo del Boletín'}
+                      {editingDraft.title.trim() || 'Título del artículo del Blog'}
                     </p>
                     {editingDraft.subtitle.trim() && (
                       <p className="text-xs font-medium text-[#0F2C59] leading-relaxed">
@@ -2027,7 +2687,7 @@ export function AdminBlogTab({
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation bar inside Blog / Boletín */}
+      {/* Sub-navigation bar inside Blog */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 inline-flex flex-wrap gap-1">
           <button
@@ -2040,7 +2700,7 @@ export function AdminBlogTab({
             }`}
           >
             <Newspaper className="w-4 h-4" aria-hidden="true" />
-            <span>Artículos del Boletín</span>
+            <span>Artículos del Blog</span>
             <span
               className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
                 section === 'articles' ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#0F2C59]'
@@ -2098,7 +2758,7 @@ export function AdminBlogTab({
         </div>
 
         <p className="text-xs text-[#4A5568]">
-          Sincronizado con hojas <span className="font-mono font-medium text-[#0F2C59]">Boletin</span>,{' '}
+          Sincronizado con hojas <span className="font-mono font-medium text-[#0F2C59]">Blog</span>,{' '}
           <span className="font-mono font-medium text-[#0F2C59]">Suscriptores</span> y{' '}
           <span className="font-mono font-medium text-[#0F2C59]">Campanas</span> en Google Sheets
         </p>
@@ -2118,7 +2778,7 @@ export function AdminBlogTab({
                   type="search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Buscar artículo del Boletín, autor o etiqueta..."
+                  placeholder="Buscar artículo del Blog, autor o etiqueta..."
                   className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
               </div>
@@ -2152,7 +2812,7 @@ export function AdminBlogTab({
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
-                <span>Nuevo artículo del Boletín</span>
+                <span>Nuevo artículo del Blog</span>
               </button>
             )}
           </div>
@@ -2246,7 +2906,7 @@ export function AdminBlogTab({
                                 title={
                                   post.status === 'Publicado'
                                     ? 'Mover a borrador'
-                                    : 'Publicar en el Boletín'
+                                    : 'Publicar en el Blog'
                                 }
                                 onClick={() =>
                                   void onUpdatePost(post.id, {
@@ -2551,6 +3211,11 @@ export function AdminBlogTab({
                                   {matchedUser.profile} ·{' '}
                                   <span className="font-mono">{matchedUser.cedula}</span>
                                 </p>
+                                {matchedUser.emailConsent === false && (
+                                  <p className="text-[10px] font-medium text-[#991B1B]">
+                                    No autoriza envíos por email
+                                  </p>
+                                )}
                               </div>
                             ) : (
                               <div className="space-y-0.5">
@@ -2564,15 +3229,23 @@ export function AdminBlogTab({
                             )}
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
-                            <span
-                              className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${
-                                sub.status === 'Activo'
-                                  ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
-                                  : 'text-[#4A5568] bg-[#F1F5F9] border-[#CBD5E1]'
-                              }`}
-                            >
-                              {sub.status}
-                            </span>
+                            <div className="space-y-0.5">
+                              <span
+                                className={`inline-block px-2.5 py-0.5 text-xs font-medium border rounded ${
+                                  sub.status === 'Activo'
+                                    ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                    : 'text-[#991B1B] bg-[#FEF2F2] border-[#FECACA]'
+                                }`}
+                              >
+                                {sub.status}
+                              </span>
+                              {sub.status === 'Dado de baja' && sub.unsubscribedAt && (
+                                <p className="text-[10px] font-mono text-[#4A5568]">
+                                  Baja:{' '}
+                                  {new Date(sub.unsubscribedAt).toLocaleDateString('es-VE')}
+                                </p>
+                              )}
+                            </div>
                           </td>
                           <td className="py-3 px-4 text-xs font-mono text-[#4A5568] whitespace-nowrap">
                             {sub.lastSentAt
@@ -2626,7 +3299,7 @@ export function AdminBlogTab({
           {mailTransport?.configured ? (
             <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#166534]">
               <p>
-                <strong>Envío directo desde Gmail activo ({mailTransport.senderEmail}):</strong> los boletines se enviarán directamente desde su correo sin depender de Google Apps Script.
+                <strong>Envío directo desde Gmail activo ({mailTransport.senderEmail}):</strong> las campañas del Blog se enviarán directamente desde su correo sin depender de Google Apps Script.
               </p>
               {onTestEmailDelivery && (
                 <button
@@ -2662,6 +3335,86 @@ export function AdminBlogTab({
             </div>
           )}
 
+          {/* Birthday Alerts Panel in Email Marketing */}
+          {(todayBirthdayContacts.length > 0 || upcomingBirthdayContacts.length > 0) && (
+            <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Cake className="w-5 h-5 text-[#B48A3E] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#92400E]">
+                      Recordatorio de Cumpleaños y Felicitaciones
+                    </p>
+                    <p className="mt-0.5 text-xs sm:text-sm text-[#1A1A1A]">
+                      {todayBirthdayContacts.length > 0
+                        ? `Hoy celebran su cumpleaños ${todayBirthdayContacts.length} persona(s) registrada(s). Cargue la plantilla personalizada con un clic para enviar su felicitación.`
+                        : `Próximos cumpleaños en los siguientes 30 días (${upcomingBirthdayContacts.length} registrado(s)).`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateBirthdayCampaign()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Cake className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                  <span>
+                    {todayBirthdayContacts.length > 0
+                      ? `Cargar plantilla para hoy (${todayBirthdayContacts.length})`
+                      : 'Cargar plantilla de Cumpleaños'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {todayBirthdayContacts.map((c) => (
+                  <div
+                    key={c.id}
+                    className="bg-white border border-[#FDE68A] rounded-md px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#1A1A1A] truncate">
+                        {c.fullName}
+                      </p>
+                      <p className="text-[11px] text-[#4A5568] truncate">
+                        <span className="font-semibold text-[#92400E]">Hoy</span> · {c.kind} · {c.email}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateBirthdayCampaign(c.id)}
+                      className="px-2.5 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded shrink-0 cursor-pointer"
+                    >
+                      Felicitar
+                    </button>
+                  </div>
+                ))}
+                {upcomingBirthdayContacts.slice(0, 6).map((c) => (
+                  <div
+                    key={c.id}
+                    className="bg-white/80 border border-[#E2E8F0] rounded-md px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-[#1A1A1A] truncate">
+                        {c.fullName}
+                      </p>
+                      <p className="text-[11px] text-[#4A5568] truncate">
+                        En {c.daysUntil} día(s) ({formatBirthdayDayMonth(c.birthDate)}) · {c.kind}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateBirthdayCampaign(c.id)}
+                      className="px-2.5 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded shrink-0 cursor-pointer"
+                    >
+                      Preparar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Audience Segmentation Overview & One-Click Segmented Campaign Generator */}
           <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
@@ -2670,10 +3423,20 @@ export function AdminBlogTab({
                   Generador de Campañas Segmentadas por Interés
                 </p>
                 <h2 className="mt-0.5 font-serif text-lg font-semibold text-[#1A1A1A]">
-                  Audiencia activa por área de interés del Boletín
+                  Audiencia activa por área de interés del Blog
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleGenerateBirthdayCampaign()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#FFFBEB] border border-[#FDE68A] hover:border-[#B48A3E] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Cake className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                  <span>
+                    Plantilla de Cumpleaños ({todayBirthdayContacts.length} hoy)
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={handleGenerateUnregisteredInviteCampaign}
@@ -2699,9 +3462,9 @@ export function AdminBlogTab({
               {NEWSLETTER_INTEREST_AREAS.map((area) => {
                 const directCount = interestCounts[area] ?? 0;
                 const fullCount =
-                  interestCounts['Boletín completo (artículos, noticias y eventos)'] ?? 0;
+                  interestCounts['Blog completo (artículos, noticias y eventos)'] ?? 0;
                 const reachCount =
-                  area === 'Boletín completo (artículos, noticias y eventos)'
+                  area === 'Blog completo (artículos, noticias y eventos)'
                     ? directCount
                     : includeFullBulletin
                       ? directCount + fullCount
@@ -2728,9 +3491,9 @@ export function AdminBlogTab({
                         </span>
                       </div>
                       <p className="mt-1.5 text-[11px] text-[#4A5568] tabular-nums">
-                        {area === 'Boletín completo (artículos, noticias y eventos)'
+                        {area === 'Blog completo (artículos, noticias y eventos)'
                           ? 'Reciben todas las entregas temáticas'
-                          : `Alcance total con Boletín completo: ${reachCount} suscriptor(es)`}
+                          : `Alcance total con Blog completo: ${reachCount} suscriptor(es)`}
                       </p>
                     </div>
 
@@ -2831,6 +3594,18 @@ export function AdminBlogTab({
                     >
                       Manual ({manualRecipientIds.length})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setSegmentationMode('birthday')}
+                      className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        segmentationMode === 'birthday'
+                          ? 'bg-[#0F2C59] text-white'
+                          : 'text-[#4A5568] hover:text-[#1A1A1A]'
+                      }`}
+                    >
+                      <Cake className="w-3 h-3" aria-hidden="true" />
+                      <span>Cumpleaños ({todayBirthdayContacts.length})</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2897,9 +3672,9 @@ export function AdminBlogTab({
                         className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0F2C59]"
                       />
                       <span>
-                        Incluir también a suscriptores de «Boletín completo» (+
+                        Incluir también a suscriptores de «Blog completo» (+
                         <span className="font-mono tabular-nums font-medium">
-                          {interestCounts['Boletín completo (artículos, noticias y eventos)'] ?? 0}
+                          {interestCounts['Blog completo (artículos, noticias y eventos)'] ?? 0}
                         </span>
                         )
                       </span>
@@ -2948,12 +3723,124 @@ export function AdminBlogTab({
                   </div>
                 )}
 
+                {segmentationMode === 'birthday' && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="p-3 bg-white border border-[#E2E8F0] rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                      <p className="text-[#4A5568] leading-relaxed">
+                        Destinatarios con fecha de cumpleaños (Usuarios y Personal Institucional): use{' '}
+                        <code className="font-mono text-[#0F2C59]">{'{{nombre}}'}</code> en el asunto o mensaje para personalizar automáticamente cada correo.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {todayBirthdayContacts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedBirthdayIds(
+                                todayBirthdayContacts.map((c) => c.id)
+                              )
+                            }
+                            className="px-2.5 py-1 text-[11px] font-medium text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded cursor-pointer"
+                          >
+                            Solo hoy ({todayBirthdayContacts.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateBirthdayCampaign()}
+                          className="px-2.5 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded cursor-pointer"
+                        >
+                          Cargar plantilla
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-48 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-white">
+                      {birthdayContacts.length === 0 ? (
+                        <p className="p-3 text-xs text-[#4A5568]">
+                          No hay usuarios ni personal institucional con fecha de cumpleaños registrada todavía. Asígnela en{' '}
+                          <span className="font-medium text-[#1A1A1A]">
+                            Configuración General → Usuarios y Permisos
+                          </span>
+                          .
+                        </p>
+                      ) : (
+                        birthdayContacts.map((c) => {
+                          const checked =
+                            c.emailAllowed &&
+                            (selectedBirthdayIds.length > 0
+                              ? selectedBirthdayIds.includes(c.id)
+                              : c.isToday);
+                          return (
+                            <label
+                              key={c.id}
+                              className={`flex items-center justify-between gap-3 p-2.5 text-xs ${
+                                c.emailAllowed
+                                  ? 'cursor-pointer hover:bg-[#F9F9F7]'
+                                  : 'opacity-60 bg-[#F9F9F7] cursor-not-allowed'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  disabled={!c.emailAllowed}
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedBirthdayIds((prev) => {
+                                      const base =
+                                        prev.length > 0
+                                          ? prev
+                                          : todayBirthdayContacts.map((t) => t.id);
+                                      return base.includes(c.id)
+                                        ? base.filter((id) => id !== c.id)
+                                        : [...base, c.id];
+                                    })
+                                  }
+                                  className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0F2C59]"
+                                />
+                                <span className="font-medium text-[#1A1A1A] truncate">
+                                  {c.fullName}
+                                </span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#4A5568] border border-[#CBD5E1] shrink-0">
+                                  {c.kind}
+                                </span>
+                                {!c.emailAllowed && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] shrink-0">
+                                    Dado de baja / No autoriza
+                                  </span>
+                                )}
+                              </span>
+                              <span className="flex items-center gap-2 shrink-0">
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.5 rounded border font-medium ${
+                                    c.isToday
+                                      ? 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
+                                      : 'text-[#4A5568] bg-[#F9F9F7] border-[#E2E8F0]'
+                                  }`}
+                                >
+                                  {c.isToday
+                                    ? 'Hoy'
+                                    : `${formatBirthdayDayMonth(c.birthDate)} (${c.daysUntil}d)`}
+                                </span>
+                                <span className="font-mono text-[11px] text-[#4A5568] hidden sm:inline">
+                                  {c.email}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Matched Recipients Summary & Toggle */}
                 <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-xs">
                   {matchedCampaignRecipients.length === 0 ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 w-full">
                       <span className="text-[#92400E]">
-                        No hay suscriptores activos en este segmento todavía.
+                        {segmentationMode === 'birthday'
+                          ? 'No hay cumpleañeros seleccionados ni cumpleaños registrados para hoy.'
+                          : 'No hay suscriptores activos en este segmento todavía.'}
                       </span>
                       <button
                         type="button"
@@ -2987,6 +3874,10 @@ export function AdminBlogTab({
                 {showRecipientsList && matchedCampaignRecipients.length > 0 && (
                   <div className="max-h-36 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded bg-white text-[11px]">
                     {matchedCampaignRecipients.map((r) => {
+                      const birthdayMeta =
+                        segmentationMode === 'birthday'
+                          ? birthdayContactById.get(r.id)
+                          : undefined;
                       const isReg = registeredUserByEmail.has(
                         (r.email || '').trim().toLowerCase()
                       );
@@ -3000,18 +3891,39 @@ export function AdminBlogTab({
                             <span className="font-normal text-[#64748B]">({r.email})</span>
                           </span>
                           <span className="flex items-center gap-2 shrink-0">
-                            <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded border ${
-                                isReg
-                                  ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
-                                  : 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
-                              }`}
-                            >
-                              {isReg ? 'Registrado' : 'No registrado'}
-                            </span>
-                            <span className="text-[#4A5568] truncate max-w-[150px] hidden sm:inline">
-                              {r.interestArea}
-                            </span>
+                            {birthdayMeta ? (
+                              <>
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                                    birthdayMeta.isToday
+                                      ? 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
+                                      : 'text-[#4A5568] bg-[#F9F9F7] border-[#E2E8F0]'
+                                  }`}
+                                >
+                                  {birthdayMeta.isToday
+                                    ? 'Hoy'
+                                    : formatBirthdayDayMonth(birthdayMeta.birthDate)}
+                                </span>
+                                <span className="text-[#4A5568] hidden sm:inline">
+                                  {birthdayMeta.kind}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                                    isReg
+                                      ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                      : 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
+                                  }`}
+                                >
+                                  {isReg ? 'Registrado' : 'No registrado'}
+                                </span>
+                                <span className="text-[#4A5568] truncate max-w-[150px] hidden sm:inline">
+                                  {r.interestArea}
+                                </span>
+                              </>
+                            )}
                           </span>
                         </div>
                       );
@@ -3046,97 +3958,417 @@ export function AdminBlogTab({
                     Asunto del correo electrónico *
                   </label>
                   <input
+                    ref={campaignSubjectRef}
                     id="campaign-subject"
                     type="text"
                     required
                     value={campaignSubject}
+                    onFocus={() => setActiveVariableTarget({ kind: 'subject' })}
                     onChange={(e) => setCampaignSubject(e.target.value)}
-                    placeholder="Ej. Boletín Histórico Vol. VII — Nuevos hallazgos"
+                    placeholder="Ej. Blog Histórico Vol. VII — Nuevos hallazgos para [nombre]"
                     className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                   />
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="campaign-intro"
-                  className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
-                >
-                  Mensaje editorial / Cuerpo de la campaña
-                </label>
-                <textarea
-                  id="campaign-intro"
-                  rows={3}
-                  value={campaignIntro}
-                  onChange={(e) => setCampaignIntro(e.target.value)}
-                  placeholder="Redacte el mensaje de apertura o convocatoria para este segmento..."
-                  className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
-                />
+              {/* Campos variables para cualquier bloque de texto o asunto */}
+              <div className="p-3 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[#1A1A1A]">
+                    Campos variables · Insertando en:{' '}
+                    <span className="font-semibold text-[#0F2C59]">
+                      {activeVariableTargetDescription}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (resolvedVariableTarget.kind === 'subject') {
+                        const firstTextBlock = campaignBlocks.find(
+                          (b) => b.type === 'text' || b.type === 'callout'
+                        );
+                        if (firstTextBlock) {
+                          setActiveVariableTarget({
+                            kind: 'block',
+                            blockId: firstTextBlock.id,
+                            field: 'content',
+                          });
+                        }
+                      } else {
+                        setActiveVariableTarget({ kind: 'subject' });
+                      }
+                    }}
+                    className="text-[11px] font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                  >
+                    {resolvedVariableTarget.kind === 'subject'
+                      ? 'Cambiar al bloque de texto'
+                      : 'Insertar en Asunto'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CAMPAIGN_VARIABLES.map((item) => (
+                    <button
+                      key={item.token}
+                      type="button"
+                      title={`${item.label}: ${item.description}`}
+                      onClick={() => handleInsertCampaignVariable(item.token)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono font-medium text-[#0F2C59] bg-white border border-[#CBD5E1] hover:border-[#B48A3E] hover:bg-[#FDFBF7] rounded transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>{item.token}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-[#4A5568]">
+                  Coloque el cursor en el asunto o en cualquier bloque de texto y haga clic en una etiqueta para insertarla.
+                </p>
               </div>
 
-              <div className="space-y-2.5">
+              {/* Bloques modulares arrastrables y reordenables */}
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#1A1A1A]">
-                    Artículos del Boletín incluidos ({selectedArticleIds.length})
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                    Bloques y estructura del correo ({campaignBlocks.length})
                   </span>
-                  <div className="flex items-center gap-3 text-[11px]">
+                  <span className="text-[11px] text-[#4A5568]">
+                    Arrastre desde el ícono ⋮⋮ o use las flechas para mover bloques arriba o abajo
+                  </span>
+                </div>
+
+                {campaignBlocks.map((block, idx) => {
+                  const isDragOver =
+                    dragOverBlockId === block.id && draggingBlockId !== block.id;
+                  const isDragging = draggingBlockId === block.id;
+                  const blockLabel = getCampaignBlockLabel(block.type);
+
+                  return (
+                    <div
+                      key={block.id}
+                      draggable={dragReadyBlockId === block.id}
+                      onDragStart={(e) => {
+                        setDraggingBlockId(block.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', block.id);
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (draggingBlockId && draggingBlockId !== block.id) {
+                          setDragOverBlockId(block.id);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverBlockId === block.id) {
+                          setDragOverBlockId(null);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropCampaignBlock(block.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingBlockId(null);
+                        setDragOverBlockId(null);
+                        setDragReadyBlockId(null);
+                      }}
+                      className={`border rounded-lg bg-white transition-all ${
+                        isDragOver
+                          ? 'border-[#B48A3E] ring-2 ring-[#B48A3E]/30 bg-[#FDFBF7]'
+                          : 'border-[#E2E8F0]'
+                      } ${isDragging ? 'opacity-60' : ''}`}
+                    >
+                      {/* Cabecera del bloque con drag handle y acciones */}
+                      <div className="px-3.5 py-2 bg-[#F9F9F7] border-b border-[#E2E8F0] rounded-t-lg flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            title="Arrastrar hacia arriba o abajo para reordenar"
+                            onMouseDown={() => setDragReadyBlockId(block.id)}
+                            onMouseUp={() => setDragReadyBlockId(null)}
+                            className="p-1 text-[#4A5568] hover:text-[#0F2C59] cursor-grab active:cursor-grabbing rounded"
+                          >
+                            <GripVertical className="w-4 h-4" aria-hidden="true" />
+                          </span>
+                          <span className="text-[11px] font-mono font-semibold text-[#0F2C59]">
+                            #{idx + 1}
+                          </span>
+                          <span className="text-xs font-medium text-[#1A1A1A] truncate">
+                            {block.type === 'text' && idx === 0
+                              ? 'Mensaje editorial / Cuerpo de la campaña'
+                              : block.type === 'articles'
+                                ? `${blockLabel} (${selectedArticleIds.length})`
+                                : blockLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveCampaignBlock(idx, -1)}
+                            title="Mover bloque arriba"
+                            className="p-1 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-35 rounded hover:bg-white cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === campaignBlocks.length - 1}
+                            onClick={() => handleMoveCampaignBlock(idx, 1)}
+                            title="Mover bloque abajo"
+                            className="p-1 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-35 rounded hover:bg-white cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          {campaignBlocks.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCampaignBlock(block.id)}
+                              title="Eliminar este bloque"
+                              className="p-1 text-[#991B1B] hover:bg-[#FEF2F2] rounded cursor-pointer ml-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Contenido específico del tipo de bloque */}
+                      <div className="p-3.5 space-y-2.5">
+                        {(block.type === 'text' || block.type === 'callout') && (
+                          <>
+                            <input
+                              ref={(el) => {
+                                blockFieldRefs.current[`${block.id}:heading`] = el;
+                              }}
+                              type="text"
+                              value={block.heading || ''}
+                              onFocus={() =>
+                                setActiveVariableTarget({
+                                  kind: 'block',
+                                  blockId: block.id,
+                                  field: 'heading',
+                                })
+                              }
+                              onChange={(e) =>
+                                handleUpdateCampaignBlock(block.id, {
+                                  heading: e.target.value,
+                                })
+                              }
+                              placeholder={
+                                block.type === 'callout'
+                                  ? 'Título del recuadro destacado (opcional)'
+                                  : 'Subtítulo de esta sección (opcional)'
+                              }
+                              className="w-full px-3 py-1.5 text-xs font-medium bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                            />
+                            <textarea
+                              ref={(el) => {
+                                blockFieldRefs.current[`${block.id}:content`] = el;
+                              }}
+                              rows={block.type === 'text' && idx === 0 ? 4 : 3}
+                              value={block.content || ''}
+                              onFocus={() =>
+                                setActiveVariableTarget({
+                                  kind: 'block',
+                                  blockId: block.id,
+                                  field: 'content',
+                                })
+                              }
+                              onChange={(e) =>
+                                handleUpdateCampaignBlock(block.id, {
+                                  content: e.target.value,
+                                })
+                              }
+                              placeholder={
+                                block.type === 'callout'
+                                  ? 'Redacte un aviso, horario, convocatoria o mensaje destacado (admite [nombre], [perfil], etc.)...'
+                                  : 'Redacte el texto de este bloque (admite [nombre], [apellido], [interes], etc.)...'
+                              }
+                              className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                            />
+                          </>
+                        )}
+
+                        {block.type === 'articles' && (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="text-[#4A5568]">
+                                Seleccione los artículos que aparecerán en esta posición del correo:
+                              </span>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedArticleIds(publishedPosts.map((p) => p.id))
+                                  }
+                                  className="font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                                >
+                                  Incluir publicados ({publishedPosts.length})
+                                </button>
+                                {selectedArticleIds.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedArticleIds([])}
+                                    className="text-[#4A5568] hover:underline cursor-pointer"
+                                  >
+                                    Limpiar selección
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="max-h-52 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7]">
+                              {blogPosts.map((post) => {
+                                const checked = selectedArticleIds.includes(post.id);
+                                return (
+                                  <label
+                                    key={post.id}
+                                    className="flex items-start gap-3 p-3 cursor-pointer hover:bg-white transition-colors"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => handleToggleArticleSelection(post.id)}
+                                      className="mt-1 h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="font-mono text-[11px] text-[#0F2C59]">
+                                          {post.edition} · {post.type}
+                                        </span>
+                                        <span
+                                          className={`text-[10px] px-2 py-0.5 rounded border ${getBlogStatusClasses(
+                                            post.status
+                                          )}`}
+                                        >
+                                          {post.status}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs sm:text-sm font-medium text-[#1A1A1A] mt-0.5">
+                                        {post.title}
+                                      </p>
+                                      <p className="text-[11px] text-[#4A5568]">
+                                        {post.author.name} · {post.doiOrFolio}
+                                      </p>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'cta' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                                Texto del botón
+                              </label>
+                              <input
+                                ref={(el) => {
+                                  blockFieldRefs.current[`${block.id}:ctaLabel`] = el;
+                                }}
+                                type="text"
+                                value={block.ctaLabel || ''}
+                                onFocus={() =>
+                                  setActiveVariableTarget({
+                                    kind: 'block',
+                                    blockId: block.id,
+                                    field: 'ctaLabel',
+                                  })
+                                }
+                                onChange={(e) =>
+                                  handleUpdateCampaignBlock(block.id, {
+                                    ctaLabel: e.target.value,
+                                  })
+                                }
+                                placeholder="Ej. Descargar programa o visitar enlace"
+                                className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                                Enlace URL (https://...)
+                              </label>
+                              <input
+                                type="url"
+                                value={block.ctaUrl || ''}
+                                onChange={(e) =>
+                                  handleUpdateCampaignBlock(block.id, {
+                                    ctaUrl: e.target.value,
+                                  })
+                                }
+                                placeholder="https://..."
+                                className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'divider' && (
+                          <div className="py-2 flex items-center gap-3 text-[11px] text-[#4A5568]">
+                            <span className="flex-1 border-t border-[#CBD5E1]" />
+                            <span className="inline-flex items-center gap-1 uppercase tracking-wider text-[10px]">
+                              <Minus className="w-3 h-3" aria-hidden="true" />
+                              Línea separadora
+                            </span>
+                            <span className="flex-1 border-t border-[#CBD5E1]" />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Barra para añadir nuevos bloques / secciones */}
+                <div className="p-3 bg-[#F9F9F7] border border-dashed border-[#CBD5E1] rounded-lg flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#0F2C59]">
+                    + Añadir bloque o sección al correo:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedArticleIds(publishedPosts.map((p) => p.id))
-                      }
-                      className="font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                      onClick={() => handleAddCampaignBlock('text')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer"
                     >
-                      Incluir publicados ({publishedPosts.length})
+                      <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Texto / Párrafo</span>
                     </button>
-                    {selectedArticleIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddCampaignBlock('callout')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Recuadro destacado</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddCampaignBlock('cta')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Botón de enlace</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddCampaignBlock('divider')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Separador</span>
+                    </button>
+                    {!campaignBlocks.some((b) => b.type === 'articles') && (
                       <button
                         type="button"
-                        onClick={() => setSelectedArticleIds([])}
-                        className="text-[#4A5568] hover:underline cursor-pointer"
+                        onClick={() => handleAddCampaignBlock('articles')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer"
                       >
-                        Limpiar selección
+                        <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                        <span>Artículos del Blog</span>
                       </button>
                     )}
                   </div>
-                </div>
-                <div className="max-h-52 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7]">
-                  {blogPosts.map((post) => {
-                    const checked = selectedArticleIds.includes(post.id);
-                    return (
-                      <label
-                        key={post.id}
-                        className="flex items-start gap-3 p-3 cursor-pointer hover:bg-white transition-colors"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => handleToggleArticleSelection(post.id)}
-                          className="mt-1 h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] text-[#0F2C59]">
-                              {post.edition} · {post.type}
-                            </span>
-                            <span
-                              className={`text-[10px] px-2 py-0.5 rounded border ${getBlogStatusClasses(
-                                post.status
-                              )}`}
-                            >
-                              {post.status}
-                            </span>
-                          </div>
-                          <p className="text-xs sm:text-sm font-medium text-[#1A1A1A] mt-0.5">
-                            {post.title}
-                          </p>
-                          <p className="text-[11px] text-[#4A5568]">
-                            {post.author.name} · {post.doiOrFolio}
-                          </p>
-                        </div>
-                      </label>
-                    );
-                  })}
                 </div>
               </div>
 
@@ -3146,7 +4378,7 @@ export function AdminBlogTab({
                     htmlFor="campaign-cta-label"
                     className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
                   >
-                    Texto de botón opcional en el correo
+                    Texto de botón opcional al final del correo
                   </label>
                   <input
                     id="campaign-cta-label"
@@ -3169,7 +4401,7 @@ export function AdminBlogTab({
                     type="url"
                     value={ctaUrl}
                     onChange={(e) => setCtaUrl(e.target.value)}
-                    placeholder="https://tu-sitio.vercel.app/#boletin"
+                    placeholder="https://tu-sitio.vercel.app/#blog"
                     className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                   />
                 </div>
@@ -3213,7 +4445,7 @@ export function AdminBlogTab({
                         savingDraft ||
                         sendingCampaign ||
                         !campaignSubject.trim() ||
-                        (selectedArticleIds.length === 0 && !campaignIntro.trim())
+                        !hasCampaignComposerContent(campaignBlocks, selectedArticleIds)
                       }
                       onClick={() => void handleSaveDraftClick()}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md transition-colors cursor-pointer"
@@ -3237,7 +4469,7 @@ export function AdminBlogTab({
                         savingDraft ||
                         matchedCampaignRecipients.length === 0 ||
                         !campaignSubject.trim() ||
-                        (selectedArticleIds.length === 0 && !campaignIntro.trim())
+                        !hasCampaignComposerContent(campaignBlocks, selectedArticleIds)
                       }
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded-md transition-colors cursor-pointer"
                     >
@@ -3245,7 +4477,9 @@ export function AdminBlogTab({
                       <span>
                         {sendingCampaign
                           ? 'Enviando correos...'
-                          : `Enviar automáticamente a ${matchedCampaignRecipients.length} suscriptor(es)`}
+                          : segmentationMode === 'birthday'
+                            ? `Enviar felicitación a ${matchedCampaignRecipients.length} destinatario(s)`
+                            : `Enviar automáticamente a ${matchedCampaignRecipients.length} suscriptor(es)`}
                       </span>
                     </button>
                   )}
@@ -3260,7 +4494,7 @@ export function AdminBlogTab({
                   Vista previa del correo
                 </p>
                 <span className="text-[11px] font-mono tabular-nums text-[#0F2C59]">
-                  {selectedArticlesForEmail.length} artículo(s)
+                  {campaignBlocks.length} bloque(s) · {selectedArticlesForEmail.length} art.
                 </span>
               </div>
 
@@ -3268,7 +4502,9 @@ export function AdminBlogTab({
                 <div className="bg-white border border-[#E2E8F0] rounded-md overflow-hidden shadow-xs">
                   <div className="bg-[#0F2C59] px-5 py-4 text-white">
                     <p className="text-[10px] uppercase tracking-[0.18em] text-[#E6C98F]">
-                      Boletín Histórico Institucional
+                      {segmentationMode === 'birthday'
+                        ? 'Celebración Institucional · Feliz Cumpleaños'
+                        : 'Blog Histórico Institucional'}
                     </p>
                     <p className="mt-1 font-serif text-base font-semibold">
                       {institutionFooter.name}
@@ -3282,42 +4518,103 @@ export function AdminBlogTab({
                   </div>
 
                   <div className="p-5 bg-[#F9F9F7] space-y-4">
-                    <p className="font-serif text-base font-semibold text-[#1A1A1A]">
-                      {campaignSubject || 'Asunto del boletín'}
-                    </p>
-                    {campaignIntro && (
-                      <p className="text-xs text-[#334155] leading-relaxed whitespace-pre-line">
-                        {campaignIntro}
+                    {hasCampaignPersonalizationVars && (
+                      <p className="text-[11px] text-[#0F2C59] bg-white border border-[#E2E8F0] rounded px-2.5 py-1.5">
+                        Vista previa personalizada con datos de ejemplo:{' '}
+                        <span className="font-semibold">
+                          {previewRecipient?.fullName || 'María Urdaneta'}
+                        </span>
                       </p>
                     )}
+                    <p className="font-serif text-base font-semibold text-[#1A1A1A]">
+                      {previewResolvedSubject}
+                    </p>
 
-                    <div className="space-y-3">
-                      {selectedArticlesForEmail.length === 0 ? (
-                        <p className="text-xs italic text-[#4A5568] bg-white border border-[#E2E8F0] rounded p-3">
-                          Campaña comunicacional sin artículos adjuntos (puede incluir artículos desde el panel izquierdo).
-                        </p>
-                      ) : (
-                        selectedArticlesForEmail.map((art) => (
-                          <div
-                            key={art.id}
-                            className="bg-white border border-[#E2E8F0] rounded p-3.5 space-y-1.5"
-                          >
-                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B48A3E]">
-                              {art.type} · {art.edition}
-                            </p>
-                            <p className="font-serif text-sm font-semibold text-[#0F2C59]">
-                              {art.title}
-                            </p>
-                            <p className="text-xs text-[#1A1A1A]/85 line-clamp-3 leading-relaxed">
-                              {art.summary}
-                            </p>
-                            <p className="text-[11px] text-[#4A5568]">
-                              {art.author.name} · <span className="font-mono">{art.doiOrFolio}</span>
-                            </p>
+                    {previewResolvedBlocks.map((block) => {
+                      if (block.type === 'articles') {
+                        return (
+                          <div key={block.id} className="space-y-3">
+                            {selectedArticlesForEmail.length === 0 ? (
+                              <p className="text-xs italic text-[#4A5568] bg-white border border-[#E2E8F0] rounded p-3">
+                                Bloque de artículos sin selecciones (puede incluir artículos o eliminar este bloque en el panel izquierdo).
+                              </p>
+                            ) : (
+                              selectedArticlesForEmail.map((art) => (
+                                <div
+                                  key={art.id}
+                                  className="bg-white border border-[#E2E8F0] rounded p-3.5 space-y-1.5"
+                                >
+                                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B48A3E]">
+                                    {art.type} · {art.edition}
+                                  </p>
+                                  <p className="font-serif text-sm font-semibold text-[#0F2C59]">
+                                    {art.title}
+                                  </p>
+                                  <p className="text-xs text-[#1A1A1A]/85 line-clamp-3 leading-relaxed">
+                                    {art.summary}
+                                  </p>
+                                  <p className="text-[11px] text-[#4A5568]">
+                                    {art.author.name} · <span className="font-mono">{art.doiOrFolio}</span>
+                                  </p>
+                                </div>
+                              ))
+                            )}
                           </div>
-                        ))
-                      )}
-                    </div>
+                        );
+                      }
+
+                      if (block.type === 'divider') {
+                        return <hr key={block.id} className="border-t border-[#CBD5E1]" />;
+                      }
+
+                      if (block.type === 'cta') {
+                        if (!block.ctaLabel?.trim() || !block.ctaUrl?.trim()) return null;
+                        return (
+                          <div key={block.id}>
+                            <span className="inline-block px-4 py-2 text-xs font-semibold text-white bg-[#0F2C59] rounded">
+                              {block.ctaLabel.trim()}
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      if (block.type === 'callout') {
+                        if (!block.heading && !block.content) return null;
+                        return (
+                          <div
+                            key={block.id}
+                            className="bg-white border border-[#E2E8F0] border-l-4 border-l-[#B48A3E] rounded p-3.5 space-y-1"
+                          >
+                            {block.heading && (
+                              <p className="font-serif text-sm font-semibold text-[#0F2C59]">
+                                {block.heading}
+                              </p>
+                            )}
+                            {block.content && (
+                              <p className="text-xs text-[#334155] leading-relaxed whitespace-pre-line">
+                                {block.content}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (!block.heading && !block.content) return null;
+                      return (
+                        <div key={block.id} className="space-y-1.5">
+                          {block.heading && (
+                            <p className="font-serif text-sm font-semibold text-[#0F2C59]">
+                              {block.heading}
+                            </p>
+                          )}
+                          {block.content && (
+                            <p className="text-xs text-[#334155] leading-relaxed whitespace-pre-line">
+                              {block.content}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
 
                     {ctaLabel.trim() && ctaUrl.trim() && (
                       <div className="pt-1">
@@ -3354,7 +4651,7 @@ export function AdminBlogTab({
                       </div>
 
                       <p className="text-[11px] text-[#4A5568] leading-snug">
-                        Comparta esta edición del Boletín en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
+                        Comparta esta edición del Blog en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
                       </p>
 
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -3446,8 +4743,18 @@ export function AdminBlogTab({
                         rel="noopener noreferrer"
                         className="text-[#E6C98F] hover:text-white underline"
                       >
-                        Consultar Boletín y Catálogo Digital
+                        Consultar Blog y Catálogo Digital
                       </a>
+                    </div>
+
+                    <div className="mt-2 p-2.5 bg-white/10 border border-white/20 rounded text-[10px] text-[#E2E8F0] space-y-1.5">
+                      <p className="leading-relaxed">
+                        Recibe este correo electrónico por estar registrado con autorización o suscrito a la lista de envíos del{' '}
+                        <strong className="text-white">{institutionFooter.name}</strong>. En cumplimiento de las buenas prácticas anti-spam, puede cancelar su suscripción automáticamente en cualquier momento:
+                      </p>
+                      <span className="inline-block px-2.5 py-1 bg-white text-[#0F2C59] font-semibold rounded">
+                        Darse de baja / Cancelar suscripción
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -3487,7 +4794,7 @@ export function AdminBlogTab({
                         colSpan={6}
                         className="py-8 px-5 text-center text-xs sm:text-sm text-[#4A5568]"
                       >
-                        Aún no se han creado campañas del Boletín. Seleccione un área de interés arriba o configure su primera campaña en el formulario.
+                        Aún no se han creado campañas del Blog. Seleccione un área de interés arriba o configure su primera campaña en el formulario.
                       </td>
                     </tr>
                   ) : (
@@ -3521,7 +4828,7 @@ export function AdminBlogTab({
                               cmp.targetInterests.length > 0 &&
                               cmp.includeFullBulletinSubscribers !== false && (
                                 <p className="text-[11px] text-[#64748B]">
-                                  + Boletín completo
+                                  + Blog completo
                                 </p>
                               )}
                           </td>

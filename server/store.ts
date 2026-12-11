@@ -615,22 +615,38 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
   }
   store.registeredUsers = migratedUsers;
 
-  store.roles = store.roles.map((r) => ({
-    ...r,
-    institutionScope:
-      r.id === 'role-superadmin'
-        ? 'all'
-        : r.institutionScope ?? (r.id === 'role-admin-general' ? 'all' : 'assigned'),
-    permissions: {
-      ...r.permissions,
-      inventory: r.permissions.inventory ?? {
-        view: true,
-        createEdit: r.id === 'role-admin-general' || r.id === 'role-archivologo-jefe' || r.id === 'role-bibliotecologo',
-        approveManage: r.id === 'role-admin-general' || r.id === 'role-archivologo-jefe',
-        exportDelete: r.id === 'role-admin-general' || r.id === 'role-auditor',
+  store.roles = store.roles.map((r) => {
+    const migratedId = r.id === 'role-editor-boletin' ? 'role-editor-blog' : r.id;
+    const migratedName =
+      r.name === 'Editor del Boletín' ? 'Editor del Blog' : r.name;
+    const migratedDescription =
+      r.description && r.description.includes('Boletín')
+        ? r.description.replace(/Boletín/g, 'Blog')
+        : r.description;
+    return {
+      ...r,
+      id: migratedId,
+      name: migratedName,
+      description: migratedDescription,
+      institutionScope:
+        migratedId === 'role-superadmin'
+          ? 'all'
+          : r.institutionScope ?? (migratedId === 'role-admin-general' ? 'all' : 'assigned'),
+      permissions: {
+        ...r.permissions,
+        inventory: r.permissions.inventory ?? {
+          view: true,
+          createEdit:
+            migratedId === 'role-admin-general' ||
+            migratedId === 'role-archivologo-jefe' ||
+            migratedId === 'role-bibliotecologo',
+          approveManage:
+            migratedId === 'role-admin-general' || migratedId === 'role-archivologo-jefe',
+          exportDelete: migratedId === 'role-admin-general' || migratedId === 'role-auditor',
+        },
       },
-    },
-  }));
+    };
+  });
 
   const existingSuperRole = store.roles.find((r) => r.id === 'role-superadmin');
   if (!existingSuperRole) {
@@ -666,11 +682,35 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
         : generateStaffCode(inst, migratedStaff, new Date().getFullYear(), customSiglas);
     migratedStaff.push({
       ...s,
+      roleId: s.roleId === 'role-editor-boletin' ? 'role-editor-blog' : s.roleId,
       staffCode,
       institution: inst,
     });
   }
   store.staffAccounts = migratedStaff;
+
+  store.newsletterSubscribers = (store.newsletterSubscribers ?? []).map((sub) => ({
+    ...sub,
+    interestArea:
+      (sub.interestArea as string) === 'Boletín completo (artículos, noticias y eventos)'
+        ? 'Blog completo (artículos, noticias y eventos)'
+        : sub.interestArea,
+    source:
+      (sub.source as string) === 'Artículo Boletín' ? 'Artículo Blog' : sub.source,
+  }));
+
+  store.newsletterCampaigns = (store.newsletterCampaigns ?? []).map((cmp) => ({
+    ...cmp,
+    segment:
+      (cmp.segment as string) === 'Boletín completo (artículos, noticias y eventos)'
+        ? 'Blog completo (artículos, noticias y eventos)'
+        : cmp.segment,
+    targetInterests: cmp.targetInterests?.map((area) =>
+      (area as string) === 'Boletín completo (artículos, noticias y eventos)'
+        ? 'Blog completo (artículos, noticias y eventos)'
+        : area
+    ),
+  }));
 
   const edgarIdx = store.staffAccounts.findIndex(
     (s) => s.id === 'stf-superadmin-edgar' || s.email.toLowerCase() === 'edgar@morales.com'
@@ -986,8 +1026,15 @@ export async function ensureStoreHydratedFromSheets(
         }
       }
 
-      if (Array.isArray(sheets.Boletin) && sheets.Boletin.length > 0) {
-        const parsedPosts = parseBlogSheetRows(sheets.Boletin, store.blogPosts);
+      const legacySheets = sheets as Record<string, Record<string, string>[] | undefined>;
+      const sheetBlogRows =
+        Array.isArray(sheets.Blog) && sheets.Blog.length > 0
+          ? sheets.Blog
+          : Array.isArray(legacySheets.Boletin)
+            ? legacySheets.Boletin
+            : [];
+      if (sheetBlogRows.length > 0) {
+        const parsedPosts = parseBlogSheetRows(sheetBlogRows, store.blogPosts);
         if (parsedPosts.length > 0) {
           if (force || isVercel) {
             store.blogPosts = parsedPosts;

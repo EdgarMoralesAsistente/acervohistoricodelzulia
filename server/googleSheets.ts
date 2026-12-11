@@ -18,6 +18,8 @@ import type {
   ArchiveStoreState,
   AvailabilityConfig,
   BlogArticleRecord,
+  EmailCampaignBlock,
+  EmailCampaignBlockType,
   InventoryRecord,
   NewsletterCampaignRecord,
   NewsletterInterestArea,
@@ -40,7 +42,7 @@ export type GoogleSheetTableName =
   | 'Inventario'
   | 'Prestamos'
   | 'Usuarios'
-  | 'Boletin'
+  | 'Blog'
   | 'Suscriptores'
   | 'Campanas'
   | 'Personal'
@@ -412,8 +414,11 @@ export const USERS_HEADERS: string[] = [
   'Parroquia',
   'Perfil',
   'Institucion',
+  'Fecha_Cumpleanos',
   'Fecha_Registro',
   'Contrasena',
+  'Autoriza_Emails',
+  'Fecha_Baja_Email',
 ];
 
 export function buildUsersSheet(
@@ -435,10 +440,15 @@ export function buildUsersSheet(
       Parroquia: sanitizeSheetCell(u.parish),
       Perfil: sanitizeSheetCell(u.profile),
       Institucion: sanitizeSheetCell(u.institution || DEFAULT_INSTITUTION),
+      Fecha_Cumpleanos: sanitizeSheetCell(u.birthDate || ''),
       Fecha_Registro: sanitizeSheetCell(u.createdAt),
       Contrasena: sanitizeSheetCell(
         formatPasswordForSheet(u.passwordSalt, u.passwordHash)
       ),
+      Autoriza_Emails: sanitizeSheetCell(
+        u.emailConsent === false ? 'No' : 'Sí'
+      ),
+      Fecha_Baja_Email: sanitizeSheetCell(u.emailUnsubscribedAt || ''),
     })),
     replaceAll,
   };
@@ -476,7 +486,7 @@ export function buildBlogSheet(
   replaceAll = false
 ): GoogleSheetSyncPayload {
   return {
-    sheetName: 'Boletin',
+    sheetName: 'Blog',
     keyField: 'ID_Articulo',
     headers: BLOG_HEADERS,
     rows: posts.map((post) => ({
@@ -521,6 +531,7 @@ export const STAFF_HEADERS: string[] = [
   'Institucion',
   'Rol',
   'Estado',
+  'Fecha_Cumpleanos',
   'Ultima_Actividad',
   'Contrasena',
 ];
@@ -545,6 +556,7 @@ export function buildStaffSheet(
       Institucion: sanitizeSheetCell(s.institution || DEFAULT_INSTITUTION),
       Rol: sanitizeSheetCell(roleNameMap.get(s.roleId) || s.roleId),
       Estado: sanitizeSheetCell(s.status),
+      Fecha_Cumpleanos: sanitizeSheetCell(s.birthDate || ''),
       Ultima_Actividad: sanitizeSheetCell(s.lastActiveAt),
       Contrasena: sanitizeSheetCell(
         formatPasswordForSheet(s.passwordSalt, s.passwordHash)
@@ -692,14 +704,14 @@ export function buildConfigSheet(
       ),
     ],
     [
-      'Lineas_Tematicas_Boletin',
+      'Lineas_Tematicas_Blog',
       (systemConfig.blogThematicLines && systemConfig.blogThematicLines.length > 0
         ? systemConfig.blogThematicLines
         : DEFAULT_BLOG_THEMATIC_LINES
       ).join(' | '),
     ],
     [
-      'Autores_Boletin',
+      'Autores_Blog',
       (systemConfig.blogAuthors && systemConfig.blogAuthors.length > 0
         ? systemConfig.blogAuthors
         : DEFAULT_BLOG_AUTHORS
@@ -738,6 +750,7 @@ export const SUBSCRIBERS_HEADERS: string[] = [
   'Estado',
   'Fecha_Suscripcion',
   'Ultimo_Envio',
+  'Fecha_Baja',
 ];
 
 export function buildSubscribersSheet(
@@ -758,6 +771,7 @@ export function buildSubscribersSheet(
       Estado: sanitizeSheetCell(s.status),
       Fecha_Suscripcion: sanitizeSheetCell(s.createdAt),
       Ultimo_Envio: sanitizeSheetCell(s.lastSentAt || ''),
+      Fecha_Baja: sanitizeSheetCell(s.unsubscribedAt || ''),
     })),
     replaceAll,
   };
@@ -772,7 +786,7 @@ export const CAMPAIGNS_HEADERS: string[] = [
   'IDs_Articulos',
   'Segmento',
   'Intereses_Objetivo',
-  'Incluye_Boletin_Completo',
+  'Incluye_Blog_Completo',
   'IDs_Destinatarios',
   'CTA_Texto',
   'CTA_URL',
@@ -783,6 +797,7 @@ export const CAMPAIGNS_HEADERS: string[] = [
   'Detalle_Entrega',
   'Enviado_Por',
   'Fecha_Envio',
+  'Bloques_JSON',
 ];
 
 export function buildCampaignsSheet(
@@ -802,7 +817,7 @@ export function buildCampaignsSheet(
       IDs_Articulos: sanitizeSheetCell(c.articleIds.join(', ')),
       Segmento: sanitizeSheetCell(c.segment),
       Intereses_Objetivo: sanitizeSheetCell((c.targetInterests || []).join(' | ')),
-      Incluye_Boletin_Completo:
+      Incluye_Blog_Completo:
         c.includeFullBulletinSubscribers === false ? 'No' : 'Sí',
       IDs_Destinatarios: sanitizeSheetCell((c.recipientIds || []).join(', ')),
       CTA_Texto: sanitizeSheetCell(c.ctaLabel || ''),
@@ -814,6 +829,10 @@ export function buildCampaignsSheet(
       Detalle_Entrega: sanitizeSheetCell(c.deliveryDetails),
       Enviado_Por: sanitizeSheetCell(c.sentBy),
       Fecha_Envio: sanitizeSheetCell(c.createdAt),
+      Bloques_JSON:
+        Array.isArray(c.blocks) && c.blocks.length > 0
+          ? sanitizeSheetCell(JSON.stringify(c.blocks))
+          : '',
     })),
     replaceAll,
   };
@@ -1051,7 +1070,13 @@ export async function sendNewsletterViaGoogleAppsScript(
     htmlBody: string;
     textBody: string;
     senderName: string;
-    recipients: Array<{ email: string; name: string }>;
+    recipients: Array<{
+      email: string;
+      name: string;
+      subject?: string;
+      htmlBody?: string;
+      textBody?: string;
+    }>;
   }
 ): Promise<AppsScriptResponseResult> {
   if (payload.recipients.length === 0) {
@@ -1251,6 +1276,30 @@ function getRowCell(
   return '';
 }
 
+function normalizeSheetBirthDate(raw: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1900 && year <= 2100) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
+    const month = Number(dmyMatch[2]);
+    const year = Number(dmyMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1900 && year <= 2100) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
 export function parseInventorySheetRows(
   rows: Array<Record<string, string>>,
   buildQrPayload: (record: InventoryRecord) => string,
@@ -1436,6 +1485,53 @@ export function parseUsersSheetRows(
       }
     );
 
+    const birthDate =
+      normalizeSheetBirthDate(
+        getRowCell(
+          row,
+          'Fecha_Cumpleanos',
+          'Fecha_Cumpleaños',
+          'Cumpleanos',
+          'Cumpleaños',
+          'Fecha_Nacimiento'
+        )
+      ) || existing?.birthDate;
+
+    const rawEmailConsent = getRowCell(
+      row,
+      'Autoriza_Emails',
+      'Autoriza_Email',
+      'Autoriza_Correo',
+      'Email_Consent'
+    ).toLowerCase();
+    const emailUnsubscribedAt =
+      getRowCell(row, 'Fecha_Baja_Email', 'Fecha_Baja') ||
+      existing?.emailUnsubscribedAt ||
+      '';
+    let emailConsent: boolean =
+      existing?.emailConsent !== undefined ? existing.emailConsent : true;
+    if (rawEmailConsent) {
+      if (
+        rawEmailConsent === 'no' ||
+        rawEmailConsent === 'false' ||
+        rawEmailConsent === '0' ||
+        rawEmailConsent === 'dado de baja' ||
+        rawEmailConsent === 'no autoriza'
+      ) {
+        emailConsent = false;
+      } else if (
+        rawEmailConsent === 'si' ||
+        rawEmailConsent === 'sí' ||
+        rawEmailConsent === 'true' ||
+        rawEmailConsent === '1' ||
+        rawEmailConsent === 'autorizado'
+      ) {
+        emailConsent = true;
+      }
+    } else if (emailUnsubscribedAt) {
+      emailConsent = false;
+    }
+
     users.push({
       id:
         id ||
@@ -1450,6 +1546,9 @@ export function parseUsersSheetRows(
       parish: getRowCell(row, 'Parroquia') || 'Bolívar',
       profile,
       institution: userInstitution,
+      ...(birthDate ? { birthDate } : {}),
+      emailConsent,
+      ...(emailUnsubscribedAt ? { emailUnsubscribedAt } : {}),
       passwordSalt: parsedPassword.passwordSalt,
       passwordHash: parsedPassword.passwordHash,
       createdAt: getRowCell(row, 'Fecha_Registro') || new Date().toISOString(),
@@ -1908,7 +2007,8 @@ export function parseSystemConfigFromConfigRows(
       };
     })(),
     blogThematicLines: (() => {
-      const raw = byKey.get('Lineas_Tematicas_Boletin');
+      const raw =
+        byKey.get('Lineas_Tematicas_Blog') ?? byKey.get('Lineas_Tematicas_Boletin');
       if (!raw) {
         return current.blogThematicLines && current.blogThematicLines.length > 0
           ? current.blogThematicLines
@@ -1925,7 +2025,7 @@ export function parseSystemConfigFromConfigRows(
           : [...DEFAULT_BLOG_THEMATIC_LINES];
     })(),
     blogAuthors: (() => {
-      const raw = byKey.get('Autores_Boletin');
+      const raw = byKey.get('Autores_Blog') ?? byKey.get('Autores_Boletin');
       if (!raw) {
         return current.blogAuthors && current.blogAuthors.length > 0
           ? current.blogAuthors
@@ -2004,8 +2104,10 @@ export function parseRolesSheetRows(
   const seen = new Set<string>();
 
   for (const row of rows) {
-    const id = getRowCell(row, 'ID_Rol');
-    const name = getRowCell(row, 'Nombre');
+    const rawId = getRowCell(row, 'ID_Rol');
+    const id = rawId === 'role-editor-boletin' ? 'role-editor-blog' : rawId;
+    const rawName = getRowCell(row, 'Nombre');
+    const name = rawName === 'Editor del Boletín' ? 'Editor del Blog' : rawName;
     if (!id || !name || seen.has(id)) continue;
     seen.add(id);
 
@@ -2034,10 +2136,16 @@ export function parseRolesSheetRows(
             : 'assigned'
           : existing?.institutionScope ?? (id === 'role-admin-general' ? 'all' : 'assigned');
 
+    const rawDesc = getRowCell(row, 'Descripcion');
+    const cleanDesc =
+      rawDesc && rawDesc.includes('Boletín')
+        ? rawDesc.replace(/Boletín/g, 'Blog')
+        : rawDesc;
+
     parsed.push({
       id,
       name,
-      description: getRowCell(row, 'Descripcion') || existing?.description || '',
+      description: cleanDesc || existing?.description || '',
       isSystemDefault:
         getRowCell(row, 'Es_Sistema').toLowerCase() === 'sí' ||
         Boolean(existing?.isSystemDefault),
@@ -2072,8 +2180,16 @@ export function parseStaffSheetRows(
 
     const existing = byId.get(id) ?? byEmail.get(email);
     const rolRaw = getRowCell(row, 'Rol');
+    const normalizedRolRaw =
+      rolRaw === 'role-editor-boletin'
+        ? 'role-editor-blog'
+        : rolRaw.toLowerCase() === 'editor del boletín'
+          ? 'Editor del Blog'
+          : rolRaw;
     const resolvedRoleId =
-      (validRoleIds.has(rolRaw) ? rolRaw : roleIdByName.get(rolRaw.toLowerCase())) ||
+      (validRoleIds.has(normalizedRolRaw)
+        ? normalizedRolRaw
+        : roleIdByName.get(normalizedRolRaw.toLowerCase())) ||
       existing?.roleId ||
       'role-archivologo-jefe';
 
@@ -2103,6 +2219,18 @@ export function parseStaffSheetRows(
       }
     );
 
+    const staffBirthDate =
+      normalizeSheetBirthDate(
+        getRowCell(
+          row,
+          'Fecha_Cumpleanos',
+          'Fecha_Cumpleaños',
+          'Cumpleanos',
+          'Cumpleaños',
+          'Fecha_Nacimiento'
+        )
+      ) || existing?.birthDate;
+
     next.push({
       id,
       staffCode,
@@ -2114,6 +2242,7 @@ export function parseStaffSheetRows(
       roleId: resolvedRoleId,
       status,
       isProtected: existing?.isProtected,
+      ...(staffBirthDate ? { birthDate: staffBirthDate } : {}),
       passwordSalt: parsedPassword.passwordSalt,
       passwordHash: parsedPassword.passwordHash,
       lastActiveAt:
@@ -2214,11 +2343,18 @@ export function parseAvailabilityFromConfigRows(
 }
 
 const ALLOWED_NEWSLETTER_INTERESTS = new Set<NewsletterInterestArea>([
-  'Boletín completo (artículos, noticias y eventos)',
+  'Blog completo (artículos, noticias y eventos)',
   'Artículos de investigación histórica',
   'Noticias y nuevas catalogaciones',
   'Agenda de eventos y coloquios',
 ]);
+
+function normalizeInterestValue(raw: string): string {
+  if (raw === 'Boletín completo (artículos, noticias y eventos)') {
+    return 'Blog completo (artículos, noticias y eventos)';
+  }
+  return raw;
+}
 
 export function parseSubscribersSheetRows(
   rows: Array<Record<string, string>>
@@ -2234,26 +2370,33 @@ export function parseSubscribersSheetRows(
     if (seenEmails.has(email)) continue;
     seenEmails.add(email);
 
-    const rawInterest = getRowCell(row, 'Area_Interes', 'Contenido de interés');
+    const rawInterest = normalizeInterestValue(
+      getRowCell(row, 'Area_Interes', 'Contenido de interés')
+    );
     const interestArea: NewsletterInterestArea = ALLOWED_NEWSLETTER_INTERESTS.has(
       rawInterest as NewsletterInterestArea
     )
       ? (rawInterest as NewsletterInterestArea)
-      : 'Boletín completo (artículos, noticias y eventos)';
+      : 'Blog completo (artículos, noticias y eventos)';
 
     const rawSource = getRowCell(row, 'Origen');
     const source: NewsletterSubscriberRecord['source'] =
-      rawSource === 'Artículo Boletín' || rawSource === 'Administrador'
-        ? rawSource
-        : 'Portal Web';
+      rawSource === 'Artículo Blog' || rawSource === 'Artículo Boletín'
+        ? 'Artículo Blog'
+        : rawSource === 'Registro de Usuario'
+          ? 'Registro de Usuario'
+          : rawSource === 'Administrador'
+            ? 'Administrador'
+            : 'Portal Web';
 
     const rawStatus = getRowCell(row, 'Estado');
     const status: NewsletterSubscriberRecord['status'] =
       rawStatus === 'Dado de baja' ? 'Dado de baja' : 'Activo';
+    const unsubscribedAt = getRowCell(row, 'Fecha_Baja') || undefined;
 
     result.push({
       id: getRowCell(row, 'ID_Suscriptor') || `sub-gs-${i + 1}`,
-      folio: getRowCell(row, 'Folio') || `BOL-${new Date().getFullYear()}-${String(1000 + i)}`,
+      folio: getRowCell(row, 'Folio') || `BLG-${new Date().getFullYear()}-${String(1000 + i)}`,
       fullName: fullName || email.split('@')[0],
       email,
       interestArea,
@@ -2261,6 +2404,7 @@ export function parseSubscribersSheetRows(
       status,
       createdAt: getRowCell(row, 'Fecha_Suscripcion') || new Date().toISOString(),
       lastSentAt: getRowCell(row, 'Ultimo_Envio') || undefined,
+      ...(unsubscribedAt ? { unsubscribedAt } : {}),
     });
   }
 
@@ -2299,10 +2443,11 @@ export function parseCampaignsSheetRows(
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const rawSegment = getRowCell(row, 'Segmento');
+    const rawSegment = normalizeInterestValue(getRowCell(row, 'Segmento'));
     const segment: NewsletterCampaignRecord['segment'] =
       rawSegment === 'Todos los activos' ||
       rawSegment === 'No registrados como usuario' ||
+      rawSegment === 'Cumpleaños' ||
       rawSegment === 'Selección manual' ||
       rawSegment === 'Intereses múltiples' ||
       ALLOWED_NEWSLETTER_INTERESTS.has(rawSegment as NewsletterInterestArea)
@@ -2311,12 +2456,16 @@ export function parseCampaignsSheetRows(
 
     const rawTargetInterests = getRowCell(row, 'Intereses_Objetivo')
       .split('|')
-      .map((s) => s.trim())
+      .map((s) => normalizeInterestValue(s.trim()))
       .filter((s): s is NewsletterInterestArea =>
         ALLOWED_NEWSLETTER_INTERESTS.has(s as NewsletterInterestArea)
       );
 
-    const includeFullRaw = getRowCell(row, 'Incluye_Boletin_Completo').toLowerCase();
+    const includeFullRaw = getRowCell(
+      row,
+      'Incluye_Blog_Completo',
+      'Incluye_Boletin_Completo'
+    ).toLowerCase();
     const includeFullBulletinSubscribers =
       includeFullRaw === 'no' || includeFullRaw === 'false' ? false : true;
 
@@ -2325,11 +2474,57 @@ export function parseCampaignsSheetRows(
       .map((s) => s.trim())
       .filter(Boolean);
 
+    let parsedBlocks: EmailCampaignBlock[] | undefined;
+    const rawBlocksJson = getRowCell(row, 'Bloques_JSON');
+    if (rawBlocksJson) {
+      try {
+        const parsed = JSON.parse(rawBlocksJson);
+        if (Array.isArray(parsed)) {
+          const validTypes = new Set<EmailCampaignBlockType>([
+            'text',
+            'articles',
+            'callout',
+            'cta',
+            'divider',
+          ]);
+          const normalized = parsed
+            .filter(
+              (item): item is Record<string, unknown> =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                validTypes.has(String((item as Record<string, unknown>).type) as EmailCampaignBlockType)
+            )
+            .map((item, idx) => ({
+              id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `blk-${idx + 1}`,
+              type: item.type as EmailCampaignBlockType,
+              ...(typeof item.heading === 'string' && item.heading.trim()
+                ? { heading: item.heading.trim() }
+                : {}),
+              ...(typeof item.content === 'string' && item.content.trim()
+                ? { content: item.content }
+                : {}),
+              ...(typeof item.ctaLabel === 'string' && item.ctaLabel.trim()
+                ? { ctaLabel: item.ctaLabel.trim() }
+                : {}),
+              ...(typeof item.ctaUrl === 'string' && item.ctaUrl.trim()
+                ? { ctaUrl: item.ctaUrl.trim() }
+                : {}),
+            }));
+          if (normalized.length > 0) {
+            parsedBlocks = normalized;
+          }
+        }
+      } catch {
+        // Ignore malformed blocks JSON
+      }
+    }
+
     result.push({
       id,
       campaignName: getRowCell(row, 'Nombre_Campana') || undefined,
       subject,
       introText: getRowCell(row, 'Resumen_Mensaje'),
+      ...(parsedBlocks ? { blocks: parsedBlocks } : {}),
       ctaLabel: getRowCell(row, 'CTA_Texto') || undefined,
       ctaUrl: getRowCell(row, 'CTA_URL') || undefined,
       articleIds,

@@ -12,7 +12,7 @@ const NAV_LINKS = [
   { label: 'La Institución', href: '#institucion' },
   { label: 'Colecciones', href: '#colecciones' },
   { label: 'Red de Archivos', href: '#red-de-archivos' },
-  { label: 'Boletín', href: '#boletin' },
+  { label: 'Blog', href: '#blog' },
   { label: 'Consulta', href: '#consulta' },
   { label: 'Contacto', href: '#contacto' },
 ];

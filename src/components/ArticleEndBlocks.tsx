@@ -28,7 +28,7 @@ export function ArticleShareSection({
 }: ArticleShareSectionProps) {
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const cleanTitle = title.trim() || 'Artículo del Boletín Histórico Institucional';
+  const cleanTitle = title.trim() || 'Artículo del Blog Histórico Institucional';
   const shareText = `${cleanTitle}${edition ? ` (${edition})` : ''} — ${institutionName}`;
 
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(
@@ -46,7 +46,7 @@ export function ArticleShareSection({
   const mailUrl = `mailto:?subject=${encodeURIComponent(
     shareText
   )}&body=${encodeURIComponent(
-    `Le comparto este artículo del Boletín Histórico Institucional del ${institutionName}:\n\n${cleanTitle}\n${shareUrl}`
+    `Le comparto este artículo del Blog Histórico Institucional del ${institutionName}:\n\n${cleanTitle}\n${shareUrl}`
   )}`;
 
   const handleCopyLink = async () => {
@@ -100,7 +100,7 @@ export function ArticleShareSection({
           compact ? 'text-[11px]' : 'text-xs leading-relaxed'
         }`}
       >
-        Comparta este artículo del Boletín en redes sociales o reenvíelo a colegas, docentes e investigadores interesados en la historia del Zulia:
+        Comparta este artículo del Blog en redes sociales o reenvíelo a colegas, docentes e investigadores interesados en la historia del Zulia:
       </p>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -238,7 +238,7 @@ export function ArticleInstitutionalFooter({
           rel="noopener noreferrer"
           className="text-[#E6C98F] hover:text-white underline"
         >
-          Consultar Boletín y Catálogo Digital
+          Consultar Blog y Catálogo Digital
         </a>
       </div>
     </footer>

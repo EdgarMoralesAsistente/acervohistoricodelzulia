@@ -75,11 +75,11 @@ export function Footer({
               </li>
               <li>
                 <a
-                  href="#boletin"
-                  onClick={handleAnchorClick('boletin')}
+                  href="#blog"
+                  onClick={handleAnchorClick('blog')}
                   className="hover:text-white hover:underline transition-colors"
                 >
-                  Boletín
+                  Blog
                 </a>
               </li>
               <li>

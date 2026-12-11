@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarCheck } from 'lucide-react';
+import { AlertCircle, CalendarCheck, CheckCircle2, MailX, RotateCcw, X } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { ArchiveNetworkSection } from './components/ArchiveNetworkSection';
 import { BulletinModal } from './components/BulletinModal';
@@ -89,6 +89,141 @@ export default function App() {
   const [maxBasketItems, setMaxBasketItems] = useState<number>(5);
   const [basketWarning, setBasketWarning] = useState<string>('');
   const [reservationOpen, setReservationOpen] = useState<boolean>(false);
+
+  const [unsubscribeModal, setUnsubscribeModal] = useState<{
+    open: boolean;
+    status: 'loading' | 'unsubscribed' | 'resubscribed' | 'error';
+    email: string;
+    token: string;
+    message: string;
+    processingAction: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const isUnsubscribeLink =
+      params.get('baja') === '1' || params.get('unsubscribe') === '1';
+    const rawEmail = (params.get('email') || '').trim().toLowerCase();
+    const rawToken = (params.get('token') || '').trim();
+    if (!isUnsubscribeLink || !rawEmail || !rawToken) return;
+
+    const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+
+    setUnsubscribeModal({
+      open: true,
+      status: 'loading',
+      email: rawEmail,
+      token: rawToken,
+      message: 'Procesando su solicitud de baja automática...',
+      processingAction: false,
+    });
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/newsletter/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: rawEmail, token: rawToken }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          email?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!res.ok || !data.ok) {
+          setUnsubscribeModal({
+            open: true,
+            status: 'error',
+            email: rawEmail,
+            token: rawToken,
+            message:
+              data.error ||
+              'No se pudo validar el enlace de baja automática. Verifique que el enlace esté completo.',
+            processingAction: false,
+          });
+          return;
+        }
+        setUnsubscribeModal({
+          open: true,
+          status: 'unsubscribed',
+          email: data.email || rawEmail,
+          token: rawToken,
+          message:
+            'Su dirección de correo ha sido dada de baja automáticamente de nuestra lista de envíos y no recibirá nuevos correos del Blog ni campañas institucionales.',
+          processingAction: false,
+        });
+      } catch {
+        if (cancelled) return;
+        setUnsubscribeModal({
+          open: true,
+          status: 'error',
+          email: rawEmail,
+          token: rawToken,
+          message: 'Error de conexión al procesar la solicitud de baja.',
+          processingAction: false,
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleReactivateFromUnsubscribeModal = async () => {
+    if (!unsubscribeModal || unsubscribeModal.processingAction) return;
+    setUnsubscribeModal((prev) => (prev ? { ...prev, processingAction: true } : prev));
+    try {
+      const res = await fetch('/api/newsletter/resubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: unsubscribeModal.email,
+          token: unsubscribeModal.token,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setUnsubscribeModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'error',
+                message:
+                  data.error || 'No se pudo reactivar la suscripción automáticamente.',
+                processingAction: false,
+              }
+            : prev
+        );
+        return;
+      }
+      setUnsubscribeModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'resubscribed',
+              message:
+                'Su autorización de envíos por correo electrónico ha sido reactivada correctamente.',
+              processingAction: false,
+            }
+          : prev
+      );
+    } catch {
+      setUnsubscribeModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'error',
+              message: 'Error de conexión al reactivar la autorización.',
+              processingAction: false,
+            }
+          : prev
+      );
+    }
+  };
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -632,7 +767,7 @@ export default function App() {
         onSelectTag={(tag) => {
           setSelectedBlogTag(tag);
           setSelectedBulletin(null);
-          document.getElementById('boletin')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.getElementById('blog')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }}
         onRequestConsultation={handleRequestConsultationFromBulletin}
       />
@@ -660,6 +795,93 @@ export default function App() {
         onReservationCreated={() => void loadPublicState()}
         onClose={() => setReservationOpen(false)}
       />
+
+      {unsubscribeModal?.open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1A1A1A]/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-baja-titulo"
+          onClick={() => setUnsubscribeModal(null)}
+        >
+          <div
+            className="bg-white border border-[#E2E8F0] rounded-lg w-full max-w-md overflow-hidden shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0F2C59] px-5 py-4 flex items-center justify-between gap-3 text-white">
+              <div className="flex items-center gap-2.5">
+                {unsubscribeModal.status === 'error' ? (
+                  <AlertCircle className="w-5 h-5 text-[#FDE68A]" aria-hidden="true" />
+                ) : unsubscribeModal.status === 'resubscribed' ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#86EFAC]" aria-hidden="true" />
+                ) : (
+                  <MailX className="w-5 h-5 text-[#E6C98F]" aria-hidden="true" />
+                )}
+                <h2
+                  id="modal-baja-titulo"
+                  className="font-serif text-lg font-semibold"
+                >
+                  {unsubscribeModal.status === 'loading'
+                    ? 'Procesando solicitud'
+                    : unsubscribeModal.status === 'resubscribed'
+                      ? 'Autorización reactivada'
+                      : unsubscribeModal.status === 'error'
+                        ? 'Enlace no verificado'
+                        : 'Baja automática confirmada'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnsubscribeModal(null)}
+                aria-label="Cerrar notificación"
+                className="p-1 text-white/80 hover:text-white rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md px-3.5 py-2.5">
+                <p className="text-[11px] uppercase tracking-wider text-[#4A5568]">
+                  Correo electrónico
+                </p>
+                <p className="text-sm font-medium text-[#0F2C59] break-all">
+                  {unsubscribeModal.email}
+                </p>
+              </div>
+
+              <p className="text-sm text-[#1A1A1A] leading-relaxed">
+                {unsubscribeModal.message}
+              </p>
+
+              <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5 border-t border-[#E2E8F0]">
+                {unsubscribeModal.status === 'unsubscribed' && (
+                  <button
+                    type="button"
+                    disabled={unsubscribeModal.processingAction}
+                    onClick={() => void handleReactivateFromUnsubscribeModal()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#CBD5E1] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {unsubscribeModal.processingAction
+                        ? 'Reactivando...'
+                        : 'Reactivar autorización'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setUnsubscribeModal(null)}
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md cursor-pointer"
+                >
+                  Volver al portal
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

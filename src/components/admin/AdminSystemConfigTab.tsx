@@ -81,6 +81,7 @@ interface AdminSystemConfigTabProps {
     institution: string;
     roleId: string;
     password?: string;
+    birthDate?: string;
   }) => Promise<void>;
   onUpdateStaff: (
     id: string,
@@ -89,6 +90,7 @@ interface AdminSystemConfigTabProps {
       status?: 'Activo' | 'Suspendido';
       institution?: string;
       password?: string;
+      birthDate?: string;
     }
   ) => Promise<void>;
   onDeleteStaff: (id: string) => Promise<void>;
@@ -103,6 +105,8 @@ interface AdminSystemConfigTabProps {
     profile: UserProfileType;
     institution?: string;
     password?: string;
+    birthDate?: string;
+    emailConsent?: boolean;
   }) => Promise<void>;
   onUpdateVisitorUser: (
     id: string,
@@ -125,7 +129,7 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Inventario',
   'Prestamos',
   'Usuarios',
-  'Boletin',
+  'Blog',
   'Suscriptores',
   'Campanas',
   'Personal',
@@ -388,7 +392,7 @@ function doPost(e) {
       MailApp.sendEmail({
         to: testTo,
         subject: 'Prueba de envío — ' + testSender,
-        body: 'Confirmación: su Google Apps Script tiene permisos activos para enviar boletines del Acervo Histórico.',
+        body: 'Confirmación: su Google Apps Script tiene permisos activos para enviar correos del Blog del Acervo Histórico.',
         name: testSender
       });
       return ContentService
@@ -411,7 +415,7 @@ function doPost(e) {
 
   if (action === 'send_newsletter') {
     var recipients = payload.recipients || [];
-    var subject = String(payload.subject || 'Boletín Acervo Histórico del Estado Zulia');
+    var subject = String(payload.subject || 'Blog Acervo Histórico del Estado Zulia');
     var htmlBody = String(payload.htmlBody || '');
     var textBody = String(payload.textBody || '');
     var senderName = String(payload.senderName || 'Acervo Histórico del Estado Zulia');
@@ -422,12 +426,15 @@ function doPost(e) {
     recipients.forEach(function(rec) {
       var email = rec && rec.email ? String(rec.email).trim() : '';
       if (!email) return;
+      var recSubject = rec && rec.subject ? String(rec.subject) : subject;
+      var recTextBody = rec && rec.textBody ? String(rec.textBody) : textBody;
+      var recHtmlBody = rec && rec.htmlBody ? String(rec.htmlBody) : htmlBody;
       try {
         MailApp.sendEmail({
           to: email,
-          subject: subject,
-          body: textBody || subject,
-          htmlBody: htmlBody || undefined,
+          subject: recSubject,
+          body: recTextBody || recSubject,
+          htmlBody: recHtmlBody || undefined,
           name: senderName
         });
         sentCount++;
@@ -444,8 +451,8 @@ function doPost(e) {
         sentCount: sentCount,
         failedCount: failedCount,
         message: sentCount > 0
-          ? 'Boletín enviado a ' + sentCount + ' suscriptor(es)' + (failedCount > 0 ? ' (' + failedCount + ' con error).' : '.')
-          : 'No se pudo enviar el boletín: ' + (lastError || 'sin destinatarios válidos.')
+          ? 'Blog enviado a ' + sentCount + ' suscriptor(es)' + (failedCount > 0 ? ' (' + failedCount + ' con error).' : '.')
+          : 'No se pudo enviar el blog: ' + (lastError || 'sin destinatarios válidos.')
       }))
       .setMimeType(ContentService.MimeType.JSON);
   }
@@ -2048,21 +2055,21 @@ export function AdminSystemConfigTab({
             </div>
           </div>
 
-          {/* Configurable Blog (Boletín) Dropdown: Línea Temática */}
+          {/* Configurable Blog Dropdown: Línea Temática */}
           <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-                Catálogos Desplegables del Blog (Boletín)
+                Catálogos Desplegables del Blog
               </h3>
               <p className="mt-1 text-xs text-[#4A5568]">
-                Agregue, edite o elimine las opciones disponibles en los campos desplegables «Línea Temática» y «Autor(es)» al redactar nuevos artículos del Boletín.
+                Agregue, edite o elimine las opciones disponibles en los campos desplegables «Línea Temática» y «Autor(es)» al redactar nuevos artículos del Blog.
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <CatalogOptionsPanel
                 title="Opciones del campo «Línea Temática»"
-                description="Líneas editoriales y áreas de investigación disponibles en el módulo Blog (Boletín)."
+                description="Líneas editoriales y áreas de investigación disponibles en el módulo Blog."
                 inputId="cfg-new-blog-thematic-line"
                 placeholder="Ej. Genealogía y Heráldica, Historia Eclesiástica..."
                 readOnly={!canCreateEditSystem}
@@ -2082,7 +2089,7 @@ export function AdminSystemConfigTab({
 
               <CatalogOptionsPanel
                 title="Opciones del campo «Autor(es)»"
-                description="Investigadores, autores y comités editoriales disponibles en el selector del Blog (Boletín)."
+                description="Investigadores, autores y comités editoriales disponibles en el selector del Blog."
                 inputId="cfg-new-blog-author"
                 placeholder="Ej. Dra. Mariela Quintero Vílchez, Equipo Editorial..."
                 readOnly={!canCreateEditSystem}
@@ -2632,7 +2639,7 @@ export function AdminSystemConfigTab({
                 Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 10 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Boletín, Suscriptores, Campañas, Personal, Roles y Configuración, además de habilitar el envío de correos del Boletín.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 10 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Suscriptores, Campañas, Personal, Roles y Configuración, además de habilitar el envío de correos del Blog.
               </p>
             </div>
 

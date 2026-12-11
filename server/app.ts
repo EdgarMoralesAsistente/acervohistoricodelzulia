@@ -71,6 +71,8 @@ import type {
   BlogSectionBlockType,
   BlogSectionRecord,
   BulletinCategoryType,
+  EmailCampaignBlock,
+  EmailCampaignBlockType,
   InventoryClassType,
   InventoryRecord,
   LoanItemConditionStatus,
@@ -222,11 +224,18 @@ function sanitizeCatalogOptionList(
 }
 
 const ALLOWED_NEWSLETTER_INTERESTS = new Set<NewsletterInterestArea>([
-  'Boletín completo (artículos, noticias y eventos)',
+  'Blog completo (artículos, noticias y eventos)',
   'Artículos de investigación histórica',
   'Noticias y nuevas catalogaciones',
   'Agenda de eventos y coloquios',
 ]);
+
+function normalizeNewsletterInterestInput(raw: string): NewsletterInterestArea | string {
+  if (raw === 'Boletín completo (artículos, noticias y eventos)') {
+    return 'Blog completo (artículos, noticias y eventos)';
+  }
+  return raw;
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -271,11 +280,14 @@ export function buildNewsletterEmailContent(params: {
   institutionPhone?: string;
   institutionEmail: string;
   shareUrl?: string;
+  unsubscribeUrl?: string;
   subject: string;
   introText: string;
+  blocks?: EmailCampaignBlock[];
   segmentLabel?: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  isBirthdayCampaign?: boolean;
   articles: BlogArticleRecord[];
 }): { htmlBody: string; textBody: string } {
   const safeInst = escapeHtml(params.institutionName);
@@ -296,12 +308,13 @@ export function buildNewsletterEmailContent(params: {
   const safeIntro = escapeHtml(params.introText).replace(/\n/g, '<br />');
   const safeCtaLabel = params.ctaLabel ? escapeHtml(params.ctaLabel) : '';
   const safeCtaUrl = sanitizeOptionalCtaUrl(params.ctaUrl);
+  const safeUnsubscribeUrl = sanitizeOptionalCtaUrl(params.unsubscribeUrl);
 
   const resolvedShareUrl =
     safeCtaUrl ||
     sanitizeOptionalCtaUrl(params.shareUrl) ||
     sanitizeOptionalCtaUrl(process.env.APP_URL) ||
-    'https://acervohistoricozulia.gob.ve/#boletin';
+    'https://acervohistoricozulia.gob.ve/#blog';
 
   const shareText = `${params.subject} — ${params.institutionName}`;
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
@@ -319,7 +332,7 @@ export function buildNewsletterEmailContent(params: {
   const mailShareUrl = `mailto:?subject=${encodeURIComponent(
     shareText
   )}&body=${encodeURIComponent(
-    `Le comparto esta edición del Boletín Histórico Institucional del ${params.institutionName}:\n\n${params.subject}\n${resolvedShareUrl}`
+    `Le comparto esta edición del Blog Histórico Institucional del ${params.institutionName}:\n\n${params.subject}\n${resolvedShareUrl}`
   )}`;
 
   const articleHtmlBlocks = params.articles
@@ -367,7 +380,7 @@ export function buildNewsletterEmailContent(params: {
         Difusión y Red Académica
       </p>
       <p style="margin:0 0 12px 0;font-size:12px;color:#4A5568;line-height:1.5;">
-        Comparta esta edición del Boletín en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
+        Comparta esta edición del Blog en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
       </p>
       <div>
         <a href="${escapeHtml(whatsappShareUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;background:#F9F9F7;border:1px solid #CBD5E1;border-radius:4px;font-size:12px;font-weight:600;color:#0F2C59;text-decoration:none;">
@@ -389,12 +402,91 @@ export function buildNewsletterEmailContent(params: {
     </div>
   `.trim();
 
+  const unsubscribeHtml = safeUnsubscribeUrl
+    ? `
+      <div style="margin-top:14px;padding:12px 14px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.22);border-radius:6px;">
+        <p style="margin:0 0 8px 0;font-size:11px;color:#E2E8F0;line-height:1.5;">
+          Recibe este correo electrónico por estar registrado con autorización o suscrito a la lista de envíos del <strong>${safeInst}</strong>. En cumplimiento de las buenas prácticas anti-spam, puede cancelar su suscripción automáticamente en cualquier momento:
+        </p>
+        <a href="${escapeHtml(safeUnsubscribeUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:7px 14px;background:#FFFFFF;color:#0F2C59;text-decoration:none;font-size:11px;font-weight:700;border-radius:4px;">
+          Darse de baja / Cancelar suscripción
+        </a>
+      </div>
+    `.trim()
+    : '';
+
+  const renderDynamicBlocksHtml = () => {
+    if (!params.blocks || params.blocks.length === 0) {
+      return `
+        ${
+          safeIntro
+            ? `<p style="margin:0 0 20px 0;font-size:14px;line-height:1.65;color:#334155;">${safeIntro}</p>`
+            : ''
+        }
+        ${articleHtmlBlocks}
+      `.trim();
+    }
+
+    let articlesRendered = false;
+    const chunks = params.blocks.map((block) => {
+      if (block.type === 'articles') {
+        if (articlesRendered) return '';
+        articlesRendered = true;
+        return articleHtmlBlocks;
+      }
+      if (block.type === 'divider') {
+        return '<hr style="border:none;border-top:1px solid #CBD5E1;margin:20px 0;" />';
+      }
+      if (block.type === 'cta') {
+        const label = block.ctaLabel ? escapeHtml(block.ctaLabel) : '';
+        const url = sanitizeOptionalCtaUrl(block.ctaUrl);
+        if (!label || !url) return '';
+        return `
+          <div style="margin:18px 0;">
+            <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;background:#0F2C59;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;border-radius:6px;">
+              ${label}
+            </a>
+          </div>
+        `.trim();
+      }
+      if (block.type === 'callout') {
+        const heading = block.heading ? escapeHtml(block.heading) : '';
+        const body = block.content ? escapeHtml(block.content).replace(/\n/g, '<br />') : '';
+        if (!heading && !body) return '';
+        return `
+          <div style="margin:0 0 18px 0;padding:15px 18px;background:#FFFFFF;border:1px solid #E2E8F0;border-left:4px solid #B48A3E;border-radius:6px;">
+            ${heading ? `<p style="margin:0 0 6px 0;font-family:Georgia,serif;font-size:15px;font-weight:700;color:#0F2C59;">${heading}</p>` : ''}
+            ${body ? `<p style="margin:0;font-size:13.5px;line-height:1.65;color:#334155;">${body}</p>` : ''}
+          </div>
+        `.trim();
+      }
+      // type === 'text'
+      const heading = block.heading ? escapeHtml(block.heading) : '';
+      const body = block.content ? escapeHtml(block.content).replace(/\n/g, '<br />') : '';
+      if (!heading && !body) return '';
+      return `
+        <div style="margin:0 0 18px 0;">
+          ${heading ? `<h3 style="margin:0 0 6px 0;font-family:Georgia,serif;font-size:16px;font-weight:600;color:#0F2C59;">${heading}</h3>` : ''}
+          ${body ? `<p style="margin:0;font-size:14px;line-height:1.65;color:#334155;">${body}</p>` : ''}
+        </div>
+      `.trim();
+    });
+
+    return chunks.filter(Boolean).join('\n');
+  };
+
+  const mainContentHtml = renderDynamicBlocksHtml();
+
   const htmlBody = `
     <div style="background:#F9F9F7;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1A1A1A;">
       <div style="max-width:640px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden;">
         <div style="background:#0F2C59;padding:24px 28px;color:#FFFFFF;">
           <p style="margin:0;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#E6C98F;">
-            Boletín Histórico Institucional
+            ${
+              params.isBirthdayCampaign
+                ? 'Celebración Institucional · Feliz Cumpleaños'
+                : 'Blog Histórico Institucional'
+            }
           </p>
           <h1 style="margin:8px 0 0 0;font-family:Georgia,serif;font-size:22px;font-weight:600;color:#FFFFFF;">
             ${safeInst}
@@ -409,12 +501,7 @@ export function buildNewsletterEmailContent(params: {
           <p style="margin:0 0 14px 0;font-family:Georgia,serif;font-size:18px;font-weight:600;color:#1A1A1A;">
             ${safeSubject}
           </p>
-          ${
-            safeIntro
-              ? `<p style="margin:0 0 20px 0;font-size:14px;line-height:1.65;color:#334155;">${safeIntro}</p>`
-              : ''
-          }
-          ${articleHtmlBlocks}
+          ${mainContentHtml}
           ${ctaHtml}
           ${shareHtml}
         </div>
@@ -438,8 +525,9 @@ export function buildNewsletterEmailContent(params: {
             ${safePhone ? `<strong style="color:#FFFFFF;">Teléfono:</strong> ${safePhone} &nbsp;|&nbsp; ` : ''}<strong style="color:#FFFFFF;">Correo:</strong> <a href="mailto:${safeEmail}" style="color:#E6C98F;text-decoration:underline;">${safeEmail}</a>
           </p>
           <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.18);font-size:11px;color:#CBD5E1;">
-            © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">Consultar Boletín y Catálogo Digital</a>
+            © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">Consultar Blog y Catálogo Digital</a>
           </div>
+          ${unsubscribeHtml}
         </div>
       </div>
     </div>
@@ -452,14 +540,51 @@ export function buildNewsletterEmailContent(params: {
     )
     .join('\n\n');
 
+  const renderDynamicBlocksText = (): string[] => {
+    if (!params.blocks || params.blocks.length === 0) {
+      return [
+        params.introText ? `\n${params.introText}` : '',
+        textArticles ? `\nARTÍCULOS INCLUIDOS:\n\n${textArticles}` : '',
+      ].filter(Boolean);
+    }
+
+    let articlesRendered = false;
+    const chunks: string[] = [];
+    for (const block of params.blocks) {
+      if (block.type === 'articles') {
+        if (!articlesRendered && textArticles) {
+          chunks.push(`\nARTÍCULOS INCLUIDOS:\n\n${textArticles}`);
+        }
+        articlesRendered = true;
+      } else if (block.type === 'divider') {
+        chunks.push('\n----------------------------------------');
+      } else if (block.type === 'cta') {
+        const url = sanitizeOptionalCtaUrl(block.ctaUrl);
+        if (block.ctaLabel && url) {
+          chunks.push(`\n${block.ctaLabel}: ${url}`);
+        }
+      } else if (block.type === 'callout' || block.type === 'text') {
+        const parts = [block.heading?.trim(), block.content?.trim()].filter(Boolean);
+        if (parts.length > 0) {
+          chunks.push(`\n${parts.join('\n')}`);
+        }
+      }
+    }
+    return chunks;
+  };
+
   const textBody = [
-    `${params.institutionName} — Boletín Histórico`,
+    `${params.institutionName} — ${
+      params.isBirthdayCampaign ? 'Felicitación de Cumpleaños' : 'Blog Histórico'
+    }`,
     params.segmentLabel ? `Segmento: ${params.segmentLabel}` : '',
     `Asunto: ${params.subject}`,
-    params.introText ? `\n${params.introText}` : '',
-    textArticles ? `\nARTÍCULOS INCLUIDOS:\n\n${textArticles}` : '',
+    ...renderDynamicBlocksText(),
     safeCtaLabel && safeCtaUrl ? `\n${safeCtaLabel}: ${safeCtaUrl}` : '',
-    `\nCOMPARTIR ESTE BOLETÍN:\nEnlace directo: ${resolvedShareUrl}\nWhatsApp: ${whatsappShareUrl}`,
+    `\nCOMPARTIR ESTE BLOG:\nEnlace directo: ${resolvedShareUrl}\nWhatsApp: ${whatsappShareUrl}`,
+    safeUnsubscribeUrl
+      ? `\nBAJA AUTOMÁTICA (ANTI-SPAM):\nSi no desea recibir más correos electrónicos de nuestra lista, puede darse de baja automáticamente aquí:\n${safeUnsubscribeUrl}`
+      : '',
     `\n---\n${params.institutionName} (${params.institutionSubtitle || 'Patrimonio y Memoria Documental'})\n${params.institutionAddress} · ${params.institutionCity || 'Maracaibo, Estado Zulia, Venezuela'}\nHorario: ${params.institutionHours || 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.'}${params.institutionPhone ? `\nTeléfono: ${params.institutionPhone}` : ''}\nCorreo: ${params.institutionEmail}`,
   ]
     .filter(Boolean)
@@ -471,6 +596,7 @@ export function buildNewsletterEmailContent(params: {
 function resolveCampaignSegmentation(params: {
   subscribers: NewsletterSubscriberRecord[];
   registeredUsers: RegisteredUser[];
+  staffAccounts?: StaffAccount[];
   rawSegment: string;
   rawTargetInterests: unknown;
   includeFullBulletinSubscribers: boolean;
@@ -482,7 +608,23 @@ function resolveCampaignSegmentation(params: {
   targetSubscribers: NewsletterSubscriberRecord[];
   segmentLabel: string;
 } {
-  const activeSubscribers = params.subscribers.filter((s) => s.status === 'Activo');
+  const suppressedEmailSet = new Set<string>();
+  for (const sub of params.subscribers) {
+    if (sub.status === 'Dado de baja' && sub.email) {
+      suppressedEmailSet.add(sub.email.trim().toLowerCase());
+    }
+  }
+  for (const user of params.registeredUsers) {
+    if (user.emailConsent === false && user.email) {
+      suppressedEmailSet.add(user.email.trim().toLowerCase());
+    }
+  }
+
+  const activeSubscribers = params.subscribers.filter((s) => {
+    if (s.status !== 'Activo') return false;
+    const emailKey = (s.email || '').trim().toLowerCase();
+    return Boolean(emailKey) && !suppressedEmailSet.has(emailKey);
+  });
   const registeredEmailSet = new Set(
     params.registeredUsers
       .map((u) => (u.email || '').trim().toLowerCase())
@@ -507,7 +649,9 @@ function resolveCampaignSegmentation(params: {
   let segment: NewsletterCampaignRecord['segment'] = 'Todos los activos';
   let targetInterests: NewsletterInterestArea[] = [];
 
-  if (params.rawSegment === 'No registrados como usuario') {
+  if (params.rawSegment === 'Cumpleaños') {
+    segment = 'Cumpleaños';
+  } else if (params.rawSegment === 'No registrados como usuario') {
     segment = 'No registrados como usuario';
   } else if (params.rawSegment === 'Selección manual') {
     segment = 'Selección manual';
@@ -533,6 +677,71 @@ function resolveCampaignSegmentation(params: {
   const recipientIdSet = new Set(recipientIds);
   const interestSet = new Set(targetInterests);
 
+  if (segment === 'Cumpleaños') {
+    const todayMmDd = getCaracasTodayYmd().slice(5, 10);
+    const birthdayContacts: Array<{
+      id: string;
+      fullName: string;
+      email: string;
+      birthDate: string;
+    }> = [];
+    const seenEmails = new Set<string>();
+
+    for (const staff of params.staffAccounts ?? []) {
+      if (staff.status !== 'Activo' || !staff.email || !staff.birthDate) continue;
+      if (!isIsoDateString(staff.birthDate)) continue;
+      const emailKey = staff.email.trim().toLowerCase();
+      if (suppressedEmailSet.has(emailKey)) continue;
+      seenEmails.add(emailKey);
+      birthdayContacts.push({
+        id: staff.id,
+        fullName: staff.fullName,
+        email: staff.email,
+        birthDate: staff.birthDate,
+      });
+    }
+
+    for (const user of params.registeredUsers) {
+      if (!user.email || !user.birthDate) continue;
+      if (user.emailConsent === false) continue;
+      if (!isIsoDateString(user.birthDate)) continue;
+      const emailKey = user.email.trim().toLowerCase();
+      if (suppressedEmailSet.has(emailKey)) continue;
+      if (seenEmails.has(emailKey)) continue;
+      seenEmails.add(emailKey);
+      birthdayContacts.push({
+        id: user.id,
+        fullName: `${user.firstName} ${user.lastName}`.trim(),
+        email: user.email,
+        birthDate: user.birthDate,
+      });
+    }
+
+    const matchedBirthdays =
+      recipientIdSet.size > 0
+        ? birthdayContacts.filter((c) => recipientIdSet.has(c.id))
+        : birthdayContacts.filter((c) => c.birthDate.slice(5, 10) === todayMmDd);
+
+    const targetSubscribers: NewsletterSubscriberRecord[] = matchedBirthdays.map((c) => ({
+      id: c.id,
+      folio: `CUMP-${c.id}`,
+      fullName: c.fullName,
+      email: c.email,
+      interestArea: 'Blog completo (artículos, noticias y eventos)',
+      source: 'Portal Web',
+      status: 'Activo',
+      createdAt: new Date().toISOString(),
+    }));
+
+    return {
+      segment,
+      targetInterests: [],
+      recipientIds,
+      targetSubscribers,
+      segmentLabel: 'Cumpleaños (Personal y Usuarios)',
+    };
+  }
+
   const targetSubscribers = activeSubscribers.filter((sub) => {
     if (segment === 'Todos los activos') return true;
     if (segment === 'No registrados como usuario') {
@@ -544,7 +753,7 @@ function resolveCampaignSegmentation(params: {
     if (interestSet.has(sub.interestArea)) return true;
     if (
       params.includeFullBulletinSubscribers &&
-      sub.interestArea === 'Boletín completo (artículos, noticias y eventos)'
+      sub.interestArea === 'Blog completo (artículos, noticias y eventos)'
     ) {
       return true;
     }
@@ -741,6 +950,68 @@ function getSessionSecret(): string {
     inMemoryFallbackSessionSecret = crypto.randomBytes(32).toString('hex');
   }
   return inMemoryFallbackSessionSecret;
+}
+
+function createUnsubscribeToken(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`ahez-unsubscribe:${normalized}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function verifyUnsubscribeToken(email: string, token: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  const cleanToken = token.trim().toLowerCase();
+  if (!normalized || !/^[a-f0-9]{32}$/.test(cleanToken)) return false;
+  const expected = createUnsubscribeToken(normalized);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(cleanToken, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function resolvePortalBaseUrl(req?: Request): string {
+  if (req) {
+    const headerOrigin = sanitizeOptionalCtaUrl(req.headers.origin);
+    if (headerOrigin) return headerOrigin.replace(/\/+$/, '');
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '');
+    const cleanHost = rawHost.split(',')[0].trim();
+    if (cleanHost && /^[a-z0-9.-]+(?::\d+)?$/i.test(cleanHost)) {
+      const rawProto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      const proto = rawProto === 'http' ? 'http' : 'https';
+      return `${proto}://${cleanHost}`;
+    }
+  }
+  const envAppUrl = sanitizeOptionalCtaUrl(process.env.APP_URL);
+  if (envAppUrl) return envAppUrl.replace(/\/+$/, '');
+  const vercelUrl = (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.VERCEL_URL ||
+    ''
+  ).trim();
+  if (vercelUrl && /^[a-z0-9.-]+$/i.test(vercelUrl)) {
+    return `https://${vercelUrl}`;
+  }
+  return 'https://acervohistoricozulia.gob.ve';
+}
+
+function buildRecipientUnsubscribeLinks(
+  portalBaseUrl: string,
+  recipientEmail: string
+): { unsubscribeUrl: string; listUnsubscribeUrl: string } {
+  const cleanBase = portalBaseUrl.replace(/\/+$/, '');
+  const normalizedEmail = recipientEmail.trim().toLowerCase();
+  const token = createUnsubscribeToken(normalizedEmail);
+  const qs = `email=${encodeURIComponent(normalizedEmail)}&token=${encodeURIComponent(token)}`;
+  return {
+    unsubscribeUrl: `${cleanBase}/?baja=1&${qs}`,
+    listUnsubscribeUrl: `${cleanBase}/api/newsletter/unsubscribe-one-click?${qs}`,
+  };
 }
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
@@ -1060,6 +1331,69 @@ function isIsoDateString(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+function getCaracasTodayYmd(now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Caracas',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+function sanitizeOptionalBirthDate(raw: unknown): {
+  valid: boolean;
+  value: string;
+} {
+  if (raw === undefined || raw === null) {
+    return { valid: true, value: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { valid: false, value: '' };
+  }
+  const trimmed = raw.trim().slice(0, 10);
+  if (!trimmed) {
+    return { valid: true, value: '' };
+  }
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return { valid: false, value: '' };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const todayYmd = getCaracasTodayYmd();
+  const maxYear = Number(todayYmd.slice(0, 4)) || new Date().getUTCFullYear();
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1900 ||
+    year > maxYear ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return { valid: false, value: '' };
+  }
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return { valid: false, value: '' };
+  }
+  if (trimmed > todayYmd) {
+    return { valid: false, value: '' };
+  }
+  return { valid: true, value: trimmed };
+}
+
 function sanitizeText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLen);
@@ -1240,6 +1574,8 @@ export function createApiApp(): express.Express {
         municipality: user.municipality,
         parish: user.parish,
         profile: user.profile,
+        emailConsent: user.emailConsent !== false,
+        emailUnsubscribedAt: user.emailUnsubscribedAt,
         createdAt: user.createdAt,
       },
     });
@@ -1421,6 +1757,16 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const birthDateCheck = sanitizeOptionalBirthDate(body.birthDate);
+      if (!birthDateCheck.valid) {
+        res.status(400).json({
+          error: 'Ingrese una fecha de cumpleaños válida (formato YYYY-MM-DD).',
+        });
+        return;
+      }
+
+      const emailConsent = Boolean(body.emailConsent);
+
       createdNewUser = {
         id: generateRegisteredUserId(
           resolvedInstitution,
@@ -1438,6 +1784,8 @@ export function createApiApp(): express.Express {
         parish: par,
         profile: rawProfile,
         institution: resolvedInstitution,
+        emailConsent,
+        ...(birthDateCheck.value ? { birthDate: birthDateCheck.value } : {}),
         createdAt: new Date().toISOString(),
       };
 
@@ -1467,8 +1815,42 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    let syncedConsentSubscriber: NewsletterSubscriberRecord | null = null;
     if (createdNewUser) {
       store.registeredUsers = [createdNewUser, ...store.registeredUsers];
+      const normalizedUserEmail = createdNewUser.email.trim().toLowerCase();
+      const existingSubIdx = store.newsletterSubscribers.findIndex(
+        (s) => s.email.trim().toLowerCase() === normalizedUserEmail
+      );
+      if (createdNewUser.emailConsent) {
+        if (existingSubIdx >= 0) {
+          const updatedSub: NewsletterSubscriberRecord = {
+            ...store.newsletterSubscribers[existingSubIdx],
+            fullName: `${createdNewUser.firstName} ${createdNewUser.lastName}`.trim(),
+            status: 'Activo',
+            unsubscribedAt: undefined,
+          };
+          store.newsletterSubscribers[existingSubIdx] = updatedSub;
+          syncedConsentSubscriber = updatedSub;
+        } else {
+          const subSiglas = getInstitutionSiglas(
+            store.systemConfig.institutionName,
+            store.systemConfig.institutionSiglas
+          );
+          const createdSub: NewsletterSubscriberRecord = {
+            id: `sub-${subSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+            folio: `BOL-${subSiglas}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+            fullName: `${createdNewUser.firstName} ${createdNewUser.lastName}`.trim(),
+            email: normalizedUserEmail,
+            interestArea: 'Blog completo (artículos, noticias y eventos)',
+            source: 'Registro de Usuario',
+            status: 'Activo',
+            createdAt: new Date().toISOString(),
+          };
+          store.newsletterSubscribers = [createdSub, ...store.newsletterSubscribers];
+          syncedConsentSubscriber = createdSub;
+        }
+      }
     }
 
     const resSiglas = getInstitutionSiglas(
@@ -1514,6 +1896,9 @@ export function createApiApp(): express.Express {
       if (createdNewUser) {
         sheetsToSync.push(buildUsersSheet([createdNewUser]));
       }
+      if (syncedConsentSubscriber) {
+        sheetsToSync.push(buildSubscribersSheet([syncedConsentSubscriber]));
+      }
       const syncResult =
         sheetsToSync.length === 1
           ? await syncSheetUpsert(store.googleSheets.webhookUrl, sheetsToSync[0])
@@ -1542,10 +1927,14 @@ export function createApiApp(): express.Express {
 
     const fullName = sanitizeText(body.fullName, 140);
     const email = sanitizeText(body.email, 140).toLowerCase();
-    const rawInterest = sanitizeText(body.interestArea, 120) as NewsletterInterestArea;
+    const rawInterest = normalizeNewsletterInterestInput(
+      sanitizeText(body.interestArea, 120)
+    ) as NewsletterInterestArea;
     const acceptedTerms = Boolean(body.acceptedTerms);
     const source: NewsletterSubscriberSource =
-      body.source === 'Artículo Boletín' ? 'Artículo Boletín' : 'Portal Web';
+      body.source === 'Artículo Blog' || body.source === 'Artículo Boletín'
+        ? 'Artículo Blog'
+        : 'Portal Web';
 
     if (!fullName) {
       res.status(400).json({
@@ -1564,14 +1953,14 @@ export function createApiApp(): express.Express {
     if (!acceptedTerms) {
       res.status(400).json({
         error:
-          'Confirme la autorización de envío para recibir cada entrega del Boletín por correo electrónico.',
+          'Confirme la autorización de envío para recibir cada entrega del Blog por correo electrónico.',
       });
       return;
     }
 
     const interestArea: NewsletterInterestArea = ALLOWED_NEWSLETTER_INTERESTS.has(rawInterest)
       ? rawInterest
-      : 'Boletín completo (artículos, noticias y eventos)';
+      : 'Blog completo (artículos, noticias y eventos)';
 
     const existingIdx = store.newsletterSubscribers.findIndex(
       (s) => s.email.toLowerCase() === email
@@ -1586,6 +1975,7 @@ export function createApiApp(): express.Express {
         interestArea,
         source,
         status: 'Activo',
+        unsubscribedAt: undefined,
       };
       store.newsletterSubscribers[existingIdx] = subscriber;
     } else {
@@ -1603,17 +1993,209 @@ export function createApiApp(): express.Express {
       store.newsletterSubscribers = [subscriber, ...store.newsletterSubscribers];
     }
 
+    const updatedUsers: RegisteredUser[] = [];
+    for (const user of store.registeredUsers) {
+      if ((user.email || '').trim().toLowerCase() === email) {
+        user.emailConsent = true;
+        user.emailUnsubscribedAt = undefined;
+        updatedUsers.push(user);
+      }
+    }
+
     writeStore(store);
     markStoreHydratedNow();
-    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-      buildSubscribersSheet([subscriber]),
-    ]);
+    const sheetsToSync: GoogleSheetSyncPayload[] = [buildSubscribersSheet([subscriber])];
+    if (updatedUsers.length > 0) {
+      sheetsToSync.push(buildUsersSheet(updatedUsers));
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
 
     res.status(existingIdx >= 0 ? 200 : 201).json({
       subscriber,
       folio: subscriber.folio,
       sheetsSync,
     });
+  });
+
+  const applyEmailOptOut = (
+    store: ArchiveStoreState,
+    email: string,
+    optedOutAtIso: string
+  ) => {
+    const targetEmail = email.trim().toLowerCase();
+    const touchedSubscribers: NewsletterSubscriberRecord[] = [];
+    const touchedUsers: RegisteredUser[] = [];
+
+    for (const sub of store.newsletterSubscribers) {
+      if ((sub.email || '').trim().toLowerCase() === targetEmail) {
+        sub.status = 'Dado de baja';
+        sub.unsubscribedAt = sub.unsubscribedAt || optedOutAtIso;
+        touchedSubscribers.push(sub);
+      }
+    }
+
+    for (const user of store.registeredUsers) {
+      if ((user.email || '').trim().toLowerCase() === targetEmail) {
+        user.emailConsent = false;
+        user.emailUnsubscribedAt = user.emailUnsubscribedAt || optedOutAtIso;
+        touchedUsers.push(user);
+      }
+    }
+
+    return { touchedSubscribers, touchedUsers };
+  };
+
+  const applyEmailOptIn = (store: ArchiveStoreState, email: string) => {
+    const targetEmail = email.trim().toLowerCase();
+    const touchedSubscribers: NewsletterSubscriberRecord[] = [];
+    const touchedUsers: RegisteredUser[] = [];
+
+    for (const sub of store.newsletterSubscribers) {
+      if ((sub.email || '').trim().toLowerCase() === targetEmail) {
+        sub.status = 'Activo';
+        sub.unsubscribedAt = undefined;
+        touchedSubscribers.push(sub);
+      }
+    }
+
+    for (const user of store.registeredUsers) {
+      if ((user.email || '').trim().toLowerCase() === targetEmail) {
+        user.emailConsent = true;
+        user.emailUnsubscribedAt = undefined;
+        touchedUsers.push(user);
+      }
+    }
+
+    return { touchedSubscribers, touchedUsers };
+  };
+
+  // Public: Automatic anti-spam one-click unsubscribe from email links (HMAC verified)
+  app.post('/api/newsletter/unsubscribe', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const email = sanitizeText(body.email, 160).toLowerCase();
+    const token = sanitizeText(body.token, 80);
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Dirección de correo inválida.' });
+      return;
+    }
+
+    if (!verifyUnsubscribeToken(email, token)) {
+      res.status(403).json({
+        error: 'El enlace de baja no es válido o no pudo ser verificado.',
+      });
+      return;
+    }
+
+    const { store } = await ensureStoreHydratedFromSheets();
+    const nowIso = new Date().toISOString();
+    const { touchedSubscribers, touchedUsers } = applyEmailOptOut(store, email, nowIso);
+
+    writeStore(store);
+    markStoreHydratedNow();
+
+    const sheetsToSync: GoogleSheetSyncPayload[] = [];
+    if (touchedSubscribers.length > 0) {
+      sheetsToSync.push(buildSubscribersSheet(touchedSubscribers));
+    }
+    if (touchedUsers.length > 0) {
+      sheetsToSync.push(buildUsersSheet(touchedUsers));
+    }
+    const sheetsSync =
+      sheetsToSync.length > 0 ? await syncSheetsIfAutoEnabled(store, sheetsToSync) : null;
+
+    res.json({
+      ok: true,
+      email,
+      status: 'Dado de baja',
+      unsubscribedAt:
+        touchedSubscribers[0]?.unsubscribedAt ||
+        touchedUsers[0]?.emailUnsubscribedAt ||
+        nowIso,
+      updatedSubscribersCount: touchedSubscribers.length,
+      updatedUsersCount: touchedUsers.length,
+      sheetsSync,
+    });
+  });
+
+  // Public: Allow immediate reactivation from the unsubscribe confirmation screen using the same HMAC token
+  app.post('/api/newsletter/resubscribe', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const email = sanitizeText(body.email, 160).toLowerCase();
+    const token = sanitizeText(body.token, 80);
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Dirección de correo inválida.' });
+      return;
+    }
+
+    if (!verifyUnsubscribeToken(email, token)) {
+      res.status(403).json({
+        error: 'El enlace de reactivación no es válido o no pudo ser verificado.',
+      });
+      return;
+    }
+
+    const { store } = await ensureStoreHydratedFromSheets();
+    const { touchedSubscribers, touchedUsers } = applyEmailOptIn(store, email);
+
+    writeStore(store);
+    markStoreHydratedNow();
+
+    const sheetsToSync: GoogleSheetSyncPayload[] = [];
+    if (touchedSubscribers.length > 0) {
+      sheetsToSync.push(buildSubscribersSheet(touchedSubscribers));
+    }
+    if (touchedUsers.length > 0) {
+      sheetsToSync.push(buildUsersSheet(touchedUsers));
+    }
+    const sheetsSync =
+      sheetsToSync.length > 0 ? await syncSheetsIfAutoEnabled(store, sheetsToSync) : null;
+
+    res.json({
+      ok: true,
+      email,
+      status: 'Activo',
+      updatedSubscribersCount: touchedSubscribers.length,
+      updatedUsersCount: touchedUsers.length,
+      sheetsSync,
+    });
+  });
+
+  // Public: RFC 8058 List-Unsubscribe=One-Click POST endpoint for email providers
+  app.post('/api/newsletter/unsubscribe-one-click', async (req, res) => {
+    const email = sanitizeText(
+      req.query.email ?? (req.body as Record<string, unknown> | undefined)?.email,
+      160
+    ).toLowerCase();
+    const token = sanitizeText(
+      req.query.token ?? (req.body as Record<string, unknown> | undefined)?.token,
+      80
+    );
+
+    if (!email || !verifyUnsubscribeToken(email, token)) {
+      res.status(403).json({ error: 'Invalid unsubscribe signature.' });
+      return;
+    }
+
+    const { store } = await ensureStoreHydratedFromSheets();
+    const nowIso = new Date().toISOString();
+    const { touchedSubscribers, touchedUsers } = applyEmailOptOut(store, email, nowIso);
+    writeStore(store);
+    markStoreHydratedNow();
+
+    const sheetsToSync: GoogleSheetSyncPayload[] = [];
+    if (touchedSubscribers.length > 0) {
+      sheetsToSync.push(buildSubscribersSheet(touchedSubscribers));
+    }
+    if (touchedUsers.length > 0) {
+      sheetsToSync.push(buildUsersSheet(touchedUsers));
+    }
+    if (sheetsToSync.length > 0) {
+      await syncSheetsIfAutoEnabled(store, sheetsToSync);
+    }
+
+    res.status(200).json({ ok: true, status: 'Dado de baja' });
   });
 
   // Admin auth status
@@ -3188,7 +3770,7 @@ export function createApiApp(): express.Express {
     });
   });
 
-  // Admin: Blog (Boletín) CRUD
+  // Admin: Blog CRUD
   app.post(
     '/api/admin/blog',
     requireAdminAuth,
@@ -3213,7 +3795,7 @@ export function createApiApp(): express.Express {
       (line) => line.toLowerCase() === rawType.toLowerCase()
     );
     if (!matchedType) {
-      res.status(400).json({ error: 'Línea temática del Boletín inválida.' });
+      res.status(400).json({ error: 'Línea temática del Blog inválida.' });
       return;
     }
     const type: BulletinCategoryType = matchedType;
@@ -3233,7 +3815,7 @@ export function createApiApp(): express.Express {
       (item) => item.toLowerCase() === rawAuthorName.toLowerCase()
     );
     if (!matchedAuthor) {
-      res.status(400).json({ error: 'Autor(es) inválido(s) para el Boletín.' });
+      res.status(400).json({ error: 'Autor(es) inválido(s) para el Blog.' });
       return;
     }
     const authorName = matchedAuthor;
@@ -3325,7 +3907,7 @@ export function createApiApp(): express.Express {
       slug: slug || `articulo-${Date.now()}`,
       articleNumber:
         sanitizeText(body.articleNumber, 60) ||
-        `Art. ${String(store.blogPosts.length + 1).padStart(2, '0')} · Boletín`,
+        `Art. ${String(store.blogPosts.length + 1).padStart(2, '0')} · Blog`,
       type,
       edition: sanitizeText(body.edition, 60) || 'Vol. VII · N.º 43',
       date:
@@ -3412,7 +3994,7 @@ export function createApiApp(): express.Express {
     const idx = store.blogPosts.findIndex((p) => p.id === id);
 
     if (idx === -1) {
-      res.status(404).json({ error: 'Artículo del Boletín no encontrado.' });
+      res.status(404).json({ error: 'Artículo del Blog no encontrado.' });
       return;
     }
 
@@ -3446,7 +4028,7 @@ export function createApiApp(): express.Express {
         ? existing.author.name
         : '');
     if (!matchedAuthor) {
-      res.status(400).json({ error: 'Autor(es) inválido(s) para el Boletín.' });
+      res.status(400).json({ error: 'Autor(es) inválido(s) para el Blog.' });
       return;
     }
     const authorName = matchedAuthor;
@@ -3595,7 +4177,7 @@ export function createApiApp(): express.Express {
     markStoreHydratedNow();
     const sheetsSync = await deleteSheetRowsIfAutoEnabled(
       store,
-      'Boletin',
+      'Blog',
       'ID_Articulo',
       [id]
     );
@@ -3616,7 +4198,9 @@ export function createApiApp(): express.Express {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const fullName = sanitizeText(body.fullName, 140);
       const email = sanitizeText(body.email, 140).toLowerCase();
-      const rawInterest = sanitizeText(body.interestArea, 120) as NewsletterInterestArea;
+      const rawInterest = normalizeNewsletterInterestInput(
+        sanitizeText(body.interestArea, 120)
+      ) as NewsletterInterestArea;
 
       if (!fullName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         res.status(400).json({
@@ -3627,14 +4211,14 @@ export function createApiApp(): express.Express {
 
       if (store.newsletterSubscribers.some((s) => s.email.toLowerCase() === email)) {
         res.status(409).json({
-          error: 'Este correo ya está registrado en la lista de suscriptores del Boletín.',
+          error: 'Este correo ya está registrado en la lista de suscriptores del Blog.',
         });
         return;
       }
 
       const interestArea: NewsletterInterestArea = ALLOWED_NEWSLETTER_INTERESTS.has(rawInterest)
         ? rawInterest
-        : 'Boletín completo (artículos, noticias y eventos)';
+        : 'Blog completo (artículos, noticias y eventos)';
 
       const adminSubSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
       const subscriber: NewsletterSubscriberRecord = {
@@ -3689,19 +4273,44 @@ export function createApiApp(): express.Express {
           target.interestArea = nextInterest;
         }
       }
+      const touchedUsers: RegisteredUser[] = [];
       if (body.status === 'Activo' || body.status === 'Dado de baja') {
         target.status = body.status as NewsletterSubscriberStatus;
+        const targetEmail = (target.email || '').trim().toLowerCase();
+        if (target.status === 'Dado de baja') {
+          const optOutAt = target.unsubscribedAt || new Date().toISOString();
+          target.unsubscribedAt = optOutAt;
+          for (const user of store.registeredUsers) {
+            if ((user.email || '').trim().toLowerCase() === targetEmail) {
+              user.emailConsent = false;
+              user.emailUnsubscribedAt = optOutAt;
+              touchedUsers.push(user);
+            }
+          }
+        } else {
+          target.unsubscribedAt = undefined;
+          for (const user of store.registeredUsers) {
+            if ((user.email || '').trim().toLowerCase() === targetEmail) {
+              user.emailConsent = true;
+              user.emailUnsubscribedAt = undefined;
+              touchedUsers.push(user);
+            }
+          }
+        }
       }
 
       writeStore(store);
       markStoreHydratedNow();
-      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-        buildSubscribersSheet([target]),
-      ]);
+      const sheetsToSync: GoogleSheetSyncPayload[] = [buildSubscribersSheet([target])];
+      if (touchedUsers.length > 0) {
+        sheetsToSync.push(buildUsersSheet(touchedUsers));
+      }
+      const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
 
       res.json({
         subscriber: target,
         newsletterSubscribers: store.newsletterSubscribers,
+        registeredUsers: store.registeredUsers.map(sanitizeRegisteredUserForClient),
         googleSheets: store.googleSheets,
         sheetsSync,
       });
@@ -3740,6 +4349,146 @@ export function createApiApp(): express.Express {
     }
   );
 
+  const resolveRecipientPersonalizationValues = (
+    recipient: NewsletterSubscriberRecord,
+    store: ArchiveStoreState
+  ) => {
+    const emailKey = (recipient.email || '').trim().toLowerCase();
+    const matchedUser = store.registeredUsers.find(
+      (u) => (u.email || '').trim().toLowerCase() === emailKey
+    );
+    const matchedStaff = store.staffAccounts.find(
+      (s) => (s.email || '').trim().toLowerCase() === emailKey
+    );
+
+    const fullName =
+      (matchedUser ? `${matchedUser.firstName} ${matchedUser.lastName}`.trim() : '') ||
+      (matchedStaff?.fullName || '').trim() ||
+      (recipient.fullName || '').trim() ||
+      'Estimado(a) miembro de nuestra comunidad';
+
+    const firstSpaceIdx = fullName.indexOf(' ');
+    const firstName =
+      (matchedUser?.firstName || '').trim() ||
+      (firstSpaceIdx > 0 ? fullName.slice(0, firstSpaceIdx).trim() : fullName);
+    const lastName =
+      (matchedUser?.lastName || '').trim() ||
+      (firstSpaceIdx > 0 ? fullName.slice(firstSpaceIdx + 1).trim() : '');
+
+    return {
+      firstName,
+      lastName,
+      fullName,
+      email: (recipient.email || '').trim(),
+      profile:
+        (
+          matchedUser?.profile ||
+          matchedStaff?.department ||
+          (recipient.source &&
+          recipient.source !== 'Portal Web' &&
+          recipient.source !== 'Artículo Blog'
+            ? recipient.source
+            : 'Suscriptor del Blog')
+        ).trim(),
+      institution: (
+        matchedUser?.institution ||
+        matchedStaff?.institution ||
+        store.systemConfig.institutionName ||
+        'Acervo Histórico del Estado Zulia'
+      ).trim(),
+      municipality: (matchedUser?.municipality || '').trim(),
+      interest: (
+        recipient.interestArea || 'Blog completo (artículos, noticias y eventos)'
+      ).trim(),
+    };
+  };
+
+  const applyPersonalizationVariables = (
+    template: string,
+    values: {
+      firstName: string;
+      lastName: string;
+      fullName: string;
+      email: string;
+      profile: string;
+      institution: string;
+      municipality: string;
+      interest: string;
+    }
+  ): string => {
+    if (!template) return '';
+    const replaced = template
+      .replace(/\[\s*(?:nombre|primer_nombre)\s*\]|\{\{\s*primer_nombre\s*\}\}/gi, values.firstName)
+      .replace(/\[\s*apellidos?\s*\]|\{\{\s*apellidos?\s*\}\}/gi, values.lastName)
+      .replace(/\[\s*nombre_completo\s*\]|\{\{\s*nombre(?:_completo)?\s*\}\}/gi, values.fullName)
+      .replace(/\[\s*(?:correo|email)\s*\]|\{\{\s*(?:correo|email)\s*\}\}/gi, values.email)
+      .replace(/\[\s*perfil\s*\]|\{\{\s*perfil\s*\}\}/gi, values.profile)
+      .replace(/\[\s*instituci[oó]n\s*\]|\{\{\s*instituci[oó]n\s*\}\}/gi, values.institution)
+      .replace(/\[\s*municipio\s*\]|\{\{\s*municipio\s*\}\}/gi, values.municipality)
+      .replace(/\[\s*inter[eé]s\s*\]|\{\{\s*inter[eé]s\s*\}\}/gi, values.interest);
+
+    return replaced
+      .replace(/[^\S\r\n]{2,}/g, ' ')
+      .replace(/[^\S\r\n]+([,.;:!?])/g, '$1')
+      .trim();
+  };
+
+  const CAMPAIGN_VARIABLE_REGEX =
+    /\[\s*(?:nombre|primer_nombre|apellidos?|nombre_completo|correo|email|perfil|instituci[oó]n|municipio|inter[eé]s)\s*\]|\{\{\s*(?:nombre|primer_nombre|apellidos?|nombre_completo|correo|email|perfil|instituci[oó]n|municipio|inter[eé]s)\s*\}\}/i;
+
+  const sanitizeCampaignBlocks = (raw: unknown): EmailCampaignBlock[] | undefined => {
+    if (!Array.isArray(raw)) return undefined;
+    const validTypes = new Set<EmailCampaignBlockType>([
+      'text',
+      'articles',
+      'callout',
+      'cta',
+      'divider',
+    ]);
+    const blocks: EmailCampaignBlock[] = [];
+    for (let i = 0; i < raw.length && blocks.length < 30; i += 1) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const type = sanitizeText(obj.type, 24) as EmailCampaignBlockType;
+      if (!validTypes.has(type)) continue;
+      const id = sanitizeText(obj.id, 80) || `blk-${i + 1}`;
+      const heading = sanitizeText(obj.heading, 200);
+      const content = sanitizeText(obj.content, 3000);
+      const ctaLabel = sanitizeText(obj.ctaLabel, 80);
+      const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(obj.ctaUrl, 500));
+      blocks.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        ...(content ? { content } : {}),
+        ...(ctaLabel ? { ctaLabel } : {}),
+        ...(ctaUrl ? { ctaUrl } : {}),
+      });
+    }
+    return blocks.length > 0 ? blocks : undefined;
+  };
+
+  const deriveIntroFromBlocks = (blocks?: EmailCampaignBlock[]): string => {
+    if (!blocks || blocks.length === 0) return '';
+    return blocks
+      .filter((b) => b.type === 'text' || b.type === 'callout')
+      .map((b) => [b.heading?.trim(), b.content?.trim()].filter(Boolean).join('\n'))
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, 2400);
+  };
+
+  const campaignBlocksHaveContent = (blocks?: EmailCampaignBlock[]): boolean => {
+    if (!blocks || blocks.length === 0) return false;
+    return blocks.some(
+      (b) =>
+        ((b.type === 'text' || b.type === 'callout') &&
+          (Boolean(b.content?.trim()) || Boolean(b.heading?.trim()))) ||
+        (b.type === 'cta' && Boolean(b.ctaLabel?.trim()) && Boolean(b.ctaUrl?.trim()))
+    );
+  };
+
   const executeCampaignDispatch = async (params: {
     store: ArchiveStoreState;
     campaign: NewsletterCampaignRecord;
@@ -3748,6 +4497,7 @@ export function createApiApp(): express.Express {
     segmentLabel: string;
     actorName: string;
     shareUrl?: string;
+    portalBaseUrl?: string;
   }): Promise<NewsletterCampaignRecord> => {
     const {
       store,
@@ -3757,8 +4507,105 @@ export function createApiApp(): express.Express {
       segmentLabel,
       actorName,
       shareUrl,
+      portalBaseUrl,
     } = params;
-    const { htmlBody, textBody } = buildNewsletterEmailContent({
+    const isBirthdayCampaign = campaign.segment === 'Cumpleaños';
+    const blocksHaveToken = (campaign.blocks ?? []).some(
+      (b) =>
+        CAMPAIGN_VARIABLE_REGEX.test(b.heading || '') ||
+        CAMPAIGN_VARIABLE_REGEX.test(b.content || '') ||
+        CAMPAIGN_VARIABLE_REGEX.test(b.ctaLabel || '')
+    );
+    const hasPersonalizationToken =
+      isBirthdayCampaign ||
+      blocksHaveToken ||
+      CAMPAIGN_VARIABLE_REGEX.test(campaign.subject) ||
+      CAMPAIGN_VARIABLE_REGEX.test(campaign.introText);
+    const resolvedPortalOrigin = (
+      portalBaseUrl ||
+      (shareUrl ? shareUrl.replace(/\/#blog\/?$/i, '') : '') ||
+      resolvePortalBaseUrl()
+    ).replace(/\/+$/, '');
+
+    const personalizeBlocks = (
+      blocks: EmailCampaignBlock[] | undefined,
+      values: ReturnType<typeof resolveRecipientPersonalizationValues>
+    ): EmailCampaignBlock[] | undefined => {
+      if (!blocks || blocks.length === 0) return undefined;
+      return blocks.map((block) => ({
+        ...block,
+        ...(block.heading
+          ? { heading: applyPersonalizationVariables(block.heading, values) }
+          : {}),
+        ...(block.content
+          ? { content: applyPersonalizationVariables(block.content, values) }
+          : {}),
+        ...(block.ctaLabel
+          ? { ctaLabel: applyPersonalizationVariables(block.ctaLabel, values) }
+          : {}),
+      }));
+    };
+
+    const buildContentForRecipient = (recipient: NewsletterSubscriberRecord) => {
+      const personalValues = hasPersonalizationToken
+        ? resolveRecipientPersonalizationValues(recipient, store)
+        : null;
+      const personalizedSubject =
+        hasPersonalizationToken && personalValues
+          ? applyPersonalizationVariables(campaign.subject, personalValues)
+          : campaign.subject;
+      const personalizedIntro =
+        hasPersonalizationToken && personalValues
+          ? applyPersonalizationVariables(campaign.introText, personalValues)
+          : campaign.introText;
+      const personalizedBlocks =
+        hasPersonalizationToken && personalValues
+          ? personalizeBlocks(campaign.blocks, personalValues)
+          : campaign.blocks;
+      const { unsubscribeUrl, listUnsubscribeUrl } = buildRecipientUnsubscribeLinks(
+        resolvedPortalOrigin,
+        recipient.email
+      );
+      const content = buildNewsletterEmailContent({
+        institutionName: store.systemConfig.institutionName,
+        institutionSubtitle: store.systemConfig.subtitle,
+        institutionCity: store.systemConfig.city,
+        institutionAddress: store.systemConfig.address,
+        institutionHours: store.systemConfig.hours,
+        institutionPhone: store.systemConfig.phone,
+        institutionEmail: store.systemConfig.email,
+        shareUrl,
+        unsubscribeUrl,
+        subject: personalizedSubject,
+        introText: personalizedIntro,
+        blocks: personalizedBlocks,
+        segmentLabel,
+        ctaLabel: campaign.ctaLabel,
+        ctaUrl: campaign.ctaUrl,
+        isBirthdayCampaign,
+        articles: selectedArticles,
+      });
+      return {
+        subject: personalizedSubject,
+        htmlBody: content.htmlBody,
+        textBody: content.textBody,
+        unsubscribeUrl,
+        listUnsubscribeUrl,
+      };
+    };
+
+    const fallbackSampleValues = {
+      firstName: 'Estimado(a)',
+      lastName: 'investigador(a)',
+      fullName: 'Estimado(a) investigador(a)',
+      email: store.systemConfig.email,
+      profile: 'Investigador',
+      institution: store.systemConfig.institutionName,
+      municipality: store.systemConfig.city,
+      interest: 'Blog completo (artículos, noticias y eventos)',
+    };
+
+    const fallbackSampleContent = buildNewsletterEmailContent({
       institutionName: store.systemConfig.institutionName,
       institutionSubtitle: store.systemConfig.subtitle,
       institutionCity: store.systemConfig.city,
@@ -3767,11 +4614,17 @@ export function createApiApp(): express.Express {
       institutionPhone: store.systemConfig.phone,
       institutionEmail: store.systemConfig.email,
       shareUrl,
-      subject: campaign.subject,
-      introText: campaign.introText,
+      unsubscribeUrl: targetSubscribers[0]
+        ? buildRecipientUnsubscribeLinks(resolvedPortalOrigin, targetSubscribers[0].email)
+            .unsubscribeUrl
+        : undefined,
+      subject: applyPersonalizationVariables(campaign.subject, fallbackSampleValues),
+      introText: applyPersonalizationVariables(campaign.introText, fallbackSampleValues),
+      blocks: personalizeBlocks(campaign.blocks, fallbackSampleValues),
       segmentLabel,
       ctaLabel: campaign.ctaLabel,
       ctaUrl: campaign.ctaUrl,
+      isBirthdayCampaign,
       articles: selectedArticles,
     });
 
@@ -3783,16 +4636,26 @@ export function createApiApp(): express.Express {
     let deliveryDetails =
       'Campaña guardada en historial. Configure el envío directo por Gmail (GMAIL_USER / GMAIL_APP_PASSWORD) o el Web App de Google Apps Script para enviar correos automáticamente.';
 
+    const personalizedRecipients = targetSubscribers.map((s) => {
+      const personal = buildContentForRecipient(s);
+      return {
+        email: s.email,
+        name: s.fullName,
+        subject: personal.subject,
+        htmlBody: personal.htmlBody,
+        textBody: personal.textBody,
+        unsubscribeUrl: personal.unsubscribeUrl,
+        listUnsubscribeUrl: personal.listUnsubscribeUrl,
+      };
+    });
+
     if (directMailStatus.configured) {
       const smtpRes = await sendNewsletterViaDirectSmtp({
         subject: campaign.subject,
-        htmlBody,
-        textBody,
+        htmlBody: fallbackSampleContent.htmlBody,
+        textBody: fallbackSampleContent.textBody,
         senderName: store.systemConfig.institutionName,
-        recipients: targetSubscribers.map((s) => ({
-          email: s.email,
-          name: s.fullName,
-        })),
+        recipients: personalizedRecipients,
       });
 
       sentCount = smtpRes.sentCount;
@@ -3805,7 +4668,7 @@ export function createApiApp(): express.Express {
             : 'Enviada';
       deliveryDetails = smtpRes.message;
 
-      if (sentCount > 0) {
+      if (sentCount > 0 && !isBirthdayCampaign) {
         const deliveredSet = new Set(targetSubscribers.map((s) => s.id));
         store.newsletterSubscribers = store.newsletterSubscribers.map((s) =>
           deliveredSet.has(s.id) ? { ...s, lastSentAt: nowIso } : s
@@ -3815,13 +4678,18 @@ export function createApiApp(): express.Express {
       const dispatchRes = await sendNewsletterViaGoogleAppsScript(
         store.googleSheets.webhookUrl,
         {
-          subject: campaign.subject,
-          htmlBody,
-          textBody,
+          subject: personalizedRecipients[0]?.subject || campaign.subject,
+          htmlBody:
+            personalizedRecipients[0]?.htmlBody || fallbackSampleContent.htmlBody,
+          textBody:
+            personalizedRecipients[0]?.textBody || fallbackSampleContent.textBody,
           senderName: store.systemConfig.institutionName,
-          recipients: targetSubscribers.map((s) => ({
-            email: s.email,
-            name: s.fullName,
+          recipients: personalizedRecipients.map((r) => ({
+            email: r.email,
+            name: r.name,
+            subject: r.subject,
+            htmlBody: r.htmlBody,
+            textBody: r.textBody,
           })),
         }
       );
@@ -3840,9 +4708,13 @@ export function createApiApp(): express.Express {
             : failedCount > 0
               ? 'Parcial'
               : 'Enviada';
-        deliveryDetails = dispatchRes.message;
+        deliveryDetails = isBirthdayCampaign
+          ? `Felicitación enviada a ${sentCount} destinatario(s)${
+              failedCount > 0 ? ` (${failedCount} con error).` : '.'
+            }`
+          : dispatchRes.message;
 
-        if (sentCount > 0) {
+        if (sentCount > 0 && !isBirthdayCampaign) {
           const deliveredSet = new Set(targetSubscribers.map((s) => s.id));
           store.newsletterSubscribers = store.newsletterSubscribers.map((s) =>
             deliveredSet.has(s.id) ? { ...s, lastSentAt: nowIso } : s
@@ -3896,7 +4768,8 @@ export function createApiApp(): express.Express {
 
       const campaignName = sanitizeText(body.campaignName, 160);
       const subject = sanitizeText(body.subject, 200);
-      const introText = sanitizeText(body.introText, 2400);
+      const blocks = sanitizeCampaignBlocks(body.blocks);
+      const introText = sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks);
       const ctaLabel = sanitizeText(body.ctaLabel, 80);
       const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
       const rawArticleIds = Array.isArray(body.articleIds)
@@ -3915,9 +4788,9 @@ export function createApiApp(): express.Express {
       const selectedArticles = store.blogPosts.filter((p) =>
         rawArticleIds.includes(p.id)
       );
-      if (selectedArticles.length === 0 && !introText) {
+      if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
         res.status(400).json({
-          error: 'Seleccione al menos un artículo del Boletín o redacte un mensaje editorial.',
+          error: 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
         });
         return;
       }
@@ -3925,6 +4798,7 @@ export function createApiApp(): express.Express {
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
         registeredUsers: store.registeredUsers,
+        staffAccounts: store.staffAccounts,
         rawSegment: sanitizeText(body.segment, 120),
         rawTargetInterests: body.targetInterests,
         includeFullBulletinSubscribers,
@@ -3937,6 +4811,7 @@ export function createApiApp(): express.Express {
         campaignName: campaignName || subject,
         subject,
         introText,
+        ...(blocks ? { blocks } : {}),
         ctaLabel: ctaLabel || undefined,
         ctaUrl: ctaUrl || undefined,
         articleIds: selectedArticles.map((a) => a.id),
@@ -3946,12 +4821,15 @@ export function createApiApp(): express.Express {
           resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
         includeFullBulletinSubscribers,
         recipientIds:
-          resolved.segment === 'Selección manual' ? resolved.recipientIds : undefined,
+          (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
+          resolved.recipientIds.length > 0
+            ? resolved.recipientIds
+            : undefined,
         recipientCount: resolved.targetSubscribers.length,
         sentCount: 0,
         failedCount: 0,
         status: 'Borrador',
-        deliveryDetails: `Borrador listo para ${resolved.targetSubscribers.length} suscriptor(es) activos en «${resolved.segmentLabel}».`,
+        deliveryDetails: `Borrador listo para ${resolved.targetSubscribers.length} destinatario(s) en «${resolved.segmentLabel}».`,
         createdAt: new Date().toISOString(),
         sentBy: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
       };
@@ -3992,9 +4870,11 @@ export function createApiApp(): express.Express {
       const existing = store.newsletterCampaigns[idx];
       const campaignName = sanitizeText(body.campaignName, 160) || existing.campaignName;
       const subject = sanitizeText(body.subject, 200) || existing.subject;
+      const blocks =
+        body.blocks !== undefined ? sanitizeCampaignBlocks(body.blocks) : existing.blocks;
       const introText =
         body.introText !== undefined
-          ? sanitizeText(body.introText, 2400)
+          ? sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks)
           : existing.introText;
       const ctaLabel =
         body.ctaLabel !== undefined
@@ -4015,9 +4895,9 @@ export function createApiApp(): express.Express {
       const selectedArticles = store.blogPosts.filter((p) =>
         rawArticleIds.includes(p.id)
       );
-      if (selectedArticles.length === 0 && !introText) {
+      if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
         res.status(400).json({
-          error: 'Seleccione al menos un artículo del Boletín o redacte un mensaje editorial.',
+          error: 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
         });
         return;
       }
@@ -4025,6 +4905,7 @@ export function createApiApp(): express.Express {
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
         registeredUsers: store.registeredUsers,
+        staffAccounts: store.staffAccounts,
         rawSegment:
           body.segment !== undefined
             ? sanitizeText(body.segment, 120)
@@ -4043,6 +4924,7 @@ export function createApiApp(): express.Express {
         campaignName: campaignName || subject,
         subject,
         introText,
+        ...(blocks ? { blocks } : { blocks: undefined }),
         ctaLabel: ctaLabel || undefined,
         ctaUrl: ctaUrl || undefined,
         articleIds: selectedArticles.map((a) => a.id),
@@ -4052,13 +4934,16 @@ export function createApiApp(): express.Express {
           resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
         includeFullBulletinSubscribers,
         recipientIds:
-          resolved.segment === 'Selección manual' ? resolved.recipientIds : undefined,
+          (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
+          resolved.recipientIds.length > 0
+            ? resolved.recipientIds
+            : undefined,
         recipientCount: resolved.targetSubscribers.length,
         status: existing.status === 'Enviada' ? existing.status : 'Borrador',
         deliveryDetails:
           existing.status === 'Enviada'
             ? existing.deliveryDetails
-            : `Borrador actualizado para ${resolved.targetSubscribers.length} suscriptor(es) activos en «${resolved.segmentLabel}».`,
+            : `Borrador actualizado para ${resolved.targetSubscribers.length} destinatario(s) en «${resolved.segmentLabel}».`,
         sentBy: authReq.adminStaff?.fullName || existing.sentBy,
       };
 
@@ -4097,6 +4982,7 @@ export function createApiApp(): express.Express {
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
         registeredUsers: store.registeredUsers,
+        staffAccounts: store.staffAccounts,
         rawSegment: existing.segment,
         rawTargetInterests: existing.targetInterests,
         includeFullBulletinSubscribers: existing.includeFullBulletinSubscribers !== false,
@@ -4106,7 +4992,9 @@ export function createApiApp(): express.Express {
       if (resolved.targetSubscribers.length === 0) {
         res.status(400).json({
           error:
-            'No existen suscriptores activos en la segmentación configurada para esta campaña.',
+            existing.segment === 'Cumpleaños'
+              ? 'No existen usuarios o funcionarios activos seleccionados ni cumpleañeros con fecha registrada para hoy.'
+              : 'No existen suscriptores activos en la segmentación configurada para esta campaña.',
         });
         return;
       }
@@ -4115,10 +5003,8 @@ export function createApiApp(): express.Express {
         existing.articleIds.includes(p.id)
       );
 
-      const reqOrigin =
-        sanitizeOptionalCtaUrl(req.headers.origin) ||
-        (req.get('host') ? `${req.protocol}://${req.get('host')}` : '');
-      const shareUrl = reqOrigin ? `${reqOrigin.replace(/\/+$/, '')}/#boletin` : undefined;
+      const portalBaseUrl = resolvePortalBaseUrl(req);
+      const shareUrl = `${portalBaseUrl}/#blog`;
 
       const sentCampaign = await executeCampaignDispatch({
         store,
@@ -4128,12 +5014,13 @@ export function createApiApp(): express.Express {
         segmentLabel: resolved.segmentLabel,
         actorName: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
         shareUrl,
+        portalBaseUrl,
       });
 
       const sheetsToSync: GoogleSheetSyncPayload[] = [
         buildCampaignsSheet([sentCampaign]),
       ];
-      if (sentCampaign.sentCount > 0) {
+      if (sentCampaign.sentCount > 0 && sentCampaign.segment !== 'Cumpleaños') {
         sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
       }
       const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
@@ -4193,7 +5080,8 @@ export function createApiApp(): express.Express {
       const campaignId = sanitizeText(body.campaignId, 100);
       const campaignName = sanitizeText(body.campaignName, 160);
       const subject = sanitizeText(body.subject, 200);
-      const introText = sanitizeText(body.introText, 2400);
+      const blocks = sanitizeCampaignBlocks(body.blocks);
+      const introText = sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks);
       const ctaLabel = sanitizeText(body.ctaLabel, 80);
       const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
       const rawArticleIds = Array.isArray(body.articleIds)
@@ -4204,7 +5092,7 @@ export function createApiApp(): express.Express {
 
       if (!subject) {
         res.status(400).json({
-          error: 'Indique el asunto del correo electrónico para enviar el Boletín.',
+          error: 'Indique el asunto del correo electrónico para enviar el Blog.',
         });
         return;
       }
@@ -4212,9 +5100,9 @@ export function createApiApp(): express.Express {
       const selectedArticles = store.blogPosts.filter((p) =>
         rawArticleIds.includes(p.id)
       );
-      if (selectedArticles.length === 0 && !introText) {
+      if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
         res.status(400).json({
-          error: 'Seleccione al menos un artículo del Boletín o redacte un mensaje editorial.',
+          error: 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
         });
         return;
       }
@@ -4222,6 +5110,7 @@ export function createApiApp(): express.Express {
       const resolved = resolveCampaignSegmentation({
         subscribers: store.newsletterSubscribers,
         registeredUsers: store.registeredUsers,
+        staffAccounts: store.staffAccounts,
         rawSegment: sanitizeText(body.segment, 120),
         rawTargetInterests: body.targetInterests,
         includeFullBulletinSubscribers,
@@ -4231,7 +5120,9 @@ export function createApiApp(): express.Express {
       if (resolved.targetSubscribers.length === 0) {
         res.status(400).json({
           error:
-            'No existen suscriptores activos en el segmento seleccionado para realizar el envío.',
+            resolved.segment === 'Cumpleaños'
+              ? 'No existen usuarios o funcionarios activos seleccionados ni cumpleañeros con fecha registrada para hoy.'
+              : 'No existen suscriptores activos en el segmento seleccionado para realizar el envío.',
         });
         return;
       }
@@ -4245,6 +5136,7 @@ export function createApiApp(): express.Express {
         campaignName: campaignName || subject,
         subject,
         introText,
+        ...(blocks ? { blocks } : {}),
         ctaLabel: ctaLabel || undefined,
         ctaUrl: ctaUrl || undefined,
         articleIds: selectedArticles.map((a) => a.id),
@@ -4254,7 +5146,10 @@ export function createApiApp(): express.Express {
           resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
         includeFullBulletinSubscribers,
         recipientIds:
-          resolved.segment === 'Selección manual' ? resolved.recipientIds : undefined,
+          (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
+          resolved.recipientIds.length > 0
+            ? resolved.recipientIds
+            : undefined,
         recipientCount: resolved.targetSubscribers.length,
         sentCount: 0,
         failedCount: 0,
@@ -4264,10 +5159,8 @@ export function createApiApp(): express.Express {
         sentBy: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
       };
 
-      const reqOrigin =
-        sanitizeOptionalCtaUrl(req.headers.origin) ||
-        (req.get('host') ? `${req.protocol}://${req.get('host')}` : '');
-      const shareUrl = reqOrigin ? `${reqOrigin.replace(/\/+$/, '')}/#boletin` : undefined;
+      const portalBaseUrl = resolvePortalBaseUrl(req);
+      const shareUrl = `${portalBaseUrl}/#blog`;
 
       const campaign = await executeCampaignDispatch({
         store,
@@ -4277,12 +5170,13 @@ export function createApiApp(): express.Express {
         segmentLabel: resolved.segmentLabel,
         actorName: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
         shareUrl,
+        portalBaseUrl,
       });
 
       const sheetsToSync: GoogleSheetSyncPayload[] = [
         buildCampaignsSheet([campaign]),
       ];
-      if (campaign.sentCount > 0) {
+      if (campaign.sentCount > 0 && campaign.segment !== 'Cumpleaños') {
         sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
       }
       const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
@@ -5174,6 +6068,16 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const birthDateCheck = sanitizeOptionalBirthDate(body.birthDate);
+    if (!birthDateCheck.valid) {
+      res.status(400).json({
+        error: 'Ingrese una fecha de cumpleaños válida (YYYY-MM-DD).',
+      });
+      return;
+    }
+
+    const emailConsent =
+      body.emailConsent !== undefined ? Boolean(body.emailConsent) : false;
     const passwordCreds = rawPassword ? createSaltedPasswordHash(rawPassword) : null;
 
     const newUser: RegisteredUser = {
@@ -5193,6 +6097,8 @@ export function createApiApp(): express.Express {
       parish,
       profile,
       institution: userInstitution,
+      emailConsent,
+      ...(birthDateCheck.value ? { birthDate: birthDateCheck.value } : {}),
       ...(passwordCreds
         ? { passwordSalt: passwordCreds.salt, passwordHash: passwordCreds.hash }
         : {}),
@@ -5200,14 +6106,64 @@ export function createApiApp(): express.Express {
     };
 
     store.registeredUsers = [newUser, ...store.registeredUsers];
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const existingSubIdx = store.newsletterSubscribers.findIndex(
+      (s) => s.email.trim().toLowerCase() === normalizedEmail
+    );
+    let syncedSubscriber: NewsletterSubscriberRecord | null = null;
+    if (emailConsent) {
+      if (existingSubIdx >= 0) {
+        const updatedSub: NewsletterSubscriberRecord = {
+          ...store.newsletterSubscribers[existingSubIdx],
+          fullName: `${firstName} ${lastName}`.trim(),
+          status: 'Activo',
+          unsubscribedAt: undefined,
+        };
+        store.newsletterSubscribers[existingSubIdx] = updatedSub;
+        syncedSubscriber = updatedSub;
+      } else {
+        const subSiglas = getInstitutionSiglas(
+          store.systemConfig.institutionName,
+          store.systemConfig.institutionSiglas
+        );
+        const createdSub: NewsletterSubscriberRecord = {
+          id: `sub-${subSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+          folio: `BOL-${subSiglas}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+          fullName: `${firstName} ${lastName}`.trim(),
+          email: normalizedEmail,
+          interestArea: 'Blog completo (artículos, noticias y eventos)',
+          source: 'Registro de Usuario',
+          status: 'Activo',
+          createdAt: new Date().toISOString(),
+        };
+        store.newsletterSubscribers = [createdSub, ...store.newsletterSubscribers];
+        syncedSubscriber = createdSub;
+      }
+    } else if (existingSubIdx >= 0) {
+      const optOutAt =
+        store.newsletterSubscribers[existingSubIdx].unsubscribedAt ||
+        new Date().toISOString();
+      const updatedSub: NewsletterSubscriberRecord = {
+        ...store.newsletterSubscribers[existingSubIdx],
+        status: 'Dado de baja',
+        unsubscribedAt: optOutAt,
+      };
+      store.newsletterSubscribers[existingSubIdx] = updatedSub;
+      syncedSubscriber = updatedSub;
+    }
+
     writeStore(store);
     markStoreHydratedNow();
-    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-      buildUsersSheet([newUser]),
-    ]);
+    const sheetsToSync: GoogleSheetSyncPayload[] = [buildUsersSheet([newUser])];
+    if (syncedSubscriber) {
+      sheetsToSync.push(buildSubscribersSheet([syncedSubscriber]));
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
     res.status(201).json({
       user: sanitizeRegisteredUserForClient(newUser),
       registeredUsers: store.registeredUsers.map(sanitizeRegisteredUserForClient),
+      newsletterSubscribers: store.newsletterSubscribers,
       googleSheets: store.googleSheets,
       sheetsSync,
     });
@@ -5283,15 +6239,54 @@ export function createApiApp(): express.Express {
       user.passwordSalt = passwordCreds.salt;
       user.passwordHash = passwordCreds.hash;
     }
+    if (body.birthDate !== undefined) {
+      const birthDateCheck = sanitizeOptionalBirthDate(body.birthDate);
+      if (!birthDateCheck.valid) {
+        res.status(400).json({
+          error: 'Ingrese una fecha de cumpleaños válida (YYYY-MM-DD).',
+        });
+        return;
+      }
+      user.birthDate = birthDateCheck.value || undefined;
+    }
+
+    const touchedSubscribers: NewsletterSubscriberRecord[] = [];
+    if (typeof body.emailConsent === 'boolean') {
+      user.emailConsent = body.emailConsent;
+      const targetEmail = (user.email || '').trim().toLowerCase();
+      if (body.emailConsent) {
+        user.emailUnsubscribedAt = undefined;
+        for (const sub of store.newsletterSubscribers) {
+          if ((sub.email || '').trim().toLowerCase() === targetEmail) {
+            sub.status = 'Activo';
+            sub.unsubscribedAt = undefined;
+            touchedSubscribers.push(sub);
+          }
+        }
+      } else {
+        const optOutAt = user.emailUnsubscribedAt || new Date().toISOString();
+        user.emailUnsubscribedAt = optOutAt;
+        for (const sub of store.newsletterSubscribers) {
+          if ((sub.email || '').trim().toLowerCase() === targetEmail) {
+            sub.status = 'Dado de baja';
+            sub.unsubscribedAt = optOutAt;
+            touchedSubscribers.push(sub);
+          }
+        }
+      }
+    }
 
     writeStore(store);
     markStoreHydratedNow();
-    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-      buildUsersSheet([user]),
-    ]);
+    const sheetsToSync: GoogleSheetSyncPayload[] = [buildUsersSheet([user])];
+    if (touchedSubscribers.length > 0) {
+      sheetsToSync.push(buildSubscribersSheet(touchedSubscribers));
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
     res.json({
       user: sanitizeRegisteredUserForClient(user),
       registeredUsers: store.registeredUsers.map(sanitizeRegisteredUserForClient),
+      newsletterSubscribers: store.newsletterSubscribers,
       googleSheets: store.googleSheets,
       sheetsSync,
     });
@@ -5450,6 +6445,14 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const birthDateCheck = sanitizeOptionalBirthDate(body.birthDate);
+      if (!birthDateCheck.valid) {
+        res.status(400).json({
+          error: 'Ingrese una fecha de cumpleaños válida (YYYY-MM-DD).',
+        });
+        return;
+      }
+
       const passwordCreds = rawPassword ? createSaltedPasswordHash(rawPassword) : null;
       const salt = passwordCreds?.salt;
       const hash = passwordCreds?.hash;
@@ -5471,6 +6474,7 @@ export function createApiApp(): express.Express {
         roleId,
         status: body.status === 'Suspendido' ? 'Suspendido' : 'Activo',
         isProtected: false,
+        ...(birthDateCheck.value ? { birthDate: birthDateCheck.value } : {}),
         passwordSalt: salt,
         passwordHash: hash,
         lastActiveAt: new Date().toISOString(),
@@ -5643,6 +6647,16 @@ export function createApiApp(): express.Express {
         const passwordCreds = createSaltedPasswordHash(rawPassword);
         target.passwordSalt = passwordCreds.salt;
         target.passwordHash = passwordCreds.hash;
+      }
+      if (body.birthDate !== undefined) {
+        const birthDateCheck = sanitizeOptionalBirthDate(body.birthDate);
+        if (!birthDateCheck.valid) {
+          res.status(400).json({
+            error: 'Ingrese una fecha de cumpleaños válida (YYYY-MM-DD).',
+          });
+          return;
+        }
+        target.birthDate = birthDateCheck.value || undefined;
       }
 
       writeStore(store);

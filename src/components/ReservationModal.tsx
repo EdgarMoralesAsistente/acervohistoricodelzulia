@@ -185,6 +185,8 @@ export function ReservationModal({
   const [municipality, setMunicipality] = useState<string>('Maracaibo');
   const [parish, setParish] = useState<string>('');
   const [userProfile, setUserProfile] = useState<UserProfileType>('Investigador');
+  const [visitorBirthDate, setVisitorBirthDate] = useState<string>('');
+  const [emailConsent, setEmailConsent] = useState<boolean>(false);
 
   const [researchTopic, setResearchTopic] = useState<string>('');
 
@@ -536,6 +538,8 @@ export function ReservationModal({
               municipality: municipality.trim(),
               parish: parish.trim(),
               userProfile,
+              birthDate: visitorBirthDate.trim() || undefined,
+              emailConsent,
               researchTopic: researchTopic.trim(),
               items: basketItems,
             };
@@ -1169,6 +1173,24 @@ export function ReservationModal({
                             <dt className="text-[#4A5568]">Parroquia</dt>
                             <dd className="text-[#1A1A1A]">{foundUser.parish}</dd>
                           </div>
+                          <div className="sm:col-span-2">
+                            <dt className="text-[#4A5568]">Autorización de comunicaciones por email</dt>
+                            <dd className="mt-0.5">
+                              <span
+                                className={`inline-block px-2 py-0.5 text-[11px] font-medium border rounded ${
+                                  foundUser.emailConsent === false
+                                    ? 'text-[#4A5568] bg-[#F1F5F9] border-[#CBD5E1]'
+                                    : 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                }`}
+                              >
+                                {foundUser.emailConsent === false
+                                  ? foundUser.emailUnsubscribedAt
+                                    ? `Dado de baja (${new Date(foundUser.emailUnsubscribedAt).toLocaleDateString('es-VE')})`
+                                    : 'No autoriza envíos por email'
+                                  : 'Autorizado para recibir emails del Acervo Histórico'}
+                              </span>
+                            </dd>
+                          </div>
                         </dl>
                       </div>
                     )}
@@ -1355,6 +1377,46 @@ export function ReservationModal({
                             <option key={p} value={p} />
                           ))}
                         </datalist>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor="reg-cumpleanos"
+                          className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                        >
+                          Fecha de nacimiento / cumpleaños (opcional)
+                        </label>
+                        <input
+                          id="reg-cumpleanos"
+                          type="date"
+                          min="1900-01-01"
+                          max={todayIso}
+                          value={visitorBirthDate}
+                          onChange={(e) => setVisitorBirthDate(e.target.value)}
+                          className="w-full sm:w-1/2 px-3 py-2 text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:border-[#0F2C59]"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 pt-1">
+                        <label
+                          htmlFor="reg-email-consent"
+                          className="flex items-start gap-2.5 p-3 bg-white border border-[#E2E8F0] rounded-md cursor-pointer hover:border-[#0F2C59]/60 transition-colors"
+                        >
+                          <input
+                            id="reg-email-consent"
+                            type="checkbox"
+                            checked={emailConsent}
+                            onChange={(e) => setEmailConsent(e.target.checked)}
+                            className="mt-0.5 rounded border-[#CBD5E1] text-[#0F2C59] focus:ring-[#0F2C59]"
+                          />
+                          <span className="text-xs text-[#1A1A1A] leading-relaxed">
+                            <strong>Autorización de envío de emails (Buenas prácticas anti-spam):</strong>{' '}
+                            Autorizo al Acervo Histórico del Estado Zulia a enviarme correos electrónicos institucionales, entregas del Blog histórico y comunicados académicos.{' '}
+                            <span className="text-[#4A5568]">
+                              (Opcional; podrá darse de baja automáticamente con un clic en cualquier correo).
+                            </span>
+                          </span>
+                        </label>
                       </div>
                     </div>
                   </div>
