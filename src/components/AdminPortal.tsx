@@ -249,6 +249,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const systemConfigSaveTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<AdminTab>(activeTab);
   const editingConfigGuardRef = useRef<boolean>(false);
+  const lastOverviewSyncAtRef = useRef<number>(0);
+  const overviewInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -280,6 +282,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     ) => {
       const silent = Boolean(options?.silent);
       const forceSheets = Boolean(options?.forceSheets);
+      if (silent && overviewInFlightRef.current && !forceSheets) {
+        return;
+      }
+      overviewInFlightRef.current = true;
       if (!silent) {
         setLoadingData(true);
         setStatusError('');
@@ -295,6 +301,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         if (res.status === 401) {
           setAuthToken('');
           setCurrentUser(null);
+          setAuthError('Su sesión administrativa expiró. Ingrese nuevamente para continuar.');
           return;
         }
         if (!res.ok) throw new Error('Error cargando datos');
@@ -418,11 +425,13 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         if (data.loans && data.loans.length > 0) {
           setSelectedLoanId((prev) => prev || data.loans[0].id);
         }
+        lastOverviewSyncAtRef.current = Date.now();
       } catch {
         if (!silent) {
           setStatusError('No se pudieron cargar los módulos administrativos.');
         }
       } finally {
+        overviewInFlightRef.current = false;
         if (!silent) {
           setLoadingData(false);
         }
@@ -442,10 +451,15 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
     });
 
+    const FOCUS_REFRESH_THROTTLE_MS = 45_000;
+    const BACKGROUND_POLL_MS = 30_000;
+
     const handleFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void loadOverview(authToken, { silent: true, forceSheets: true });
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastOverviewSyncAtRef.current < FOCUS_REFRESH_THROTTLE_MS) {
+        return;
       }
+      void loadOverview(authToken, { silent: true });
     };
 
     window.addEventListener('focus', handleFocusOrVisible);
@@ -455,7 +469,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       if (document.visibilityState === 'visible') {
         void loadOverview(authToken, { silent: true });
       }
-    }, 15_000);
+    }, BACKGROUND_POLL_MS);
 
     return () => {
       unsubscribe();

@@ -707,10 +707,43 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
   };
 }
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+let inMemoryFallbackSessionSecret: string | null = null;
 
-const TOKEN_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
+function getSessionSecret(): string {
+  const explicitSecret = process.env.SESSION_SECRET?.trim();
+  if (explicitSecret) {
+    return explicitSecret;
+  }
+
+  // Derive a deterministic signing key from server-only private env vars so
+  // multiple Vercel serverless instances / cold starts share identical session verification
+  // even when SESSION_SECRET is not explicitly configured.
+  const privateEnvParts = [
+    process.env.GOOGLE_SHEETS_WEBHOOK_URL?.trim() || '',
+    process.env.GMAIL_APP_PASSWORD?.trim() || '',
+    process.env.SMTP_PASS?.trim() || '',
+    process.env.ADMIN_PASSCODE?.trim() || '',
+    process.env.SUPERADMIN_INITIAL_PASSWORD?.trim() || '',
+    process.env.GEMINI_API_KEY?.trim() &&
+    process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
+      ? process.env.GEMINI_API_KEY.trim()
+      : '',
+  ].filter(Boolean);
+
+  if (privateEnvParts.length > 0) {
+    return crypto
+      .createHmac('sha256', privateEnvParts.join('|'))
+      .update('ahez-admin-session-v1')
+      .digest('hex');
+  }
+
+  if (!inMemoryFallbackSessionSecret) {
+    inMemoryFallbackSessionSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return inMemoryFallbackSessionSecret;
+}
+
+const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
 interface SessionPayload {
   staffId: string;
@@ -926,7 +959,7 @@ function signAdminToken(staff: StaffAccount): string {
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const signature = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${signature}`;
@@ -937,7 +970,7 @@ function verifyAdminToken(token: string): SessionPayload | null {
   if (parts.length !== 2) return null;
   const [encoded, signature] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encoded)
     .digest('base64url');
 
