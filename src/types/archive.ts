@@ -274,6 +274,7 @@ export interface RegisteredUser {
   parish: string;
   profile: UserProfileType;
   institution?: string;
+  hasPassword?: boolean;
   createdAt: string;
 }
 
@@ -515,6 +516,7 @@ export interface StaffAccount {
   roleId: string;
   status: 'Activo' | 'Suspendido';
   isProtected?: boolean;
+  hasPassword?: boolean;
   lastActiveAt: string;
 }
 

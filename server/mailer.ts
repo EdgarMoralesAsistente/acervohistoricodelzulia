@@ -1,0 +1,209 @@
+import nodemailer from 'nodemailer';
+
+export interface DirectMailConfigStatus {
+  configured: boolean;
+  senderEmail: string;
+  providerLabel: string;
+}
+
+interface DirectSmtpConfig {
+  senderEmail: string;
+  providerLabel: string;
+  transporterOptions:
+    | {
+        service: 'gmail';
+        auth: {
+          user: string;
+          pass: string;
+        };
+      }
+    | {
+        host: string;
+        port: number;
+        secure: boolean;
+        auth: {
+          user: string;
+          pass: string;
+        };
+      };
+}
+
+function resolveDirectSmtpConfig(): DirectSmtpConfig | null {
+  const gmailUser = (process.env.GMAIL_USER || '').trim();
+  const gmailAppPassword = (process.env.GMAIL_APP_PASSWORD || '')
+    .replace(/\s+/g, '')
+    .trim();
+
+  if (gmailUser && gmailAppPassword) {
+    return {
+      senderEmail: gmailUser,
+      providerLabel: `Gmail SMTP directo (${gmailUser})`,
+      transporterOptions: {
+        service: 'gmail',
+        auth: {
+          user: gmailUser,
+          pass: gmailAppPassword,
+        },
+      },
+    };
+  }
+
+  const smtpHost = (process.env.SMTP_HOST || '').trim();
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  const smtpPort = Number.parseInt(process.env.SMTP_PORT || '465', 10) || 465;
+  const smtpFrom = (process.env.SMTP_FROM_EMAIL || smtpUser).trim();
+
+  if (smtpHost && smtpUser && smtpPass && smtpFrom) {
+    return {
+      senderEmail: smtpFrom,
+      providerLabel: `SMTP directo (${smtpFrom})`,
+      transporterOptions: {
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      },
+    };
+  }
+
+  return null;
+}
+
+export function getDirectMailConfigStatus(): DirectMailConfigStatus {
+  const cfg = resolveDirectSmtpConfig();
+  if (!cfg) {
+    return {
+      configured: false,
+      senderEmail: '',
+      providerLabel: '',
+    };
+  }
+  return {
+    configured: true,
+    senderEmail: cfg.senderEmail,
+    providerLabel: cfg.providerLabel,
+  };
+}
+
+export async function sendNewsletterViaDirectSmtp(payload: {
+  subject: string;
+  htmlBody: string;
+  textBody: string;
+  senderName: string;
+  recipients: Array<{ email: string; name: string }>;
+}): Promise<{
+  ok: boolean;
+  sentCount: number;
+  failedCount: number;
+  message: string;
+}> {
+  const cfg = resolveDirectSmtpConfig();
+  if (!cfg) {
+    return {
+      ok: false,
+      sentCount: 0,
+      failedCount: payload.recipients.length,
+      message: 'El envío directo por SMTP/Gmail no está configurado en el servidor.',
+    };
+  }
+
+  if (payload.recipients.length === 0) {
+    return {
+      ok: false,
+      sentCount: 0,
+      failedCount: 0,
+      message: 'No hay destinatarios activos seleccionados.',
+    };
+  }
+
+  const transporter = nodemailer.createTransport(cfg.transporterOptions);
+  const safeSenderName = (payload.senderName || 'Acervo Histórico del Estado Zulia')
+    .replace(/["\r\n]/g, '')
+    .trim();
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let lastError = '';
+
+  for (const recipient of payload.recipients) {
+    const email = (recipient.email || '').trim();
+    if (!email) continue;
+    try {
+      await transporter.sendMail({
+        from: `"${safeSenderName}" <${cfg.senderEmail}>`,
+        to: email,
+        subject: payload.subject,
+        text: payload.textBody || payload.subject,
+        html: payload.htmlBody || undefined,
+      });
+      sentCount += 1;
+    } catch (err) {
+      failedCount += 1;
+      lastError = err instanceof Error ? err.message : 'Error SMTP desconocido';
+    }
+  }
+
+  if (sentCount > 0) {
+    return {
+      ok: true,
+      sentCount,
+      failedCount,
+      message: `Boletín enviado desde ${cfg.senderEmail} a ${sentCount} suscriptor(es)${
+        failedCount > 0 ? ` (${failedCount} con error).` : '.'
+      }`,
+    };
+  }
+
+  return {
+    ok: false,
+    sentCount: 0,
+    failedCount: Math.max(failedCount, payload.recipients.length),
+    message: `No se pudo enviar el boletín desde ${cfg.senderEmail}: ${
+      lastError || 'verifique GMAIL_USER y GMAIL_APP_PASSWORD.'
+    }`,
+  };
+}
+
+export async function sendTestEmailViaDirectSmtp(params: {
+  recipientEmail: string;
+  senderName: string;
+}): Promise<{ ok: boolean; message: string; senderEmail?: string }> {
+  const cfg = resolveDirectSmtpConfig();
+  if (!cfg) {
+    return {
+      ok: false,
+      message: 'El envío directo por Gmail/SMTP no está configurado.',
+    };
+  }
+
+  const transporter = nodemailer.createTransport(cfg.transporterOptions);
+  const safeSenderName = (params.senderName || 'Acervo Histórico del Estado Zulia')
+    .replace(/["\r\n]/g, '')
+    .trim();
+
+  try {
+    await transporter.sendMail({
+      from: `"${safeSenderName}" <${cfg.senderEmail}>`,
+      to: params.recipientEmail,
+      subject: `Prueba de envío — ${safeSenderName}`,
+      text: `Confirmación técnica: el envío automático de correos desde ${cfg.senderEmail} está funcionando correctamente.`,
+      html: `<div style="font-family:Georgia,serif;color:#1A1A1A;padding:20px;border:1px solid #E2E8F0;border-radius:6px;background:#F9F9F7;"><p style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#B48A3E;margin:0 0 8px;">${safeSenderName}</p><h2 style="margin:0 0 12px;color:#0F2C59;">Envío de correo verificado</h2><p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;margin:0;">Este correo confirma que la cuenta <strong>${cfg.senderEmail}</strong> ya está habilitada para enviar campañas del Boletín Histórico automáticamente.</p></div>`,
+    });
+    return {
+      ok: true,
+      senderEmail: cfg.senderEmail,
+      message: `Correo de prueba enviado exitosamente desde ${cfg.senderEmail} hacia ${params.recipientEmail}.`,
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Error SMTP';
+    return {
+      ok: false,
+      senderEmail: cfg.senderEmail,
+      message: `Error al autenticar envío directo con ${cfg.senderEmail}: ${detail}`,
+    };
+  }
+}

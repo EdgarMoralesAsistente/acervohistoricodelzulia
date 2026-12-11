@@ -5,6 +5,7 @@ import {
 } from './institutionIds.ts';
 import {
   ALL_INSTITUTIONS_VALUE,
+  createSaltedPasswordHash,
   DEFAULT_ARCHIVE_NETWORK,
   DEFAULT_BLOG_AUTHORS,
   DEFAULT_BLOG_THEMATIC_LINES,
@@ -104,6 +105,42 @@ function sanitizeSheetCell(value: unknown): string {
     return `'${str}`;
   }
   return str;
+}
+
+function formatPasswordForSheet(salt?: string, hash?: string): string {
+  if (!salt || !hash) return '';
+  return `scrypt$${salt}$${hash}`;
+}
+
+function parsePasswordFromSheet(
+  rawCell: string,
+  fallback?: { salt?: string; hash?: string }
+): { passwordSalt?: string; passwordHash?: string } {
+  const trimmed = rawCell.trim();
+  if (!trimmed) {
+    return {
+      passwordSalt: fallback?.salt,
+      passwordHash: fallback?.hash,
+    };
+  }
+  const scryptMatch = trimmed.match(/^scrypt\$([a-f0-9]+)\$([a-f0-9]+)$/i);
+  if (scryptMatch) {
+    return {
+      passwordSalt: scryptMatch[1],
+      passwordHash: scryptMatch[2],
+    };
+  }
+  if (trimmed.length >= 4 && trimmed.length <= 128) {
+    const hashed = createSaltedPasswordHash(trimmed);
+    return {
+      passwordSalt: hashed.salt,
+      passwordHash: hashed.hash,
+    };
+  }
+  return {
+    passwordSalt: fallback?.salt,
+    passwordHash: fallback?.hash,
+  };
 }
 
 export interface GoogleSheetRowPayload {
@@ -376,6 +413,7 @@ export const USERS_HEADERS: string[] = [
   'Perfil',
   'Institucion',
   'Fecha_Registro',
+  'Contrasena',
 ];
 
 export function buildUsersSheet(
@@ -398,6 +436,9 @@ export function buildUsersSheet(
       Perfil: sanitizeSheetCell(u.profile),
       Institucion: sanitizeSheetCell(u.institution || DEFAULT_INSTITUTION),
       Fecha_Registro: sanitizeSheetCell(u.createdAt),
+      Contrasena: sanitizeSheetCell(
+        formatPasswordForSheet(u.passwordSalt, u.passwordHash)
+      ),
     })),
     replaceAll,
   };
@@ -481,6 +522,7 @@ export const STAFF_HEADERS: string[] = [
   'Rol',
   'Estado',
   'Ultima_Actividad',
+  'Contrasena',
 ];
 
 export function buildStaffSheet(
@@ -504,6 +546,9 @@ export function buildStaffSheet(
       Rol: sanitizeSheetCell(roleNameMap.get(s.roleId) || s.roleId),
       Estado: sanitizeSheetCell(s.status),
       Ultima_Actividad: sanitizeSheetCell(s.lastActiveAt),
+      Contrasena: sanitizeSheetCell(
+        formatPasswordForSheet(s.passwordSalt, s.passwordHash)
+      ),
     })),
     replaceAll,
   };
@@ -1028,6 +1073,21 @@ export async function sendNewsletterViaGoogleAppsScript(
   });
 }
 
+export async function testNewsletterViaGoogleAppsScript(
+  webhookUrl: string,
+  payload: {
+    testEmail: string;
+    senderName: string;
+  }
+): Promise<AppsScriptResponseResult> {
+  return sendGoogleSheetsRequest(webhookUrl, {
+    source: 'acervo-historico-zulia',
+    action: 'test_email',
+    testEmail: payload.testEmail,
+    senderName: payload.senderName,
+  });
+}
+
 export async function postToGoogleSheetsWebhook(
   webhookUrl: string,
   rows: GoogleSheetRowPayload[]
@@ -1328,10 +1388,15 @@ export function parseInventorySheetRows(
 
 export function parseUsersSheetRows(
   rows: Array<Record<string, string>>,
-  normalizeCedulaFn: (raw: string) => string
+  normalizeCedulaFn: (raw: string) => string,
+  existingUsers: RegisteredUser[] = []
 ): RegisteredUser[] {
   const users: RegisteredUser[] = [];
   const seen = new Set<string>();
+  const existingByNorm = new Map(
+    existingUsers.map((u) => [u.normalizedCedula, u])
+  );
+  const existingById = new Map(existingUsers.map((u) => [u.id, u]));
   const allowedProfiles = new Set([
     'Estudiante de primaria',
     'Estudiante de secundaria',
@@ -1351,6 +1416,10 @@ export function parseUsersSheetRows(
     if (!norm || seen.has(norm)) continue;
     seen.add(norm);
 
+    const id = getRowCell(row, 'ID_Usuario');
+    const existing =
+      (id ? existingById.get(id) : undefined) ?? existingByNorm.get(norm);
+
     const rawProfile = getRowCell(row, 'Perfil');
     const profile = (allowedProfiles.has(rawProfile)
       ? rawProfile
@@ -1359,10 +1428,17 @@ export function parseUsersSheetRows(
     const userInstitution =
       getRowCell(row, 'Institucion', 'Institución') || DEFAULT_INSTITUTION;
     const userSiglas = getInstitutionSiglas(userInstitution);
+    const parsedPassword = parsePasswordFromSheet(
+      getRowCell(row, 'Contrasena', 'Contraseña', 'Password', 'Clave'),
+      {
+        salt: existing?.passwordSalt,
+        hash: existing?.passwordHash,
+      }
+    );
 
     users.push({
       id:
-        getRowCell(row, 'ID_Usuario') ||
+        id ||
         `USR-${userSiglas}-${new Date().getFullYear()}-${String(i + 1).padStart(4, '0')}`,
       cedula,
       normalizedCedula: norm,
@@ -1374,6 +1450,8 @@ export function parseUsersSheetRows(
       parish: getRowCell(row, 'Parroquia') || 'Bolívar',
       profile,
       institution: userInstitution,
+      passwordSalt: parsedPassword.passwordSalt,
+      passwordHash: parsedPassword.passwordHash,
       createdAt: getRowCell(row, 'Fecha_Registro') || new Date().toISOString(),
     });
   }
@@ -2017,6 +2095,14 @@ export function parseStaffSheetRows(
         ? 'STF-AHEZ-2026-0000'
         : generateStaffCode(institution, next));
 
+    const parsedPassword = parsePasswordFromSheet(
+      getRowCell(row, 'Contrasena', 'Contraseña', 'Password', 'Clave'),
+      {
+        salt: existing?.passwordSalt,
+        hash: existing?.passwordHash,
+      }
+    );
+
     next.push({
       id,
       staffCode,
@@ -2028,8 +2114,8 @@ export function parseStaffSheetRows(
       roleId: resolvedRoleId,
       status,
       isProtected: existing?.isProtected,
-      passwordSalt: existing?.passwordSalt,
-      passwordHash: existing?.passwordHash,
+      passwordSalt: parsedPassword.passwordSalt,
+      passwordHash: parsedPassword.passwordHash,
       lastActiveAt:
         getRowCell(row, 'Ultima_Actividad') ||
         existing?.lastActiveAt ||

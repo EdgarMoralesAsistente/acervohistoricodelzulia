@@ -95,6 +95,17 @@ export function hashPasswordWithSalt(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
+export function createSaltedPasswordHash(password: string): {
+  salt: string;
+  hash: string;
+} {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return {
+    salt,
+    hash: hashPasswordWithSalt(password, salt),
+  };
+}
+
 export function createFullAccessPermissions(): RolePermissionsMatrix {
   return {
     dashboard: { view: true, createEdit: true, approveManage: true, exportDelete: true },

@@ -238,6 +238,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [savingSheets, setSavingSheets] = useState<boolean>(false);
   const [syncingSheets, setSyncingSheets] = useState<boolean>(false);
   const [pullingSheets, setPullingSheets] = useState<boolean>(false);
+  const [testingEmail, setTestingEmail] = useState<boolean>(false);
+  const [mailTransport, setMailTransport] = useState<{
+    configured: boolean;
+    senderEmail: string;
+    providerLabel: string;
+  }>({ configured: false, senderEmail: '', providerLabel: '' });
   const [savingRoles, setSavingRoles] = useState<boolean>(false);
   const availabilitySaveTimerRef = useRef<number | null>(null);
   const systemConfigSaveTimerRef = useRef<number | null>(null);
@@ -306,6 +312,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           newsletterCampaigns?: NewsletterCampaignRecord[];
           roles: AdminRoleDefinition[];
           staffAccounts: StaffAccount[];
+          mailTransport?: {
+            configured: boolean;
+            senderEmail: string;
+            providerLabel: string;
+          };
         };
 
         if (data.currentUser) {
@@ -401,6 +412,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         setNewsletterCampaigns(data.newsletterCampaigns ?? []);
         setRoles(data.roles ?? []);
         setStaffAccounts(data.staffAccounts ?? []);
+        if (data.mailTransport) {
+          setMailTransport(data.mailTransport);
+        }
         if (data.loans && data.loans.length > 0) {
           setSelectedLoanId((prev) => prev || data.loans[0].id);
         }
@@ -1161,6 +1175,52 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  const handleTestEmailDelivery = async () => {
+    setStatusFeedback('');
+    setStatusError('');
+    setTestingEmail(true);
+    try {
+      const res = await fetch('/api/admin/newsletter/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          testEmail: currentUser?.email || mailTransport.senderEmail || systemConfig.email,
+        }),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        mailTransport?: {
+          configured: boolean;
+          senderEmail: string;
+          providerLabel: string;
+        };
+      };
+      if (data.mailTransport) {
+        setMailTransport(data.mailTransport);
+      }
+      if (!res.ok || !data.ok) {
+        setStatusError(
+          data.error || data.message || 'No se pudo completar la prueba de envío de correo.'
+        );
+        return;
+      }
+      setStatusFeedback(data.message || 'Correo de prueba enviado correctamente.');
+    } catch {
+      setStatusError('Error de conexión al probar el envío de correo.');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   // --- Handlers: Inventory Database ---
   const handleCreateInventoryItem = async (
     payload: Omit<InventoryRecord, 'id' | 'updatedAt'>
@@ -1479,7 +1539,12 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   const handleUpdateStaff = async (
     id: string,
-    payload: { roleId?: string; status?: 'Activo' | 'Suspendido'; institution?: string }
+    payload: {
+      roleId?: string;
+      status?: 'Activo' | 'Suspendido';
+      institution?: string;
+      password?: string;
+    }
   ) => {
     setStatusFeedback('');
     setStatusError('');
@@ -1506,7 +1571,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return;
       }
       setStaffAccounts(data.staffAccounts);
-      setStatusFeedback('Cuenta institucional actualizada.');
+      setStatusFeedback(
+        payload.password !== undefined
+          ? 'Contraseña de funcionario actualizada y sincronizada.'
+          : 'Cuenta institucional actualizada.'
+      );
       notifySyncChange('admin');
       void loadOverview(authToken, { silent: true });
     } catch {
@@ -1555,6 +1624,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     parish: string;
     profile: UserProfileType;
     institution?: string;
+    password?: string;
   }) => {
     setStatusFeedback('');
     setStatusError('');
@@ -1589,7 +1659,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
-  const handleUpdateVisitorUser = async (id: string, payload: Partial<RegisteredUser>) => {
+  const handleUpdateVisitorUser = async (
+    id: string,
+    payload: Partial<RegisteredUser> & { password?: string }
+  ) => {
     setStatusFeedback('');
     setStatusError('');
     try {
@@ -1614,7 +1687,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         return;
       }
       setRegisteredUsers(data.registeredUsers);
-      setStatusFeedback('Perfil de investigador actualizado.');
+      setStatusFeedback(
+        payload.password !== undefined
+          ? 'Contraseña de usuario actualizada y sincronizada.'
+          : 'Perfil de investigador actualizado.'
+      );
       notifySyncChange('admin');
     } catch {
       setStatusError('Error al actualizar perfil de investigador.');
@@ -2397,6 +2474,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               registeredUsers={registeredUsers}
               systemConfig={systemConfig}
               sheetsConnected={Boolean(sheetsConfig.webhookUrl)}
+              mailTransport={mailTransport}
+              testingEmail={testingEmail}
+              onTestEmailDelivery={handleTestEmailDelivery}
               canCreateEdit={hasModulePermission('blog', 'createEdit')}
               canApproveManage={hasModulePermission('blog', 'approveManage')}
               canDeleteExport={hasModulePermission('blog', 'exportDelete')}
@@ -2435,6 +2515,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               savingSheets={savingSheets}
               syncingSheets={syncingSheets}
               pullingSheets={pullingSheets}
+              mailTransport={mailTransport}
+              testingEmail={testingEmail}
               onChangeSystemConfig={handleSystemConfigChange}
               onChangeAvailability={handleAvailabilityChange}
               onChangeSheetsConfig={setSheetsConfig}
@@ -2443,6 +2525,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               onSaveSheetsConfig={handleSaveSheetsConfig}
               onSyncAllSheets={handleSyncAllSheets}
               onPullAllSheets={handlePullSheetsData}
+              onTestEmailDelivery={handleTestEmailDelivery}
               roles={roles}
               staffAccounts={staffAccounts}
               registeredUsers={registeredUsers}

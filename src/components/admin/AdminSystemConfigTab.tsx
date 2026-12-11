@@ -51,6 +51,12 @@ interface AdminSystemConfigTabProps {
   savingSheets: boolean;
   syncingSheets: boolean;
   pullingSheets?: boolean;
+  mailTransport?: {
+    configured: boolean;
+    senderEmail: string;
+    providerLabel: string;
+  };
+  testingEmail?: boolean;
   onChangeSystemConfig: (next: SystemGeneralConfig, immediate?: boolean) => void;
   onChangeAvailability: (next: AvailabilityConfig, immediate?: boolean) => void;
   onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
@@ -59,6 +65,7 @@ interface AdminSystemConfigTabProps {
   onSaveSheetsConfig: () => Promise<void>;
   onSyncAllSheets: () => Promise<void>;
   onPullAllSheets?: () => Promise<void>;
+  onTestEmailDelivery?: () => Promise<void>;
   roles: AdminRoleDefinition[];
   staffAccounts: StaffAccount[];
   registeredUsers: RegisteredUser[];
@@ -77,7 +84,12 @@ interface AdminSystemConfigTabProps {
   }) => Promise<void>;
   onUpdateStaff: (
     id: string,
-    payload: { roleId?: string; status?: 'Activo' | 'Suspendido'; institution?: string }
+    payload: {
+      roleId?: string;
+      status?: 'Activo' | 'Suspendido';
+      institution?: string;
+      password?: string;
+    }
   ) => Promise<void>;
   onDeleteStaff: (id: string) => Promise<void>;
   onCreateVisitorUser: (payload: {
@@ -90,10 +102,11 @@ interface AdminSystemConfigTabProps {
     parish: string;
     profile: UserProfileType;
     institution?: string;
+    password?: string;
   }) => Promise<void>;
   onUpdateVisitorUser: (
     id: string,
-    payload: Partial<RegisteredUser>
+    payload: Partial<RegisteredUser> & { password?: string }
   ) => Promise<void>;
 }
 
@@ -119,6 +132,13 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Roles',
   'Configuracion'
 ];
+
+function autorizarEnvioCorreos() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var quota = MailApp.getRemainingDailyQuota();
+  Logger.log('Permisos activos en "' + ss.getName() + '". Cuota diaria de correo disponible: ' + quota);
+  return { ok: true, sheet: ss.getName(), remainingQuota: quota };
+}
 
 function readSheetRows_(ss, sheetName) {
   var sheet = ss.getSheetByName(sheetName);
@@ -172,11 +192,24 @@ function doGet(e) {
       .setMimeType(ContentService.MimeType.JSON);
   }
 
+  var mailAuthorized = false;
+  var mailQuota = 0;
+  var mailError = '';
+  try {
+    mailQuota = MailApp.getRemainingDailyQuota();
+    mailAuthorized = true;
+  } catch (err) {
+    mailError = String(err && err.message ? err.message : err);
+  }
+
   return ContentService
     .createTextOutput(JSON.stringify({
       ok: true,
       readSupported: true,
       mailSupported: true,
+      mailAuthorized: mailAuthorized,
+      mailQuota: mailQuota,
+      mailError: mailError,
       service: 'Webhook Acervo Histórico del Estado Zulia activo',
       sheets: ALL_SHEETS
     }))
@@ -212,6 +245,13 @@ function upsertSheetData_(ss, cfg) {
   }
 
   if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length)
+      .setValues([headers])
+      .setFontWeight('bold')
+      .setBackground('#0F2C59')
+      .setFontColor('#FFFFFF');
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastColumn() < headers.length) {
     sheet.getRange(1, 1, 1, headers.length)
       .setValues([headers])
       .setFontWeight('bold')
@@ -334,6 +374,39 @@ function doPost(e) {
         message: 'Eliminadas ' + deleted + ' filas de "' + payload.sheetName + '".'
       }))
       .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (action === 'test_email') {
+    var testTo = String(payload.testEmail || '').trim();
+    var testSender = String(payload.senderName || 'Acervo Histórico del Estado Zulia');
+    if (!testTo) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, mailSupported: true, error: 'Indique un correo de prueba.' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    try {
+      MailApp.sendEmail({
+        to: testTo,
+        subject: 'Prueba de envío — ' + testSender,
+        body: 'Confirmación: su Google Apps Script tiene permisos activos para enviar boletines del Acervo Histórico.',
+        name: testSender
+      });
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          mailSupported: true,
+          message: 'Correo de prueba enviado correctamente a ' + testTo + '.'
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    } catch (err) {
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: false,
+          mailSupported: true,
+          error: String(err && err.message ? err.message : err)
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
   }
 
   if (action === 'send_newsletter') {
@@ -1548,6 +1621,8 @@ export function AdminSystemConfigTab({
   savingSheets,
   syncingSheets,
   pullingSheets = false,
+  mailTransport,
+  testingEmail = false,
   onChangeSystemConfig,
   onChangeAvailability,
   onChangeSheetsConfig,
@@ -1556,6 +1631,7 @@ export function AdminSystemConfigTab({
   onSaveSheetsConfig,
   onSyncAllSheets,
   onPullAllSheets,
+  onTestEmailDelivery,
   roles,
   staffAccounts,
   registeredUsers,
@@ -2646,7 +2722,37 @@ export function AdminSystemConfigTab({
                           : 'Recuperar desde Google Sheets'}
                       </button>
                     )}
+                    {onTestEmailDelivery && (
+                      <button
+                        type="button"
+                        disabled={
+                          testingEmail ||
+                          (!mailTransport?.configured && !sheetsConfig.webhookUrl)
+                        }
+                        onClick={() => void onTestEmailDelivery()}
+                        className="px-4 py-2 text-xs sm:text-sm font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {testingEmail
+                          ? 'Enviando prueba...'
+                          : 'Probar envío de correo'}
+                      </button>
+                    )}
                   </>
+                )}
+              </div>
+
+              <div className="p-3.5 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-xs space-y-1.5">
+                <p className="font-semibold text-[#0F2C59]">
+                  Motor de envío de correos (Email Marketing)
+                </p>
+                {mailTransport?.configured ? (
+                  <p className="text-[#166534]">
+                    Envío directo desde Gmail/SMTP activo ({mailTransport.senderEmail}). Los correos salen directamente sin depender de permisos en Google Apps Script.
+                  </p>
+                ) : (
+                  <p className="text-[#4A5568] leading-relaxed">
+                    Actualmente usa <strong>Google Apps Script</strong>. Si aparece error de permisos en <code>MailApp.sendEmail</code>, pegue el script actualizado de la derecha, ejecute la función <strong className="font-mono text-[#0F2C59]">autorizarEnvioCorreos</strong> para aprobar el permiso y publique una <strong>Nueva versión</strong>. Alternativamente, configure las variables <code className="font-mono">GMAIL_USER</code> y <code className="font-mono">GMAIL_APP_PASSWORD</code> en Vercel.
+                  </p>
                 )}
               </div>
 
@@ -2665,7 +2771,7 @@ export function AdminSystemConfigTab({
                   Código Google Apps Script (Multi-Hoja)
                 </h3>
                 <p className="mt-0.5 text-[11px] text-[#4A5568]">
-                  Si ya tenía un script anterior, reemplácelo completo y publique una <strong>Nueva versión</strong> en Implementar → Administrar implementaciones.
+                  Reemplace el código completo, ejecute <strong className="font-mono text-[#0F2C59]">autorizarEnvioCorreos</strong> para aprobar el correo y publique una <strong>Nueva versión</strong> en Implementar → Administrar implementaciones.
                 </p>
               </div>
               <button

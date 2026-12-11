@@ -72,6 +72,13 @@ interface AdminBlogTabProps {
   registeredUsers?: RegisteredUser[];
   systemConfig?: SystemGeneralConfig;
   sheetsConnected: boolean;
+  mailTransport?: {
+    configured: boolean;
+    senderEmail: string;
+    providerLabel: string;
+  };
+  testingEmail?: boolean;
+  onTestEmailDelivery?: () => Promise<void>;
   canCreateEdit: boolean;
   canApproveManage: boolean;
   canDeleteExport: boolean;
@@ -465,6 +472,9 @@ export function AdminBlogTab({
   registeredUsers = [],
   systemConfig,
   sheetsConnected,
+  mailTransport,
+  testingEmail = false,
+  onTestEmailDelivery,
   canCreateEdit,
   canApproveManage,
   canDeleteExport,
@@ -1033,6 +1043,34 @@ export function AdminBlogTab({
   )}&body=${encodeURIComponent(
     `Le comparto esta edición del Boletín Histórico Institucional del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Boletín Histórico'}\n${previewShareUrl}`
   )}`;
+
+  const gmailComposeUrl = useMemo(() => {
+    const bccList = matchedCampaignRecipients.map((r) => r.email).join(',');
+    const articlesDigest = selectedArticlesForEmail
+      .map((art) => `• ${art.title} (${art.edition}) — ${art.summary}`)
+      .join('\n\n');
+    const bodyParts = [
+      campaignIntro.trim(),
+      articlesDigest ? `ARTÍCULOS DEL BOLETÍN:\n\n${articlesDigest}` : '',
+      ctaLabel.trim() ? `${ctaLabel.trim()}: ${previewShareUrl}` : previewShareUrl,
+      `— ${institutionFooter.name}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return `https://mail.google.com/mail/?view=cm&fs=1&bcc=${encodeURIComponent(
+      bccList
+    )}&su=${encodeURIComponent(
+      campaignSubject.trim() || 'Boletín Histórico AHEZ'
+    )}&body=${encodeURIComponent(bodyParts)}`;
+  }, [
+    matchedCampaignRecipients,
+    selectedArticlesForEmail,
+    campaignIntro,
+    campaignSubject,
+    ctaLabel,
+    previewShareUrl,
+    institutionFooter.name,
+  ]);
 
   const handleCopyShareLink = async () => {
     try {
@@ -2585,10 +2623,42 @@ export function AdminBlogTab({
       {/* SECTION 3: EMAIL MARKETING & SEGMENTED CAMPAIGN GENERATOR */}
       {section === 'marketing' && (
         <div className="space-y-6">
-          {!sheetsConnected && (
+          {mailTransport?.configured ? (
+            <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#166534]">
+              <p>
+                <strong>Envío directo desde Gmail activo ({mailTransport.senderEmail}):</strong> los boletines se enviarán directamente desde su correo sin depender de Google Apps Script.
+              </p>
+              {onTestEmailDelivery && (
+                <button
+                  type="button"
+                  disabled={testingEmail}
+                  onClick={() => void onTestEmailDelivery()}
+                  className="px-3 py-1.5 text-xs font-medium text-[#166534] bg-white border border-[#BBF7D0] hover:border-[#166534] rounded whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {testingEmail ? 'Enviando prueba...' : 'Enviar correo de prueba'}
+                </button>
+              )}
+            </div>
+          ) : sheetsConnected ? (
+            <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#4A5568]">
+              <p>
+                Envío automático vía <strong>Google Apps Script</strong>. Si obtiene error de permisos en <code className="font-mono text-[#0F2C59]">MailApp.sendEmail</code>, ejecute <strong className="font-mono text-[#0F2C59]">autorizarEnvioCorreos</strong> en su Apps Script y publique una <strong>Nueva versión</strong>, o use el botón <strong>Abrir en Gmail (CCO)</strong> abajo.
+              </p>
+              {onTestEmailDelivery && (
+                <button
+                  type="button"
+                  disabled={testingEmail}
+                  onClick={() => void onTestEmailDelivery()}
+                  className="px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {testingEmail ? 'Probando envío...' : 'Probar envío de correo'}
+                </button>
+              )}
+            </div>
+          ) : (
             <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-lg p-4 text-xs sm:text-sm text-[#92400E]">
-              Para enviar correos automáticamente a sus suscriptores al pulsar <strong>Enviar campaña</strong>, conecte y actualice su <strong>Google Apps Script</strong> en{' '}
-              <span className="font-semibold">Configuración General → Integración Google Sheets</span>. Mientras tanto, puede crear borradores, segmentar audiencias y copiar los correos de cada segmento.
+              Para enviar correos automáticamente al pulsar <strong>Enviar campaña</strong>, active el envío directo con Gmail en el servidor o conecte su <strong>Google Apps Script</strong> en{' '}
+              <span className="font-semibold">Configuración General → Google Sheets</span>. También puede usar <strong>Abrir en Gmail (CCO)</strong> o copiar los correos.
             </div>
           )}
 
@@ -3106,19 +3176,34 @@ export function AdminBlogTab({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E2E8F0]">
-                <button
-                  type="button"
-                  disabled={matchedCampaignRecipients.length === 0}
-                  onClick={() => void handleCopyRecipients()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {copiedEmails
-                      ? 'Correos copiados'
-                      : `Copiar correos (${matchedCampaignRecipients.length})`}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={matchedCampaignRecipients.length === 0}
+                    onClick={() => void handleCopyRecipients()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {copiedEmails
+                        ? 'Correos copiados'
+                        : `Copiar correos (${matchedCampaignRecipients.length})`}
+                    </span>
+                  </button>
+
+                  {matchedCampaignRecipients.length > 0 && (
+                    <a
+                      href={gmailComposeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Abre una ventana de redacción en tu Gmail con los destinatarios en copia oculta (CCO)"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Abrir en Gmail (CCO)</span>
+                    </a>
+                  )}
+                </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   {canCreateEdit && (

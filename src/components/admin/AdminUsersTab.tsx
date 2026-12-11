@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react';
 import {
   Building2,
+  Check,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
+  KeyRound,
   Lock,
   Plus,
   Search,
@@ -10,6 +14,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   AdminRoleDefinition,
@@ -43,7 +48,12 @@ interface AdminUsersTabProps {
   }) => Promise<void>;
   onUpdateStaff: (
     id: string,
-    payload: { roleId?: string; status?: 'Activo' | 'Suspendido'; institution?: string }
+    payload: {
+      roleId?: string;
+      status?: 'Activo' | 'Suspendido';
+      institution?: string;
+      password?: string;
+    }
   ) => Promise<void>;
   onDeleteStaff: (id: string) => Promise<void>;
   onCreateVisitorUser: (payload: {
@@ -56,10 +66,11 @@ interface AdminUsersTabProps {
     parish: string;
     profile: UserProfileType;
     institution?: string;
+    password?: string;
   }) => Promise<void>;
   onUpdateVisitorUser: (
     id: string,
-    payload: Partial<RegisteredUser>
+    payload: Partial<RegisteredUser> & { password?: string }
   ) => Promise<void>;
 }
 
@@ -166,12 +177,13 @@ export function AdminUsersTab({
     ? selectableInstitutions[0] || 'Acervo Histórico'
     : currentUser?.institution || selectableInstitutions[0] || 'Acervo Histórico';
 
-  // Staff creation form
+  // Staff creation form & inline password editing
   const [showNewStaff, setShowNewStaff] = useState<boolean>(false);
   const [staffName, setStaffName] = useState<string>('');
   const [staffCedula, setStaffCedula] = useState<string>('');
   const [staffEmail, setStaffEmail] = useState<string>('');
   const [staffPassword, setStaffPassword] = useState<string>('');
+  const [showNewStaffPassword, setShowNewStaffPassword] = useState<boolean>(false);
   const [staffDept, setStaffDept] = useState<string>('Sala de Lectura');
   const [staffInstitution, setStaffInstitution] = useState<string>(
     defaultStaffInstitution
@@ -180,11 +192,19 @@ export function AdminUsersTab({
     allowedCreationRoles[0]?.id ?? roles[0]?.id ?? ''
   );
   const [confirmDeleteStaffId, setConfirmDeleteStaffId] = useState<string | null>(null);
+  const [editingStaffPasswordId, setEditingStaffPasswordId] = useState<string | null>(null);
+  const [inlineStaffPassword, setInlineStaffPassword] = useState<string>('');
+  const [showInlineStaffPassword, setShowInlineStaffPassword] = useState<boolean>(false);
+  const [savingPasswordId, setSavingPasswordId] = useState<string | null>(null);
 
   // Visitors directory
   const [visitorSearch, setVisitorSearch] = useState<string>('');
   const [profileFilter, setProfileFilter] = useState<'Todos' | UserProfileType>('Todos');
   const [showNewVisitor, setShowNewVisitor] = useState<boolean>(false);
+  const [showNewVisitorPassword, setShowNewVisitorPassword] = useState<boolean>(false);
+  const [editingVisitorPasswordId, setEditingVisitorPasswordId] = useState<string | null>(null);
+  const [inlineVisitorPassword, setInlineVisitorPassword] = useState<string>('');
+  const [showInlineVisitorPassword, setShowInlineVisitorPassword] = useState<boolean>(false);
   const [newVisitor, setNewVisitor] = useState<{
     cedula: string;
     firstName: string;
@@ -195,6 +215,7 @@ export function AdminUsersTab({
     parish: string;
     profile: UserProfileType;
     institution: string;
+    password: string;
   }>({
     cedula: '',
     firstName: '',
@@ -205,6 +226,7 @@ export function AdminUsersTab({
     parish: '',
     profile: 'Investigador',
     institution: defaultStaffInstitution,
+    password: '',
   });
 
   const activeRole = useMemo(
@@ -689,14 +711,29 @@ export function AdminUsersTab({
                   <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
                     Contraseña de acceso
                   </label>
-                  <input
-                    type="password"
-                    minLength={4}
-                    value={staffPassword}
-                    onChange={(e) => setStaffPassword(e.target.value)}
-                    placeholder="Mín. 4 caracteres"
-                    className="w-full px-3 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showNewStaffPassword ? 'text' : 'password'}
+                      minLength={4}
+                      maxLength={128}
+                      value={staffPassword}
+                      onChange={(e) => setStaffPassword(e.target.value)}
+                      placeholder="Mín. 4 caracteres"
+                      className="w-full pl-3 pr-8 py-1.5 text-xs bg-white border border-[#E2E8F0] rounded"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewStaffPassword((prev) => !prev)}
+                      aria-label="Mostrar u ocultar contraseña"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#4A5568] hover:text-[#0F2C59] cursor-pointer"
+                    >
+                      {showNewStaffPassword ? (
+                        <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
@@ -783,6 +820,7 @@ export function AdminUsersTab({
                     <th className="py-3 px-4">Coordinación</th>
                     <th className="py-3 px-4">Rol en Matriz</th>
                     <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-4">Contraseña</th>
                     <th className="py-3 px-4 text-right">Acciones</th>
                   </tr>
                 </thead>
@@ -793,6 +831,12 @@ export function AdminUsersTab({
                         st.email.toLowerCase() === 'edgar@morales.com' ||
                         st.roleId === 'role-superadmin'
                     );
+                    const canEditStaffPassword =
+                      (canCreateEdit || canApproveManage) &&
+                      (!isProtectedAccount ||
+                        currentUser?.id === st.id ||
+                        Boolean(currentUser?.isProtected));
+                    const isEditingPassword = editingStaffPasswordId === st.id;
                     return (
                       <tr key={st.id} className="hover:bg-[#F9F9F7]">
                         <td className="py-2.5 px-4">
@@ -898,6 +942,104 @@ export function AdminUsersTab({
                           >
                             {st.status}
                           </button>
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          {isEditingPassword ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                const trimmed = inlineStaffPassword.trim();
+                                if (trimmed.length < 4) return;
+                                setSavingPasswordId(st.id);
+                                try {
+                                  await onUpdateStaff(st.id, { password: trimmed });
+                                  setEditingStaffPasswordId(null);
+                                  setInlineStaffPassword('');
+                                  setShowInlineStaffPassword(false);
+                                } finally {
+                                  setSavingPasswordId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <div className="relative">
+                                <input
+                                  type={showInlineStaffPassword ? 'text' : 'password'}
+                                  required
+                                  minLength={4}
+                                  maxLength={128}
+                                  autoFocus
+                                  value={inlineStaffPassword}
+                                  onChange={(e) => setInlineStaffPassword(e.target.value)}
+                                  placeholder="Nueva clave"
+                                  aria-label={`Nueva contraseña para ${st.fullName}`}
+                                  className="w-32 pl-2 pr-6 py-1 text-xs bg-white border border-[#0F2C59] rounded"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowInlineStaffPassword((prev) => !prev)}
+                                  aria-label="Mostrar u ocultar contraseña"
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#4A5568] hover:text-[#0F2C59] cursor-pointer"
+                                >
+                                  {showInlineStaffPassword ? (
+                                    <EyeOff className="w-3 h-3" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+                              <button
+                                type="submit"
+                                disabled={
+                                  savingPasswordId === st.id ||
+                                  inlineStaffPassword.trim().length < 4
+                                }
+                                title="Guardar contraseña"
+                                className="p-1 text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingStaffPasswordId(null);
+                                  setInlineStaffPassword('');
+                                  setShowInlineStaffPassword(false);
+                                }}
+                                title="Cancelar"
+                                className="p-1 text-[#4A5568] bg-white border border-[#E2E8F0] hover:bg-[#F1F5F9] rounded cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 text-[11px] font-medium border rounded ${
+                                  st.hasPassword
+                                    ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                    : 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
+                                }`}
+                              >
+                                {st.hasPassword ? 'Configurada' : 'Sin clave'}
+                              </span>
+                              {canEditStaffPassword && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingStaffPasswordId(st.id);
+                                    setInlineStaffPassword('');
+                                    setShowInlineStaffPassword(false);
+                                  }}
+                                  aria-label={`${st.hasPassword ? 'Cambiar' : 'Crear'} contraseña de ${st.fullName}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded cursor-pointer"
+                                >
+                                  <KeyRound className="w-3 h-3 text-[#B48A3E]" aria-hidden="true" />
+                                  <span>{st.hasPassword ? 'Cambiar' : 'Crear'}</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 text-right whitespace-nowrap">
                           {isProtectedAccount ? (
@@ -1025,6 +1167,7 @@ export function AdminUsersTab({
                   institution: hasGlobalInstitutionAccess
                     ? newVisitor.institution
                     : defaultStaffInstitution,
+                  password: newVisitor.password.trim() || undefined,
                 });
                 setNewVisitor({
                   cedula: '',
@@ -1036,7 +1179,9 @@ export function AdminUsersTab({
                   parish: '',
                   profile: 'Investigador',
                   institution: defaultStaffInstitution,
+                  password: '',
                 });
+                setShowNewVisitorPassword(false);
                 setShowNewVisitor(false);
               }}
               className="bg-white border border-[#E2E8F0] rounded-lg p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
@@ -1170,20 +1315,50 @@ export function AdminUsersTab({
                   className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
                 />
               </div>
-              <div className="sm:col-span-2 lg:col-span-3 flex items-end gap-2">
+              <div>
+                <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
+                  Parroquia *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newVisitor.parish}
+                  onChange={(e) =>
+                    setNewVisitor({ ...newVisitor, parish: e.target.value })
+                  }
+                  className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-2 flex items-end gap-2">
                 <div className="flex-1">
                   <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-                    Parroquia *
+                    Contraseña de acceso (opcional)
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={newVisitor.parish}
-                    onChange={(e) =>
-                      setNewVisitor({ ...newVisitor, parish: e.target.value })
-                    }
-                    className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showNewVisitorPassword ? 'text' : 'password'}
+                      minLength={4}
+                      maxLength={128}
+                      value={newVisitor.password}
+                      onChange={(e) =>
+                        setNewVisitor({ ...newVisitor, password: e.target.value })
+                      }
+                      placeholder="Mín. 4 caracteres"
+                      className="w-full pl-3 pr-8 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewVisitorPassword((prev) => !prev)}
+                      aria-label="Mostrar u ocultar contraseña"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#4A5568] hover:text-[#0F2C59] cursor-pointer"
+                    >
+                      {showNewVisitorPassword ? (
+                        <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="submit"
@@ -1206,76 +1381,180 @@ export function AdminUsersTab({
                     <th className="py-3 px-4">Institución</th>
                     <th className="py-3 px-4">Contacto</th>
                     <th className="py-3 px-4">Municipio y Parroquia</th>
-                    <th className="py-3 px-5">Perfil de Usuario</th>
+                    <th className="py-3 px-4">Perfil de Usuario</th>
+                    <th className="py-3 px-5">Contraseña</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
-                  {filteredVisitors.map((u) => (
-                    <tr key={u.id} className="hover:bg-[#F9F9F7]">
-                      <td className="py-2.5 px-4 font-mono text-xs font-semibold text-[#0F2C59] whitespace-nowrap">
-                        {u.id}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-xs text-[#4A5568] whitespace-nowrap">
-                        {u.cedula}
-                      </td>
-                      <td className="py-2.5 px-4 font-medium text-[#1A1A1A]">
-                        {u.firstName} {u.lastName}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-[#4A5568]">
-                        {canCreateEdit && hasGlobalInstitutionAccess ? (
+                  {filteredVisitors.map((u) => {
+                    const isEditingVisitorPw = editingVisitorPasswordId === u.id;
+                    return (
+                      <tr key={u.id} className="hover:bg-[#F9F9F7]">
+                        <td className="py-2.5 px-4 font-mono text-xs font-semibold text-[#0F2C59] whitespace-nowrap">
+                          {u.id}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-xs text-[#4A5568] whitespace-nowrap">
+                          {u.cedula}
+                        </td>
+                        <td className="py-2.5 px-4 font-medium text-[#1A1A1A]">
+                          {u.firstName} {u.lastName}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-[#4A5568]">
+                          {canCreateEdit && hasGlobalInstitutionAccess ? (
+                            <select
+                              value={u.institution || 'Acervo Histórico'}
+                              aria-label={`Institución de ${u.firstName} ${u.lastName}`}
+                              onChange={(e) =>
+                                void onUpdateVisitorUser(u.id, {
+                                  institution: e.target.value,
+                                })
+                              }
+                              className="px-2 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] max-w-[190px]"
+                            >
+                              {Array.from(
+                                new Set([
+                                  ...selectableInstitutions,
+                                  ...(u.institution ? [u.institution] : []),
+                                ])
+                              ).map((inst) => (
+                                <option key={inst} value={inst}>
+                                  {inst}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span>{u.institution || 'Acervo Histórico'}</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-[#4A5568]">
+                          <p>{u.email}</p>
+                          <p className="font-mono">{u.phone}</p>
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-[#4A5568]">
+                          {u.municipality} · {u.parish}
+                        </td>
+                        <td className="py-2.5 px-4">
                           <select
-                            value={u.institution || 'Acervo Histórico'}
-                            aria-label={`Institución de ${u.firstName} ${u.lastName}`}
+                            value={u.profile}
+                            disabled={!canCreateEdit}
+                            aria-label={`Perfil de ${u.firstName} ${u.lastName}`}
                             onChange={(e) =>
                               void onUpdateVisitorUser(u.id, {
-                                institution: e.target.value,
+                                profile: e.target.value as UserProfileType,
                               })
                             }
-                            className="px-2 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] max-w-[190px]"
+                            className="px-2.5 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] disabled:opacity-75 disabled:cursor-not-allowed"
                           >
-                            {Array.from(
-                              new Set([
-                                ...selectableInstitutions,
-                                ...(u.institution ? [u.institution] : []),
-                              ])
-                            ).map((inst) => (
-                              <option key={inst} value={inst}>
-                                {inst}
+                            {USER_PROFILES.map((p) => (
+                              <option key={p} value={p}>
+                                {p}
                               </option>
                             ))}
                           </select>
-                        ) : (
-                          <span>{u.institution || 'Acervo Histórico'}</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-[#4A5568]">
-                        <p>{u.email}</p>
-                        <p className="font-mono">{u.phone}</p>
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-[#4A5568]">
-                        {u.municipality} · {u.parish}
-                      </td>
-                      <td className="py-2.5 px-5">
-                        <select
-                          value={u.profile}
-                          disabled={!canCreateEdit}
-                          aria-label={`Perfil de ${u.firstName} ${u.lastName}`}
-                          onChange={(e) =>
-                            void onUpdateVisitorUser(u.id, {
-                              profile: e.target.value as UserProfileType,
-                            })
-                          }
-                          className="px-2.5 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A] disabled:opacity-75 disabled:cursor-not-allowed"
-                        >
-                          {USER_PROFILES.map((p) => (
-                            <option key={p} value={p}>
-                              {p}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-2.5 px-5 whitespace-nowrap">
+                          {isEditingVisitorPw ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                const trimmed = inlineVisitorPassword.trim();
+                                if (trimmed.length < 4) return;
+                                setSavingPasswordId(u.id);
+                                try {
+                                  await onUpdateVisitorUser(u.id, { password: trimmed });
+                                  setEditingVisitorPasswordId(null);
+                                  setInlineVisitorPassword('');
+                                  setShowInlineVisitorPassword(false);
+                                } finally {
+                                  setSavingPasswordId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <div className="relative">
+                                <input
+                                  type={showInlineVisitorPassword ? 'text' : 'password'}
+                                  required
+                                  minLength={4}
+                                  maxLength={128}
+                                  autoFocus
+                                  value={inlineVisitorPassword}
+                                  onChange={(e) => setInlineVisitorPassword(e.target.value)}
+                                  placeholder="Nueva clave"
+                                  aria-label={`Nueva contraseña para ${u.firstName} ${u.lastName}`}
+                                  className="w-32 pl-2 pr-6 py-1 text-xs bg-white border border-[#0F2C59] rounded"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setShowInlineVisitorPassword((prev) => !prev)
+                                  }
+                                  aria-label="Mostrar u ocultar contraseña"
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#4A5568] hover:text-[#0F2C59] cursor-pointer"
+                                >
+                                  {showInlineVisitorPassword ? (
+                                    <EyeOff className="w-3 h-3" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+                              <button
+                                type="submit"
+                                disabled={
+                                  savingPasswordId === u.id ||
+                                  inlineVisitorPassword.trim().length < 4
+                                }
+                                title="Guardar contraseña"
+                                className="p-1 text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 rounded cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingVisitorPasswordId(null);
+                                  setInlineVisitorPassword('');
+                                  setShowInlineVisitorPassword(false);
+                                }}
+                                title="Cancelar"
+                                className="p-1 text-[#4A5568] bg-white border border-[#E2E8F0] hover:bg-[#F1F5F9] rounded cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 text-[11px] font-medium border rounded ${
+                                  u.hasPassword
+                                    ? 'text-[#166534] bg-[#F0FDF4] border-[#BBF7D0]'
+                                    : 'text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]'
+                                }`}
+                              >
+                                {u.hasPassword ? 'Configurada' : 'Sin clave'}
+                              </span>
+                              {canCreateEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingVisitorPasswordId(u.id);
+                                    setInlineVisitorPassword('');
+                                    setShowInlineVisitorPassword(false);
+                                  }}
+                                  aria-label={`${u.hasPassword ? 'Cambiar' : 'Crear'} contraseña de ${u.firstName} ${u.lastName}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded cursor-pointer"
+                                >
+                                  <KeyRound className="w-3 h-3 text-[#B48A3E]" aria-hidden="true" />
+                                  <span>{u.hasPassword ? 'Cambiar' : 'Crear'}</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

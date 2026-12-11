@@ -907,7 +907,11 @@ export async function ensureStoreHydratedFromSheets(
       }
 
       if (Array.isArray(sheets.Usuarios) && sheets.Usuarios.length > 0) {
-        const parsedUsers = parseUsersSheetRows(sheets.Usuarios, normalizeCedula);
+        const parsedUsers = parseUsersSheetRows(
+          sheets.Usuarios,
+          normalizeCedula,
+          store.registeredUsers
+        );
         if (parsedUsers.length > 0) {
           if (force || isVercel) {
             store.registeredUsers = parsedUsers;

@@ -33,6 +33,8 @@ export interface RegisteredUser {
   parish: string;
   profile: UserProfileType;
   institution?: string;
+  passwordSalt?: string;
+  passwordHash?: string;
   createdAt: string;
 }
 

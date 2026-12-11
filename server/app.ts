@@ -16,10 +16,16 @@ import {
   syncAllTablesToGoogleSheets,
   syncSheetsBatch,
   syncSheetUpsert,
+  testNewsletterViaGoogleAppsScript,
   validateGoogleSheetsWebhookUrl,
   type GoogleSheetSyncPayload,
   type GoogleSheetTableName,
 } from './googleSheets.ts';
+import {
+  getDirectMailConfigStatus,
+  sendNewsletterViaDirectSmtp,
+  sendTestEmailViaDirectSmtp,
+} from './mailer.ts';
 import {
   generateInventoryRegistroId,
   generateLoanCode,
@@ -35,6 +41,7 @@ import {
 import {
   ALL_INSTITUTIONS_VALUE,
   createFullAccessPermissions,
+  createSaltedPasswordHash,
   createSuperAdminRole,
   DEFAULT_ARCHIVE_NETWORK,
   DEFAULT_BLOG_AUTHORS,
@@ -719,9 +726,22 @@ interface AuthenticatedRequest extends Request {
 
 function sanitizeStaffForClient(
   staff: StaffAccount
-): Omit<StaffAccount, 'passwordSalt' | 'passwordHash'> {
+): Omit<StaffAccount, 'passwordSalt' | 'passwordHash'> & { hasPassword: boolean } {
   const { passwordSalt: _salt, passwordHash: _hash, ...safe } = staff;
-  return safe;
+  return {
+    ...safe,
+    hasPassword: Boolean(staff.passwordSalt && staff.passwordHash),
+  };
+}
+
+function sanitizeRegisteredUserForClient(
+  user: RegisteredUser
+): Omit<RegisteredUser, 'passwordSalt' | 'passwordHash'> & { hasPassword: boolean } {
+  const { passwordSalt: _salt, passwordHash: _hash, ...safe } = user;
+  return {
+    ...safe,
+    hasPassword: Boolean(user.passwordSalt && user.passwordHash),
+  };
 }
 
 function resolveStaffSessionProfile(store: ArchiveStoreState, staff: StaffAccount) {
@@ -888,7 +908,7 @@ function filterInventoryForProfile(
 function filterStaffForProfile(
   staffAccounts: StaffAccount[],
   profile: ReturnType<typeof resolveStaffSessionProfile>
-): Omit<StaffAccount, 'passwordSalt' | 'passwordHash'>[] {
+): Array<Omit<StaffAccount, 'passwordSalt' | 'passwordHash'> & { hasPassword: boolean }> {
   const scoped = profile.hasGlobalInstitutionAccess
     ? staffAccounts
     : staffAccounts.filter((s) =>
@@ -1673,7 +1693,7 @@ export function createApiApp(): express.Express {
       reservations: scopedReservations,
       loans: scopedLoans,
       inventory: scopedInventory,
-      registeredUsers: store.registeredUsers,
+      registeredUsers: store.registeredUsers.map(sanitizeRegisteredUserForClient),
       availability: store.availability,
       systemConfig: store.systemConfig,
       googleSheets: store.googleSheets,
@@ -1682,6 +1702,7 @@ export function createApiApp(): express.Express {
       newsletterCampaigns: store.newsletterCampaigns,
       roles: store.roles,
       staffAccounts: scopedStaff,
+      mailTransport: getDirectMailConfigStatus(),
     });
   });
 
@@ -2824,7 +2845,7 @@ export function createApiApp(): express.Express {
         loans: result.store.loans
           .filter((l) => isLoanInStaffScope(l, result.store, nextProfile))
           .map((l) => scopeLoanForProfile(l, result.store, nextProfile)),
-        registeredUsers: result.store.registeredUsers,
+        registeredUsers: result.store.registeredUsers.map(sanitizeRegisteredUserForClient),
         availability: result.store.availability,
         systemConfig: result.store.systemConfig,
         blogPosts: result.store.blogPosts,
@@ -3721,14 +3742,43 @@ export function createApiApp(): express.Express {
       articles: selectedArticles,
     });
 
+    const directMailStatus = getDirectMailConfigStatus();
     const nowIso = new Date().toISOString();
     let sentCount = 0;
     let failedCount = 0;
     let status: NewsletterCampaignRecord['status'] = 'Registrada (sin webhook)';
     let deliveryDetails =
-      'Campaña guardada en historial. Configure y actualice el Web App de Google Apps Script para enviar correos automáticamente.';
+      'Campaña guardada en historial. Configure el envío directo por Gmail (GMAIL_USER / GMAIL_APP_PASSWORD) o el Web App de Google Apps Script para enviar correos automáticamente.';
 
-    if (store.googleSheets.webhookUrl) {
+    if (directMailStatus.configured) {
+      const smtpRes = await sendNewsletterViaDirectSmtp({
+        subject: campaign.subject,
+        htmlBody,
+        textBody,
+        senderName: store.systemConfig.institutionName,
+        recipients: targetSubscribers.map((s) => ({
+          email: s.email,
+          name: s.fullName,
+        })),
+      });
+
+      sentCount = smtpRes.sentCount;
+      failedCount = smtpRes.failedCount;
+      status =
+        sentCount === 0 && failedCount > 0
+          ? 'Error'
+          : failedCount > 0
+            ? 'Parcial'
+            : 'Enviada';
+      deliveryDetails = smtpRes.message;
+
+      if (sentCount > 0) {
+        const deliveredSet = new Set(targetSubscribers.map((s) => s.id));
+        store.newsletterSubscribers = store.newsletterSubscribers.map((s) =>
+          deliveredSet.has(s.id) ? { ...s, lastSentAt: nowIso } : s
+        );
+      }
+    } else if (store.googleSheets.webhookUrl) {
       const dispatchRes = await sendNewsletterViaGoogleAppsScript(
         store.googleSheets.webhookUrl,
         {
@@ -3769,7 +3819,9 @@ export function createApiApp(): express.Express {
         status = 'Error';
         sentCount = dispatchRes.sentCount ?? 0;
         failedCount = dispatchRes.failedCount ?? targetSubscribers.length;
-        deliveryDetails = dispatchRes.message;
+        deliveryDetails = /permission|MailApp/i.test(dispatchRes.message)
+          ? `${dispatchRes.message} — Solución: en Google Apps Script ejecute la función "autorizarEnvioCorreos" para aprobar el permiso de correo y publique una "Nueva versión" (actualizando la URL si creó una nueva implementación), o active GMAIL_USER y GMAIL_APP_PASSWORD en el servidor.`
+          : dispatchRes.message;
       }
     }
 
@@ -4211,6 +4263,106 @@ export function createApiApp(): express.Express {
       });
     }
   );
+
+  app.post('/api/admin/newsletter/test', requireAdminAuth, async (req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+    const isSuper = Boolean(
+      authReq.adminStaff?.isProtected || authReq.adminStaff?.roleId === 'role-superadmin'
+    );
+    const canTest =
+      isSuper ||
+      Boolean(profile.permissions.blog?.approveManage) ||
+      Boolean(profile.permissions.config?.approveManage);
+
+    if (!canTest) {
+      res.status(403).json({
+        error: 'Su perfil actual no tiene permisos para probar el envío de correos.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const directStatus = getDirectMailConfigStatus();
+    const parseValidEmail = (raw: unknown): string => {
+      const candidate = sanitizeText(raw, 160).toLowerCase();
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : '';
+    };
+    const targetEmail =
+      parseValidEmail(body.testEmail) ||
+      parseValidEmail(authReq.adminStaff?.email) ||
+      parseValidEmail(directStatus.senderEmail) ||
+      parseValidEmail(store.systemConfig.email);
+
+    if (!targetEmail) {
+      res.status(400).json({
+        error: 'Indique una dirección de correo válida para recibir la prueba.',
+      });
+      return;
+    }
+
+    if (directStatus.configured) {
+      const result = await sendTestEmailViaDirectSmtp({
+        recipientEmail: targetEmail,
+        senderName: store.systemConfig.institutionName,
+      });
+      res.status(result.ok ? 200 : 400).json({
+        ok: result.ok,
+        mode: 'smtp',
+        mailTransport: directStatus,
+        message: result.message,
+      });
+      return;
+    }
+
+    if (!store.googleSheets.webhookUrl) {
+      res.status(400).json({
+        ok: false,
+        mode: 'none',
+        mailTransport: directStatus,
+        error:
+          'No hay un método de envío configurado. Configure la URL de Google Apps Script o las variables GMAIL_USER / GMAIL_APP_PASSWORD en el servidor.',
+      });
+      return;
+    }
+
+    const scriptRes = await testNewsletterViaGoogleAppsScript(
+      store.googleSheets.webhookUrl,
+      {
+        testEmail: targetEmail,
+        senderName: store.systemConfig.institutionName,
+      }
+    );
+
+    if (!scriptRes.ok) {
+      res.status(400).json({
+        ok: false,
+        mode: 'apps_script',
+        mailTransport: directStatus,
+        error: scriptRes.message,
+      });
+      return;
+    }
+
+    if (scriptRes.mailSupported !== true) {
+      res.status(400).json({
+        ok: false,
+        mode: 'apps_script',
+        mailTransport: directStatus,
+        error:
+          'El script actual en esa URL no tiene la versión actualizada con pruebas de correo. Copie el script actualizado, ejecute "autorizarEnvioCorreos" y publique una Nueva versión.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      mode: 'apps_script',
+      mailTransport: directStatus,
+      message: scriptRes.message,
+    });
+  });
 
   // Admin: Inventory Database Bulk Import (Google Sheets / CSV / XLSX)
   app.post(
@@ -4965,6 +5117,7 @@ export function createApiApp(): express.Express {
     const parish = sanitizeText(body.parish, 80);
     const profile = sanitizeText(body.profile, 60) as UserProfileType;
     const requestedInstitution = sanitizeText(body.institution, 120);
+    const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
     const userInstitution = staffProfile.hasGlobalInstitutionAccess
       ? requestedInstitution || DEFAULT_INSTITUTION
       : staffProfile.institution;
@@ -4977,10 +5130,18 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'Perfil de usuario inválido.' });
       return;
     }
+    if (rawPassword && (rawPassword.length < 4 || rawPassword.length > 128)) {
+      res.status(400).json({
+        error: 'La contraseña asignada debe tener entre 4 y 128 caracteres.',
+      });
+      return;
+    }
     if (findRegisteredUserByCedula(store.registeredUsers, cedula)) {
       res.status(409).json({ error: 'Ya existe un investigador registrado con esa cédula.' });
       return;
     }
+
+    const passwordCreds = rawPassword ? createSaltedPasswordHash(rawPassword) : null;
 
     const newUser: RegisteredUser = {
       id: generateRegisteredUserId(
@@ -4999,6 +5160,9 @@ export function createApiApp(): express.Express {
       parish,
       profile,
       institution: userInstitution,
+      ...(passwordCreds
+        ? { passwordSalt: passwordCreds.salt, passwordHash: passwordCreds.hash }
+        : {}),
       createdAt: new Date().toISOString(),
     };
 
@@ -5009,8 +5173,8 @@ export function createApiApp(): express.Express {
       buildUsersSheet([newUser]),
     ]);
     res.status(201).json({
-      user: newUser,
-      registeredUsers: store.registeredUsers,
+      user: sanitizeRegisteredUserForClient(newUser),
+      registeredUsers: store.registeredUsers.map(sanitizeRegisteredUserForClient),
       googleSheets: store.googleSheets,
       sheetsSync,
     });
@@ -5074,6 +5238,18 @@ export function createApiApp(): express.Express {
       }
       user.profile = nextProfile;
     }
+    if (body.password !== undefined) {
+      const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
+      if (rawPassword.length < 4 || rawPassword.length > 128) {
+        res.status(400).json({
+          error: 'La contraseña asignada debe tener entre 4 y 128 caracteres.',
+        });
+        return;
+      }
+      const passwordCreds = createSaltedPasswordHash(rawPassword);
+      user.passwordSalt = passwordCreds.salt;
+      user.passwordHash = passwordCreds.hash;
+    }
 
     writeStore(store);
     markStoreHydratedNow();
@@ -5081,8 +5257,8 @@ export function createApiApp(): express.Express {
       buildUsersSheet([user]),
     ]);
     res.json({
-      user,
-      registeredUsers: store.registeredUsers,
+      user: sanitizeRegisteredUserForClient(user),
+      registeredUsers: store.registeredUsers.map(sanitizeRegisteredUserForClient),
       googleSheets: store.googleSheets,
       sheetsSync,
     });
@@ -5234,16 +5410,16 @@ export function createApiApp(): express.Express {
             : DEFAULT_INSTITUTION)
         : profile.institution;
 
-      if (rawPassword && rawPassword.length < 4) {
+      if (rawPassword && (rawPassword.length < 4 || rawPassword.length > 128)) {
         res.status(400).json({
-          error: 'La contraseña asignada debe tener al menos 4 caracteres.',
+          error: 'La contraseña asignada debe tener entre 4 y 128 caracteres.',
         });
         return;
       }
 
-      const salt = rawPassword ? crypto.randomBytes(16).toString('hex') : undefined;
-      const hash =
-        rawPassword && salt ? hashPasswordWithSalt(rawPassword, salt) : undefined;
+      const passwordCreds = rawPassword ? createSaltedPasswordHash(rawPassword) : null;
+      const salt = passwordCreds?.salt;
+      const hash = passwordCreds?.hash;
 
       const staffCode = generateStaffCode(
         institution,
@@ -5285,11 +5461,24 @@ export function createApiApp(): express.Express {
   app.patch(
     '/api/admin/staff/:id',
     requireAdminAuth,
-    requirePermission('users', 'approveManage'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
       const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const isSuper = Boolean(
+        authReq.adminStaff?.isProtected || authReq.adminStaff?.roleId === 'role-superadmin'
+      );
+      const canCreateEdit = isSuper || Boolean(profile.permissions.users?.createEdit);
+      const canApproveManage =
+        isSuper || Boolean(profile.permissions.users?.approveManage);
+
+      if (!canCreateEdit && !canApproveManage) {
+        res.status(403).json({
+          error: 'No posee permisos para modificar cuentas de personal.',
+        });
+        return;
+      }
+
       const id = sanitizeText(req.params.id, 100);
       const body = req.body as Record<string, unknown>;
       const target = store.staffAccounts.find((s) => s.id === id);
@@ -5312,6 +5501,18 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      if (
+        (body.roleId !== undefined ||
+          body.institution !== undefined ||
+          body.status !== undefined) &&
+        !canApproveManage
+      ) {
+        res.status(403).json({
+          error: 'Requiere permiso «Aprobar / Gestionar» para cambiar rol, estado o institución.',
+        });
+        return;
+      }
+
       const isProtectedTarget = Boolean(
         target.isProtected ||
           target.email.toLowerCase() === 'edgar@morales.com' ||
@@ -5328,6 +5529,17 @@ export function createApiApp(): express.Express {
           res.status(403).json({
             error:
               'La cuenta del Superadministrador principal está protegida y mantiene acceso global permanente.',
+          });
+          return;
+        }
+        if (
+          body.password !== undefined &&
+          authReq.adminStaff?.id !== target.id &&
+          !authReq.adminStaff?.isProtected
+        ) {
+          res.status(403).json({
+            error:
+              'Solo el Superadministrador titular puede modificar su propia contraseña.',
           });
           return;
         }
@@ -5386,6 +5598,18 @@ export function createApiApp(): express.Express {
       }
       if (body.department !== undefined) {
         target.department = sanitizeText(body.department, 120) || target.department;
+      }
+      if (body.password !== undefined) {
+        const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
+        if (rawPassword.length < 4 || rawPassword.length > 128) {
+          res.status(400).json({
+            error: 'La contraseña asignada debe tener entre 4 y 128 caracteres.',
+          });
+          return;
+        }
+        const passwordCreds = createSaltedPasswordHash(rawPassword);
+        target.passwordSalt = passwordCreds.salt;
+        target.passwordHash = passwordCreds.hash;
       }
 
       writeStore(store);
