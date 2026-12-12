@@ -3376,6 +3376,25 @@ export function createApiApp(): express.Express {
         ? Math.floor(body.maxItemsPerReservation)
         : store.availability.maxItemsPerReservation;
 
+    if (Array.isArray(body.timeSlots)) {
+      const invalidSlot = body.timeSlots.find((slot) => {
+        const start = sanitizeText(slot.time, 5);
+        const rawEnd = sanitizeText(slot.endTime, 5);
+        return (
+          /^\d{2}:\d{2}$/.test(start) &&
+          rawEnd.length > 0 &&
+          (!/^\d{2}:\d{2}$/.test(rawEnd) || rawEnd <= start)
+        );
+      });
+      if (invalidSlot) {
+        res.status(400).json({
+          error:
+            'La hora final debe ser posterior a la hora de inicio en todos los bloques horarios.',
+        });
+        return;
+      }
+    }
+
     const timeSlots = Array.isArray(body.timeSlots)
       ? body.timeSlots
           .map((slot) => {
@@ -3383,7 +3402,7 @@ export function createApiApp(): express.Express {
             const rawEnd = sanitizeText(slot.endTime, 5);
             const endTime =
               /^\d{2}:\d{2}$/.test(rawEnd) && rawEnd > start ? rawEnd : undefined;
-            const label = sanitizeText(slot.label, 60);
+            const label = sanitizeText(slot.label, 80);
             return {
               id: sanitizeText(slot.id, 40) || `slot-${crypto.randomUUID().slice(0, 6)}`,
               time: start,

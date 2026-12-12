@@ -58,10 +58,14 @@ interface AdminSystemConfigTabProps {
   };
   testingEmail?: boolean;
   onChangeSystemConfig: (next: SystemGeneralConfig, immediate?: boolean) => void;
-  onChangeAvailability: (next: AvailabilityConfig, immediate?: boolean) => void;
+  onChangeAvailability: (
+    next: AvailabilityConfig,
+    immediate?: boolean,
+    skipPersist?: boolean
+  ) => void;
   onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
   onSaveSystemConfig: () => Promise<void>;
-  onSaveAvailability: () => Promise<void>;
+  onSaveAvailability: (overrideAvailability?: AvailabilityConfig) => Promise<void>;
   onSaveSheetsConfig: () => Promise<void>;
   onSyncAllSheets: () => Promise<void>;
   onPullAllSheets?: () => Promise<void>;
@@ -245,6 +249,9 @@ function upsertSheetData_(ss, cfg) {
           return v === undefined || v === null ? '' : v;
         });
       });
+      if (cfg.sheetName === 'Configuracion' && headers.length >= 2) {
+        sheet.getRange(2, 2, matrix.length, 1).setNumberFormat('@');
+      }
       sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
     }
     SpreadsheetApp.flush();
@@ -495,6 +502,14 @@ function buildSlotRangeLabel(startTime: string, endTime?: string): string {
     return `${formatTime12h(startTime)} – ${formatTime12h(endTime)}`;
   }
   return formatTime12h(startTime);
+}
+
+function normalizeSlotLabel(value: string): string {
+  return value
+    .replace(/a\.\s*m\./gi, 'a. m.')
+    .replace(/p\.\s*m\./gi, 'p. m.')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const DEFAULT_INSTITUTION_OPTIONS = [
@@ -1682,6 +1697,7 @@ export function AdminSystemConfigTab({
   const [newSlotLabelManual, setNewSlotLabelManual] = useState<boolean>(false);
   const [newSlotCapacity, setNewSlotCapacity] = useState<number>(3);
   const [newSlotError, setNewSlotError] = useState<string>('');
+  const [draftSlotDirty, setDraftSlotDirty] = useState<boolean>(false);
   const [newBlockedDate, setNewBlockedDate] = useState<string>('');
   const [newBlockedReason, setNewBlockedReason] = useState<string>('');
   const [copiedScript, setCopiedScript] = useState<boolean>(false);
@@ -1712,6 +1728,53 @@ export function AdminSystemConfigTab({
     const candidate = slot.endTime || slot.time;
     return !latest || candidate > latest ? candidate : latest;
   }, '');
+
+  const hasInvalidExistingSlot = availability.timeSlots.some((slot) =>
+    Boolean(slot.endTime && /^\d{2}:\d{2}$/.test(slot.endTime) && slot.endTime <= slot.time)
+  );
+
+  const handleSaveCalendarClick = () => {
+    if (hasInvalidExistingSlot) {
+      setNewSlotError(
+        'Revise los bloques horarios: en cada bloque la hora final debe ser posterior a la hora de inicio.'
+      );
+      return;
+    }
+    let nextAvailability = availability;
+    if (draftSlotDirty) {
+      if (!/^\d{2}:\d{2}$/.test(newSlotTime) || !/^\d{2}:\d{2}$/.test(newSlotEndTime)) {
+        setNewSlotError('Indique una hora de inicio y una hora final válidas.');
+        return;
+      }
+      if (newSlotEndTime <= newSlotTime) {
+        setNewSlotError('La hora final debe ser posterior a la hora de inicio.');
+        return;
+      }
+      nextAvailability = {
+        ...availability,
+        timeSlots: [
+          ...availability.timeSlots,
+          {
+            id: `slot-${Date.now()}`,
+            time: newSlotTime,
+            endTime: newSlotEndTime,
+            label:
+              newSlotLabel.trim() ||
+              buildSlotRangeLabel(newSlotTime, newSlotEndTime),
+            enabled: true,
+            capacity: newSlotCapacity,
+          },
+        ].sort((a, b) => a.time.localeCompare(b.time)),
+      };
+      setDraftSlotDirty(false);
+      setNewSlotLabelManual(false);
+      setNewSlotError('');
+      onChangeAvailability(nextAvailability, false, true);
+    } else {
+      setNewSlotError('');
+    }
+    void onSaveAvailability(nextAvailability);
+  };
 
   return (
     <div className="space-y-6">
@@ -2234,7 +2297,7 @@ export function AdminSystemConfigTab({
               <button
                 type="button"
                 disabled={savingCalendar}
-                onClick={() => void onSaveAvailability()}
+                onClick={handleSaveCalendarClick}
                 className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer shrink-0"
               >
                 {savingCalendar ? 'Guardando...' : 'Guardar disponibilidad'}
@@ -2339,158 +2402,211 @@ export function AdminSystemConfigTab({
             </div>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md">
-              {availability.timeSlots.map((slot) => (
-                <div
-                  key={slot.id}
-                  className="p-3.5 flex flex-wrap items-center justify-between gap-4"
-                >
-                  <div className="flex flex-wrap items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={slot.enabled}
-                      aria-label={`Habilitar bloque ${slot.label}`}
-                      onChange={(e) =>
-                        onChangeAvailability(
-                          {
-                            ...availability,
-                            timeSlots: availability.timeSlots.map((s) =>
+              {availability.timeSlots.map((slot) => {
+                const slotHasInvalidRange = Boolean(
+                  slot.endTime &&
+                    /^\d{2}:\d{2}$/.test(slot.endTime) &&
+                    slot.endTime <= slot.time
+                );
+                return (
+                  <div
+                    key={slot.id}
+                    className={`p-3.5 space-y-2 ${slotHasInvalidRange ? 'bg-[#FEF2F2]/60' : ''}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={slot.enabled}
+                          aria-label={`Habilitar bloque ${slot.label}`}
+                          onChange={(e) => {
+                            const nextSlots = availability.timeSlots.map((s) =>
                               s.id === slot.id ? { ...s, enabled: e.target.checked } : s
-                            ),
-                          },
-                          true
-                        )
-                      }
-                      className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
-                    />
+                            );
+                            const stillInvalid = nextSlots.some((s) =>
+                              Boolean(s.endTime && /^\d{2}:\d{2}$/.test(s.endTime) && s.endTime <= s.time)
+                            );
+                            onChangeAvailability(
+                              { ...availability, timeSlots: nextSlots },
+                              !stillInvalid,
+                              stillInvalid
+                            );
+                          }}
+                          className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                        />
 
-                    <label className="text-[11px] text-[#4A5568] flex items-center gap-1.5">
-                      <span>Inicio:</span>
-                      <input
-                        type="time"
-                        value={slot.time}
-                        aria-label={`Hora de inicio de ${slot.label}`}
-                        onChange={(e) => {
-                          const nextStart = e.target.value;
-                          if (!/^\d{2}:\d{2}$/.test(nextStart)) return;
-                          onChangeAvailability({
-                            ...availability,
-                            timeSlots: availability.timeSlots.map((s) => {
-                              if (s.id !== slot.id) return s;
-                              const prevAuto = buildSlotRangeLabel(s.time, s.endTime);
-                              const shouldUpdateLabel =
-                                !s.label.trim() || s.label === prevAuto;
-                              return {
-                                ...s,
-                                time: nextStart,
-                                label: shouldUpdateLabel
-                                  ? buildSlotRangeLabel(nextStart, s.endTime)
-                                  : s.label,
-                              };
-                            }),
-                          });
-                        }}
-                        className="px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A]"
-                      />
-                    </label>
+                        <label className="text-[11px] text-[#4A5568] flex items-center gap-1.5">
+                          <span>Inicio:</span>
+                          <input
+                            type="time"
+                            value={slot.time}
+                            aria-label={`Hora de inicio de ${slot.label}`}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              if (!/^\d{2}:\d{2}$/.test(nextStart)) return;
+                              const nextSlots = availability.timeSlots.map((s) => {
+                                if (s.id !== slot.id) return s;
+                                const prevAuto = buildSlotRangeLabel(s.time, s.endTime);
+                                const shouldUpdateLabel =
+                                  !s.label.trim() ||
+                                  normalizeSlotLabel(s.label) === normalizeSlotLabel(prevAuto);
+                                const nextInvalid = Boolean(
+                                  s.endTime &&
+                                    /^\d{2}:\d{2}$/.test(s.endTime) &&
+                                    s.endTime <= nextStart
+                                );
+                                return {
+                                  ...s,
+                                  time: nextStart,
+                                  label:
+                                    shouldUpdateLabel && !nextInvalid
+                                      ? buildSlotRangeLabel(nextStart, s.endTime)
+                                      : s.label,
+                                };
+                              });
+                              const anyInvalid = nextSlots.some((s) =>
+                                Boolean(s.endTime && /^\d{2}:\d{2}$/.test(s.endTime) && s.endTime <= s.time)
+                              );
+                              if (!anyInvalid) setNewSlotError('');
+                              onChangeAvailability(
+                                { ...availability, timeSlots: nextSlots },
+                                false,
+                                anyInvalid
+                              );
+                            }}
+                            className="px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A]"
+                          />
+                        </label>
 
-                    <label className="text-[11px] text-[#4A5568] flex items-center gap-1.5">
-                      <span>Fin:</span>
-                      <input
-                        type="time"
-                        value={slot.endTime || ''}
-                        aria-label={`Hora final de ${slot.label}`}
-                        onChange={(e) => {
-                          const nextEnd = e.target.value;
-                          onChangeAvailability({
-                            ...availability,
-                            timeSlots: availability.timeSlots.map((s) => {
-                              if (s.id !== slot.id) return s;
-                              const validEnd =
-                                /^\d{2}:\d{2}$/.test(nextEnd) && nextEnd > s.time
-                                  ? nextEnd
-                                  : undefined;
-                              const prevAuto = buildSlotRangeLabel(s.time, s.endTime);
-                              const shouldUpdateLabel =
-                                !s.label.trim() || s.label === prevAuto;
-                              return {
-                                ...s,
-                                endTime: validEnd,
-                                label: shouldUpdateLabel
-                                  ? buildSlotRangeLabel(s.time, validEnd)
-                                  : s.label,
-                              };
-                            }),
-                          });
-                        }}
-                        className="px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A]"
-                      />
-                    </label>
+                        <label className="text-[11px] text-[#4A5568] flex items-center gap-1.5">
+                          <span>Fin:</span>
+                          <input
+                            type="time"
+                            value={slot.endTime || ''}
+                            aria-label={`Hora final de ${slot.label}`}
+                            onChange={(e) => {
+                              const nextEnd = e.target.value;
+                              const normalizedEnd =
+                                /^\d{2}:\d{2}$/.test(nextEnd) ? nextEnd : undefined;
+                              const nextSlots = availability.timeSlots.map((s) => {
+                                if (s.id !== slot.id) return s;
+                                const prevAuto = buildSlotRangeLabel(s.time, s.endTime);
+                                const shouldUpdateLabel =
+                                  !s.label.trim() ||
+                                  normalizeSlotLabel(s.label) === normalizeSlotLabel(prevAuto);
+                                const nextInvalid = Boolean(
+                                  normalizedEnd && normalizedEnd <= s.time
+                                );
+                                return {
+                                  ...s,
+                                  endTime: normalizedEnd,
+                                  label:
+                                    shouldUpdateLabel && !nextInvalid
+                                      ? buildSlotRangeLabel(s.time, normalizedEnd)
+                                      : s.label,
+                                };
+                              });
+                              const anyInvalid = nextSlots.some((s) =>
+                                Boolean(s.endTime && /^\d{2}:\d{2}$/.test(s.endTime) && s.endTime <= s.time)
+                              );
+                              if (!anyInvalid) setNewSlotError('');
+                              onChangeAvailability(
+                                { ...availability, timeSlots: nextSlots },
+                                false,
+                                anyInvalid
+                              );
+                            }}
+                            className={`px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border rounded text-[#1A1A1A] ${
+                              slotHasInvalidRange ? 'border-[#DC2626]' : 'border-[#E2E8F0]'
+                            }`}
+                          />
+                        </label>
 
-                    <input
-                      type="text"
-                      value={slot.label}
-                      aria-label="Etiqueta visible del bloque"
-                      onChange={(e) =>
-                        onChangeAvailability({
-                          ...availability,
-                          timeSlots: availability.timeSlots.map((s) =>
-                            s.id === slot.id ? { ...s, label: e.target.value } : s
-                          ),
-                        })
-                      }
-                      className="w-48 px-2.5 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A]"
-                    />
-                  </div>
+                        <input
+                          type="text"
+                          value={slot.label}
+                          aria-label="Etiqueta visible del bloque"
+                          onChange={(e) => {
+                            const nextSlots = availability.timeSlots.map((s) =>
+                              s.id === slot.id ? { ...s, label: e.target.value } : s
+                            );
+                            const anyInvalid = nextSlots.some((s) =>
+                              Boolean(s.endTime && /^\d{2}:\d{2}$/.test(s.endTime) && s.endTime <= s.time)
+                            );
+                            onChangeAvailability(
+                              { ...availability, timeSlots: nextSlots },
+                              false,
+                              anyInvalid
+                            );
+                          }}
+                          className="w-48 px-2.5 py-1 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded text-[#1A1A1A]"
+                        />
+                      </div>
 
-                  <div className="flex items-center gap-3">
-                    <label className="text-xs text-[#4A5568] flex items-center gap-2">
-                      <span>Cupos:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={30}
-                        value={slot.capacity}
-                        onChange={(e) =>
-                          onChangeAvailability({
-                            ...availability,
-                            timeSlots: availability.timeSlots.map((s) =>
-                              s.id === slot.id
-                                ? {
-                                    ...s,
-                                    capacity: Math.max(
-                                      1,
-                                      Math.min(30, Number(e.target.value) || 1)
-                                    ),
-                                  }
-                                : s
-                            ),
-                          })
-                        }
-                        className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded"
-                      />
-                    </label>
+                      <div className="flex items-center gap-3">
+                        <label className="text-xs text-[#4A5568] flex items-center gap-2">
+                          <span>Cupos:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={30}
+                            value={slot.capacity}
+                            onChange={(e) => {
+                              const nextSlots = availability.timeSlots.map((s) =>
+                                s.id === slot.id
+                                  ? {
+                                      ...s,
+                                      capacity: Math.max(
+                                        1,
+                                        Math.min(30, Number(e.target.value) || 1)
+                                      ),
+                                    }
+                                  : s
+                              );
+                              const anyInvalid = nextSlots.some((s) =>
+                                Boolean(s.endTime && /^\d{2}:\d{2}$/.test(s.endTime) && s.endTime <= s.time)
+                              );
+                              onChangeAvailability(
+                                { ...availability, timeSlots: nextSlots },
+                                false,
+                                anyInvalid
+                              );
+                            }}
+                            className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded"
+                          />
+                        </label>
 
-                    <button
-                      type="button"
-                      aria-label={`Eliminar bloque ${slot.label}`}
-                      onClick={() =>
-                        onChangeAvailability(
-                          {
-                            ...availability,
-                            timeSlots: availability.timeSlots.filter(
+                        <button
+                          type="button"
+                          aria-label={`Eliminar bloque ${slot.label}`}
+                          onClick={() => {
+                            const nextSlots = availability.timeSlots.filter(
                               (s) => s.id !== slot.id
-                            ),
-                          },
-                          true
-                        )
-                      }
-                      className="p-1.5 text-[#4A5568] hover:text-[#991B1B] rounded cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                            );
+                            const anyInvalid = nextSlots.some((s) =>
+                              Boolean(s.endTime && /^\d{2}:\d{2}$/.test(s.endTime) && s.endTime <= s.time)
+                            );
+                            if (!anyInvalid) setNewSlotError('');
+                            onChangeAvailability(
+                              { ...availability, timeSlots: nextSlots },
+                              !anyInvalid,
+                              anyInvalid
+                            );
+                          }}
+                          className="p-1.5 text-[#4A5568] hover:text-[#991B1B] rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                    {slotHasInvalidRange && (
+                      <p className="text-[11px] text-[#991B1B]">
+                        La hora final debe ser posterior a la hora de inicio.
+                      </p>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 space-y-3">
@@ -2505,6 +2621,7 @@ export function AdminSystemConfigTab({
                     onChange={(e) => {
                       const val = e.target.value;
                       setNewSlotTime(val);
+                      setDraftSlotDirty(true);
                       setNewSlotError('');
                       if (!newSlotLabelManual) {
                         setNewSlotLabel(buildSlotRangeLabel(val, newSlotEndTime));
@@ -2523,6 +2640,7 @@ export function AdminSystemConfigTab({
                     onChange={(e) => {
                       const val = e.target.value;
                       setNewSlotEndTime(val);
+                      setDraftSlotDirty(true);
                       setNewSlotError('');
                       if (!newSlotLabelManual) {
                         setNewSlotLabel(buildSlotRangeLabel(newSlotTime, val));
@@ -2540,6 +2658,7 @@ export function AdminSystemConfigTab({
                     value={newSlotLabel}
                     onChange={(e) => {
                       setNewSlotLabel(e.target.value);
+                      setDraftSlotDirty(true);
                       setNewSlotLabelManual(e.target.value.trim().length > 0);
                     }}
                     placeholder="03:00 p. m. – 04:30 p. m."
@@ -2555,7 +2674,10 @@ export function AdminSystemConfigTab({
                     min={1}
                     max={30}
                     value={newSlotCapacity}
-                    onChange={(e) => setNewSlotCapacity(Number(e.target.value) || 3)}
+                    onChange={(e) => {
+                      setNewSlotCapacity(Number(e.target.value) || 3);
+                      setDraftSlotDirty(true);
+                    }}
                     className="w-20 px-3 py-1.5 text-xs font-mono bg-white border border-[#E2E8F0] rounded"
                   />
                 </div>
@@ -2590,6 +2712,7 @@ export function AdminSystemConfigTab({
                       },
                       true
                     );
+                    setDraftSlotDirty(false);
                     setNewSlotLabelManual(false);
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded transition-colors cursor-pointer"
@@ -2598,6 +2721,11 @@ export function AdminSystemConfigTab({
                   <span>Agregar bloque</span>
                 </button>
               </div>
+              {draftSlotDirty && !newSlotError && (
+                <p className="text-xs text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded px-3 py-1.5">
+                  Tienes un nuevo bloque preparado. Pulsa «Agregar bloque» o «Guardar disponibilidad» para incluirlo.
+                </p>
+              )}
               {newSlotError && (
                 <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded px-3 py-1.5">
                   {newSlotError}

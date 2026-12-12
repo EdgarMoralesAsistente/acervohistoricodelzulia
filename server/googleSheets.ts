@@ -113,6 +113,12 @@ function sanitizeSheetCell(value: unknown): string {
   return str;
 }
 
+function forceSheetTextCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (!str) return '';
+  return str.startsWith("'") ? str : `'${str}`;
+}
+
 function formatPasswordForSheet(salt?: string, hash?: string): string {
   if (!salt || !hash) return '';
   return `scrypt$${salt}$${hash}`;
@@ -716,24 +722,36 @@ export function buildConfigSheet(
       'Reservas_Publicas_Habilitadas',
       systemConfig.publicReservationsEnabled ? 'Sí' : 'No',
     ],
-    ['Dias_Habilitados_Semana', [...availability.enabledWeekdays].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b)).join(', ')],
+    [
+      'Dias_Habilitados_Semana',
+      forceSheetTextCell(
+        [...availability.enabledWeekdays]
+          .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+          .sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
+          .join(', ')
+      ),
+    ],
     ['Max_Items_Por_Reserva', availability.maxItemsPerReservation],
     ['Dias_Anticipacion_Reserva', availability.advanceBookingDays],
     [
       'Bloques_Horarios',
-      availability.timeSlots
-        .map(
-          (s) =>
-            `${s.time}${s.endTime ? `–${s.endTime}` : ''} (${s.label}, cupos: ${s.capacity}, ${s.enabled ? 'Activo' : 'Inactivo'})`
-        )
-        .join(' | '),
+      forceSheetTextCell(
+        availability.timeSlots
+          .map(
+            (s) =>
+              `${s.time}${s.endTime ? `–${s.endTime}` : ''} (${s.label}, cupos: ${s.capacity}, ${s.enabled ? 'Activo' : 'Inactivo'})`
+          )
+          .join(' | ')
+      ),
     ],
     [
       'Fechas_Bloqueadas',
-      availability.blockedDates
-        .map((b) => `${b.date}: ${b.reason}`)
-        .join(' | ') || 'Ninguna',
+      forceSheetTextCell(
+        availability.blockedDates.map((b) => `${b.date}: ${b.reason}`).join(' | ') ||
+          'Ninguna'
+      ),
     ],
+    ['Agenda_JSON', sanitizeSheetCell(JSON.stringify(availability))],
     [
       'Clases_Inventario',
       (systemConfig.inventoryClasses && systemConfig.inventoryClasses.length > 0
@@ -2519,7 +2537,8 @@ export function parseAvailabilityFromConfigRows(
   const byKeyLower = new Map<string, string>();
   for (const row of rows) {
     const k = getRowCell(row, 'Clave').trim();
-    const v = getRowCell(row, 'Valor');
+    const rawV = getRowCell(row, 'Valor');
+    const v = rawV.startsWith("'") ? rawV.slice(1) : rawV;
     if (k) {
       byKey.set(k, v);
       byKeyLower.set(k.toLowerCase(), v);
@@ -2529,6 +2548,94 @@ export function parseAvailabilityFromConfigRows(
     byKey.get(key) ?? byKeyLower.get(key.toLowerCase());
 
   const next: AvailabilityConfig = { ...current };
+
+  let hasAgendaJsonWeekdays = false;
+  let hasAgendaJsonSlots = false;
+  const agendaJsonRaw = getCfgVal('Agenda_JSON');
+  if (agendaJsonRaw) {
+    try {
+      const parsed = JSON.parse(agendaJsonRaw) as Partial<AvailabilityConfig>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (Array.isArray(parsed.enabledWeekdays)) {
+          next.enabledWeekdays = Array.from(
+            new Set(
+              parsed.enabledWeekdays.filter(
+                (d): d is number => Number.isInteger(d) && d >= 0 && d <= 6
+              )
+            )
+          ).sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b));
+          hasAgendaJsonWeekdays = true;
+        }
+        if (
+          typeof parsed.maxItemsPerReservation === 'number' &&
+          Number.isFinite(parsed.maxItemsPerReservation) &&
+          parsed.maxItemsPerReservation >= 1 &&
+          parsed.maxItemsPerReservation <= 20
+        ) {
+          next.maxItemsPerReservation = Math.floor(parsed.maxItemsPerReservation);
+        }
+        if (
+          typeof parsed.advanceBookingDays === 'number' &&
+          Number.isFinite(parsed.advanceBookingDays) &&
+          parsed.advanceBookingDays >= 1 &&
+          parsed.advanceBookingDays <= 365
+        ) {
+          next.advanceBookingDays = Math.floor(parsed.advanceBookingDays);
+        }
+        if (Array.isArray(parsed.timeSlots)) {
+          const cleanSlots = parsed.timeSlots
+            .filter(
+              (s): s is AvailabilityConfig['timeSlots'][number] =>
+                Boolean(s) &&
+                typeof s === 'object' &&
+                typeof s.time === 'string' &&
+                /^\d{2}:\d{2}$/.test(s.time)
+            )
+            .map((s, idx) => ({
+              id:
+                typeof s.id === 'string' && s.id.trim()
+                  ? s.id.trim()
+                  : `slot-gs-${idx}-${s.time.replace(':', '')}`,
+              time: s.time,
+              endTime:
+                typeof s.endTime === 'string' &&
+                /^\d{2}:\d{2}$/.test(s.endTime) &&
+                s.endTime > s.time
+                  ? s.endTime
+                  : undefined,
+              label:
+                typeof s.label === 'string' && s.label.trim()
+                  ? s.label.trim()
+                  : s.time,
+              enabled: Boolean(s.enabled),
+              capacity: Math.max(1, Math.min(30, Number(s.capacity) || 4)),
+            }))
+            .sort((a, b) => a.time.localeCompare(b.time));
+          next.timeSlots = cleanSlots;
+          hasAgendaJsonSlots = true;
+        }
+        if (Array.isArray(parsed.blockedDates)) {
+          next.blockedDates = parsed.blockedDates
+            .filter(
+              (b): b is { date: string; reason: string } =>
+                Boolean(b) &&
+                typeof b === 'object' &&
+                typeof b.date === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(b.date)
+            )
+            .map((b) => ({
+              date: b.date,
+              reason:
+                typeof b.reason === 'string' && b.reason.trim()
+                  ? b.reason.trim()
+                  : 'Fecha bloqueada',
+            }));
+        }
+      }
+    } catch {
+      // Ignore malformed Agenda_JSON and fall back to individual Configuracion keys
+    }
+  }
 
   const WEEKDAY_TOKEN_MAP: Record<string, number> = {
     '0': 0,
@@ -2565,8 +2672,11 @@ export function parseAvailabilityFromConfigRows(
       .map((s) => s.trim())
       .filter(Boolean);
     if (tokens.length === 0) {
-      next.enabledWeekdays = [];
+      if (!hasAgendaJsonWeekdays) {
+        next.enabledWeekdays = [];
+      }
     } else {
+      let hasCorruptedDateToken = false;
       const parsedDays = tokens
         .map((token) => {
           const lower = token.toLowerCase();
@@ -2574,10 +2684,14 @@ export function parseAvailabilityFromConfigRows(
             return WEEKDAY_TOKEN_MAP[lower];
           }
           const n = Number(token);
-          return Number.isInteger(n) && n >= 0 && n <= 6 ? n : -1;
+          if (Number.isInteger(n) && n >= 0 && n <= 6) {
+            return n;
+          }
+          hasCorruptedDateToken = true;
+          return -1;
         })
         .filter((n) => n >= 0 && n <= 6);
-      if (parsedDays.length > 0) {
+      if (parsedDays.length > 0 && !(hasAgendaJsonWeekdays && hasCorruptedDateToken)) {
         next.enabledWeekdays = Array.from(new Set(parsedDays)).sort(
           (a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b)
         );
@@ -2622,26 +2736,33 @@ export function parseAvailabilityFromConfigRows(
   }
 
   const slotsRaw = getCfgVal('Bloques_Horarios');
-  if (slotsRaw) {
+  if (!hasAgendaJsonSlots && slotsRaw) {
     const parsedSlots = slotsRaw
       .split('|')
       .map((chunk, idx) => {
         const match = chunk
           .trim()
           .match(
-            /^(\d{2}:\d{2})(?:[–-](\d{2}:\d{2}))?\s*\((.+),\s*cupos:\s*(\d+),\s*(Activo|Inactivo)\)$/i
+            /^(\d{1,2}:\d{2})(?:[–-](\d{1,2}:\d{2}))?\s*\((.+),\s*cupos:\s*(\d+),\s*(Activo|Inactivo)\)$/i
           );
         if (!match) return null;
+        const normalizeHHMM = (val: string) => {
+          const [h, m] = val.split(':');
+          return `${h.padStart(2, '0')}:${m}`;
+        };
+        const time = normalizeHHMM(match[1]);
+        const endTime = match[2] ? normalizeHHMM(match[2]) : undefined;
         return {
-          id: `slot-gs-${idx}-${match[1].replace(':', '')}`,
-          time: match[1],
-          endTime: match[2] || undefined,
+          id: `slot-gs-${idx}-${time.replace(':', '')}`,
+          time,
+          endTime: endTime && endTime > time ? endTime : undefined,
           label: match[3].trim(),
           capacity: Math.max(1, Math.min(30, Number.parseInt(match[4], 10) || 4)),
           enabled: match[5].toLowerCase() === 'activo',
         };
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .sort((a, b) => a.time.localeCompare(b.time));
     if (parsedSlots.length > 0) {
       next.timeSlots = parsedSlots;
     }

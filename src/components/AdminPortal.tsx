@@ -279,6 +279,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [savingRoles, setSavingRoles] = useState<boolean>(false);
   const availabilitySaveTimerRef = useRef<number | null>(null);
   const availabilityRequestSeqRef = useRef<number>(0);
+  const availabilityLatestRef = useRef<AvailabilityConfig | null>(null);
+  const pendingAvailabilitySaveRef = useRef<AvailabilityConfig | null>(null);
+  const authTokenLatestRef = useRef<string>('');
   const systemConfigSaveTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<AdminTab>(activeTab);
   const editingConfigGuardRef = useRef<boolean>(false);
@@ -301,6 +304,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   }, [activeTab]);
 
   useEffect(() => {
+    availabilityLatestRef.current = availability;
+  }, [availability]);
+
+  useEffect(() => {
+    authTokenLatestRef.current = authToken;
+  }, [authToken]);
+
+  useEffect(() => {
     editingConfigGuardRef.current =
       savingSystem ||
       savingCalendar ||
@@ -312,6 +323,21 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     return () => {
       if (availabilitySaveTimerRef.current !== null) {
         window.clearTimeout(availabilitySaveTimerRef.current);
+        availabilitySaveTimerRef.current = null;
+        const pendingAvail = pendingAvailabilitySaveRef.current;
+        const token = authTokenLatestRef.current;
+        pendingAvailabilitySaveRef.current = null;
+        if (pendingAvail && token) {
+          void fetch('/api/admin/availability', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(pendingAvail),
+            keepalive: true,
+          }).catch(() => undefined);
+        }
       }
       if (systemConfigSaveTimerRef.current !== null) {
         window.clearTimeout(systemConfigSaveTimerRef.current);
@@ -2191,6 +2217,18 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       silent = false,
       forceSheetsSync = false
     ) => {
+      const invalidSlot = targetAvailability.timeSlots.find(
+        (slot) =>
+          slot.endTime &&
+          /^\d{2}:\d{2}$/.test(slot.endTime) &&
+          slot.endTime <= slot.time
+      );
+      if (invalidSlot) {
+        setStatusError(
+          'Revise los bloques horarios: en cada bloque la hora final debe ser posterior a la hora de inicio.'
+        );
+        return;
+      }
       const requestSeq = availabilityRequestSeqRef.current + 1;
       availabilityRequestSeqRef.current = requestSeq;
       setSavingCalendar(true);
@@ -2257,30 +2295,41 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   const handleAvailabilityChange = (
     next: AvailabilityConfig,
-    immediate = false
+    immediate = false,
+    skipPersist = false
   ) => {
+    availabilityLatestRef.current = next;
     setAvailability(next);
     if (availabilitySaveTimerRef.current !== null) {
       window.clearTimeout(availabilitySaveTimerRef.current);
       availabilitySaveTimerRef.current = null;
     }
+    pendingAvailabilitySaveRef.current = null;
+    if (skipPersist) {
+      return;
+    }
     if (immediate) {
       void persistAvailability(next, true);
     } else {
+      pendingAvailabilitySaveRef.current = next;
       availabilitySaveTimerRef.current = window.setTimeout(() => {
         availabilitySaveTimerRef.current = null;
+        pendingAvailabilitySaveRef.current = null;
         void persistAvailability(next, true);
       }, 450);
     }
   };
 
-  const handleSaveAvailability = async () => {
-    if (!availability) return;
+  const handleSaveAvailability = async (overrideAvailability?: AvailabilityConfig) => {
+    const target = overrideAvailability ?? availabilityLatestRef.current ?? availability;
+    if (!target) return;
+    availabilityLatestRef.current = target;
+    pendingAvailabilitySaveRef.current = null;
     if (availabilitySaveTimerRef.current !== null) {
       window.clearTimeout(availabilitySaveTimerRef.current);
       availabilitySaveTimerRef.current = null;
     }
-    await persistAvailability(availability, false, true);
+    await persistAvailability(target, false, true);
   };
 
   const handleSaveSheetsConfig = async () => {
