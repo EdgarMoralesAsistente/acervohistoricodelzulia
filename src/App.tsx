@@ -244,7 +244,7 @@ export default function App() {
     try {
       const ts = Date.now();
       const [availRes, contentRes] = await Promise.all([
-        fetch(`/api/availability?_t=${ts}`, { cache: 'no-store' }),
+        fetch(`/api/availability?fresh=1&_t=${ts}`, { cache: 'no-store' }),
         fetch(`/api/public/content?_t=${ts}`, { cache: 'no-store' }),
       ]);
       if (availRes.ok) {

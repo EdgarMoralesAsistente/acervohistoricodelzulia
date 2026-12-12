@@ -15,6 +15,7 @@ import {
   parseSystemConfigFromConfigRows,
   parseUsersSheetRows,
   readAllSheetsFromGoogleSheets,
+  readSingleSheetFromGoogleSheets,
   validateGoogleSheetsWebhookUrl,
 } from './googleSheets.ts';
 import {
@@ -895,7 +896,14 @@ export function writeStore(nextState: ArchiveStoreState): void {
 }
 
 let lastSheetsHydrationAt = 0;
+let lastConfigHydrationAt = 0;
 let hydrationInFlight: Promise<{
+  store: ArchiveStoreState;
+  syncedFromSheets: boolean;
+  readSupported: boolean;
+  message: string;
+}> | null = null;
+let availabilityHydrationInFlight: Promise<{
   store: ArchiveStoreState;
   syncedFromSheets: boolean;
   readSupported: boolean;
@@ -905,7 +913,175 @@ let hydrationInFlight: Promise<{
 const HYDRATION_TTL_MS = 2_500;
 
 export function markStoreHydratedNow(): void {
-  lastSheetsHydrationAt = Date.now();
+  const now = Date.now();
+  lastSheetsHydrationAt = now;
+  lastConfigHydrationAt = now;
+}
+
+function resolveEffectiveWebhookUrl(store: ArchiveStoreState): string {
+  const storeUrl = store.googleSheets.webhookUrl?.trim() || '';
+  if (storeUrl) return storeUrl;
+  const envUrl = process.env.GOOGLE_SHEETS_WEBHOOK_URL?.trim() || '';
+  if (!envUrl) return '';
+  const checked = validateGoogleSheetsWebhookUrl(envUrl);
+  if (checked.valid && checked.normalizedUrl) {
+    store.googleSheets = {
+      ...store.googleSheets,
+      webhookUrl: checked.normalizedUrl,
+      autoSync: store.googleSheets.autoSync !== false,
+    };
+    return checked.normalizedUrl;
+  }
+  return '';
+}
+
+export async function ensureConfigOnlyHydratedFromSheets(): Promise<ArchiveStoreState> {
+  const store = readStore();
+  const webhookUrl = resolveEffectiveWebhookUrl(store);
+  if (!webhookUrl) return store;
+
+  const isVercel = process.env.VERCEL === '1';
+  if (lastConfigHydrationAt > 0 && !isVercel) {
+    return store;
+  }
+  if (isVercel && Date.now() - lastConfigHydrationAt <= 1_500) {
+    return store;
+  }
+
+  const singleRes = await readSingleSheetFromGoogleSheets(webhookUrl, 'Configuracion');
+  if (singleRes.ok && singleRes.readSupported && Array.isArray(singleRes.rows)) {
+    if (singleRes.rows.length > 0) {
+      store.availability = parseAvailabilityFromConfigRows(
+        singleRes.rows,
+        store.availability
+      );
+      store.systemConfig = parseSystemConfigFromConfigRows(
+        singleRes.rows,
+        store.systemConfig
+      );
+      writeStore(store);
+    }
+    lastConfigHydrationAt = Date.now();
+    return store;
+  }
+
+  if (lastSheetsHydrationAt === 0) {
+    await ensureStoreHydratedFromSheets(true);
+  }
+  return readStore();
+}
+
+export async function ensureAvailabilityHydratedFromSheets(
+  force = false
+): Promise<{
+  store: ArchiveStoreState;
+  syncedFromSheets: boolean;
+  readSupported: boolean;
+  message: string;
+}> {
+  const store = readStore();
+  const webhookUrl = resolveEffectiveWebhookUrl(store);
+  if (!webhookUrl) {
+    return {
+      store,
+      syncedFromSheets: false,
+      readSupported: false,
+      message: 'Google Sheets no configurado.',
+    };
+  }
+
+  const isVercel = process.env.VERCEL === '1';
+  const shouldRefresh =
+    isVercel ||
+    (force && store.googleSheets.autoSync !== false) ||
+    lastConfigHydrationAt === 0;
+
+  if (!shouldRefresh) {
+    return {
+      store,
+      syncedFromSheets: false,
+      readSupported: true,
+      message: 'Disponibilidad local activa.',
+    };
+  }
+
+  if (availabilityHydrationInFlight) {
+    return availabilityHydrationInFlight;
+  }
+
+  availabilityHydrationInFlight = (async () => {
+    try {
+      const needReservationsRefresh =
+        lastSheetsHydrationAt === 0 ||
+        (isVercel && Date.now() - lastSheetsHydrationAt > HYDRATION_TTL_MS);
+
+      const [configRes, reservationsRes] = await Promise.all([
+        readSingleSheetFromGoogleSheets(webhookUrl, 'Configuracion'),
+        needReservationsRefresh
+          ? readSingleSheetFromGoogleSheets(webhookUrl, 'Reservaciones')
+          : Promise.resolve(null),
+      ]);
+
+      if (!configRes.ok || !configRes.readSupported || !Array.isArray(configRes.rows)) {
+        return ensureStoreHydratedFromSheets(force || isVercel);
+      }
+
+      let changed = false;
+      if (configRes.rows.length > 0) {
+        store.availability = parseAvailabilityFromConfigRows(
+          configRes.rows,
+          store.availability
+        );
+        store.systemConfig = parseSystemConfigFromConfigRows(
+          configRes.rows,
+          store.systemConfig
+        );
+        changed = true;
+      }
+
+      if (
+        reservationsRes &&
+        reservationsRes.ok &&
+        reservationsRes.readSupported &&
+        Array.isArray(reservationsRes.rows) &&
+        reservationsRes.rows.length > 0
+      ) {
+        const existingIdByCode = new Map(
+          store.reservations.map((r) => [r.reservationCode, r.id])
+        );
+        const parsedReservations = parseReservationsSheetRows(
+          reservationsRes.rows,
+          store.inventory
+        ).map((sr) => ({
+          ...sr,
+          id: existingIdByCode.get(sr.reservationCode) || sr.id,
+        }));
+        if (parsedReservations.length > 0) {
+          store.reservations = parsedReservations;
+          changed = true;
+        }
+        lastSheetsHydrationAt = Date.now();
+      }
+
+      lastConfigHydrationAt = Date.now();
+      if (changed) {
+        writeStore(store);
+      }
+
+      return {
+        store,
+        syncedFromSheets: changed,
+        readSupported: true,
+        message: changed
+          ? 'Disponibilidad sincronizada desde Google Sheets.'
+          : 'Google Sheets consultado sin cambios.',
+      };
+    } finally {
+      availabilityHydrationInFlight = null;
+    }
+  })();
+
+  return availabilityHydrationInFlight;
 }
 
 export async function ensureStoreHydratedFromSheets(
@@ -917,10 +1093,7 @@ export async function ensureStoreHydratedFromSheets(
   message: string;
 }> {
   const store = readStore();
-  const webhookUrl =
-    store.googleSheets.webhookUrl?.trim() ||
-    process.env.GOOGLE_SHEETS_WEBHOOK_URL?.trim() ||
-    '';
+  const webhookUrl = resolveEffectiveWebhookUrl(store);
 
   if (!webhookUrl) {
     return {
@@ -1225,7 +1398,9 @@ export async function ensureStoreHydratedFromSheets(
       }
 
       ensureProtectedSuperAdmin(store);
-      lastSheetsHydrationAt = Date.now();
+      const completedAt = Date.now();
+      lastSheetsHydrationAt = completedAt;
+      lastConfigHydrationAt = completedAt;
       if (changed) {
         writeStore(store);
       }

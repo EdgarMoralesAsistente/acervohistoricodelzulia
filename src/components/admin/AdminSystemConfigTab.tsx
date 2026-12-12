@@ -247,6 +247,7 @@ function upsertSheetData_(ss, cfg) {
       });
       sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
     }
+    SpreadsheetApp.flush();
     return rows.length;
   }
 
@@ -298,6 +299,7 @@ function upsertSheetData_(ss, cfg) {
     var startRow = sheet.getLastRow() + 1;
     sheet.getRange(startRow, 1, toAppend.length, headers.length).setValues(toAppend);
   }
+  SpreadsheetApp.flush();
   return rows.length;
 }
 
@@ -2269,9 +2271,13 @@ export function AdminSystemConfigTab({
                       key={wd.id}
                       type="button"
                       onClick={() => {
-                        const next = enabled
-                          ? availability.enabledWeekdays.filter((d) => d !== wd.id)
-                          : [...availability.enabledWeekdays, wd.id];
+                        const order = [1, 2, 3, 4, 5, 6, 0];
+                        const nextSet = new Set(
+                          enabled
+                            ? availability.enabledWeekdays.filter((d) => d !== wd.id)
+                            : [...availability.enabledWeekdays, wd.id]
+                        );
+                        const next = order.filter((d) => nextSet.has(d));
                         onChangeAvailability(
                           { ...availability, enabledWeekdays: next },
                           true

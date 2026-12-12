@@ -716,7 +716,7 @@ export function buildConfigSheet(
       'Reservas_Publicas_Habilitadas',
       systemConfig.publicReservationsEnabled ? 'Sí' : 'No',
     ],
-    ['Dias_Habilitados_Semana', availability.enabledWeekdays.join(', ')],
+    ['Dias_Habilitados_Semana', [...availability.enabledWeekdays].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b)).join(', ')],
     ['Max_Items_Por_Reserva', availability.maxItemsPerReservation],
     ['Dias_Anticipacion_Reserva', availability.advanceBookingDays],
     [
@@ -1022,7 +1022,7 @@ async function sendGoogleSheetsRequest(
   }
 
   try {
-    const response = await fetch(validation.normalizedUrl, {
+    let response = await fetch(validation.normalizedUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1032,31 +1032,25 @@ async function sendGoogleSheetsRequest(
       signal: AbortSignal.timeout(20000),
     });
 
-    if (response.status >= 300 && response.status < 400) {
+    let hopCount = 0;
+    while (response.status >= 300 && response.status < 400 && hopCount < 4) {
       const location = response.headers.get('location');
-      if (location) {
-        const redirectCheck = validateGoogleSheetsWebhookUrl(location);
-        if (!redirectCheck.valid || !redirectCheck.normalizedUrl) {
-          return {
-            ok: false,
-            message: 'Redirección bloqueada fuera de dominios permitidos de Google.',
-          };
-        }
-        const followRes = await fetch(redirectCheck.normalizedUrl, {
-          method: 'GET',
-          redirect: 'error',
-          signal: AbortSignal.timeout(20000),
-        });
-        const followText = await followRes.text();
-        if (!followRes.ok) {
-          return {
-            ok: false,
-            message: `Google Apps Script respondió con código HTTP ${followRes.status}.`,
-          };
-        }
-        return interpretAppsScriptResponse(followText);
+      if (!location) {
+        return { ok: true, message: 'Payload recibido por Google Apps Script.' };
       }
-      return { ok: true, message: 'Payload recibido por Google Apps Script.' };
+      const redirectCheck = validateGoogleSheetsWebhookUrl(location);
+      if (!redirectCheck.valid || !redirectCheck.normalizedUrl) {
+        return {
+          ok: false,
+          message: 'Redirección bloqueada fuera de dominios permitidos de Google.',
+        };
+      }
+      response = await fetch(redirectCheck.normalizedUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20000),
+      });
+      hopCount += 1;
     }
 
     const responseText = await response.text();
@@ -1337,6 +1331,123 @@ export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise
       ok: false,
       readSupported: false,
       message: `No se pudo leer desde Google Sheets: ${message}`,
+    };
+  }
+}
+
+export async function readSingleSheetFromGoogleSheets(
+  webhookUrl: string,
+  sheetName: GoogleSheetTableName
+): Promise<{
+  ok: boolean;
+  readSupported: boolean;
+  rows?: Array<Record<string, string>>;
+  message: string;
+}> {
+  const validation = validateGoogleSheetsWebhookUrl(webhookUrl);
+  if (!validation.valid || !validation.normalizedUrl) {
+    return {
+      ok: false,
+      readSupported: false,
+      message: validation.error || 'Webhook de Google Sheets no configurado.',
+    };
+  }
+
+  try {
+    const readUrl = new URL(validation.normalizedUrl);
+    readUrl.searchParams.set('action', 'read_sheet');
+    readUrl.searchParams.set('sheetName', sheetName);
+
+    let response = await fetch(readUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(12000),
+    });
+
+    let hopCount = 0;
+    while (response.status >= 300 && response.status < 400 && hopCount < 4) {
+      const location = response.headers.get('location');
+      if (!location) break;
+      const redirectCheck = validateGoogleSheetsWebhookUrl(location);
+      if (!redirectCheck.valid || !redirectCheck.normalizedUrl) {
+        return {
+          ok: false,
+          readSupported: false,
+          message: 'Redirección bloqueada fuera de dominios permitidos de Google.',
+        };
+      }
+      response = await fetch(redirectCheck.normalizedUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(12000),
+      });
+      hopCount += 1;
+    }
+
+    const rawText = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        readSupported: false,
+        message: `Google Apps Script respondió HTTP ${response.status} al leer ${sheetName}.`,
+      };
+    }
+
+    if (/^<!doctype\s+html|^<html/i.test(rawText.trim())) {
+      return {
+        ok: false,
+        readSupported: false,
+        message:
+          'Google Apps Script devolvió HTML en lugar de JSON. Verifique permiso "Cualquier persona".',
+      };
+    }
+
+    const parsed = JSON.parse(rawText) as {
+      ok?: boolean;
+      readSupported?: boolean;
+      rows?: Array<Record<string, string>>;
+      data?: Partial<Record<GoogleSheetTableName, Array<Record<string, string>>>>;
+      message?: string;
+      error?: string;
+    };
+
+    if (parsed.ok === false) {
+      return {
+        ok: false,
+        readSupported: Boolean(parsed.readSupported),
+        message: parsed.error || parsed.message || `No se pudo leer la hoja ${sheetName}.`,
+      };
+    }
+
+    if (Array.isArray(parsed.rows)) {
+      return {
+        ok: true,
+        readSupported: true,
+        rows: parsed.rows,
+        message: `Hoja ${sheetName} recuperada desde Google Sheets.`,
+      };
+    }
+
+    if (parsed.data && Array.isArray(parsed.data[sheetName])) {
+      return {
+        ok: true,
+        readSupported: true,
+        rows: parsed.data[sheetName],
+        message: `Hoja ${sheetName} recuperada desde Google Sheets.`,
+      };
+    }
+
+    return {
+      ok: true,
+      readSupported: false,
+      message: `El script actual no devolvió filas directas para ${sheetName}.`,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Error de conexión';
+    return {
+      ok: false,
+      readSupported: false,
+      message: `No se pudo leer ${sheetName} desde Google Sheets: ${message}`,
     };
   }
 }
@@ -2405,24 +2516,76 @@ export function parseAvailabilityFromConfigRows(
   current: AvailabilityConfig
 ): AvailabilityConfig {
   const byKey = new Map<string, string>();
+  const byKeyLower = new Map<string, string>();
   for (const row of rows) {
-    const k = getRowCell(row, 'Clave');
+    const k = getRowCell(row, 'Clave').trim();
     const v = getRowCell(row, 'Valor');
-    if (k) byKey.set(k, v);
+    if (k) {
+      byKey.set(k, v);
+      byKeyLower.set(k.toLowerCase(), v);
+    }
   }
+  const getCfgVal = (key: string): string | undefined =>
+    byKey.get(key) ?? byKeyLower.get(key.toLowerCase());
 
   const next: AvailabilityConfig = { ...current };
 
-  const weekdaysRaw = byKey.get('Dias_Habilitados_Semana');
+  const WEEKDAY_TOKEN_MAP: Record<string, number> = {
+    '0': 0,
+    domingo: 0,
+    dom: 0,
+    '1': 1,
+    lunes: 1,
+    lun: 1,
+    '2': 2,
+    martes: 2,
+    mar: 2,
+    '3': 3,
+    miercoles: 3,
+    miércoles: 3,
+    mie: 3,
+    mié: 3,
+    '4': 4,
+    jueves: 4,
+    jue: 4,
+    '5': 5,
+    viernes: 5,
+    vie: 5,
+    '6': 6,
+    sabado: 6,
+    sábado: 6,
+    sab: 6,
+    sáb: 6,
+  };
+
+  const weekdaysRaw = getCfgVal('Dias_Habilitados_Semana');
   if (weekdaysRaw !== undefined) {
-    const parsedDays = weekdaysRaw
-      .split(',')
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
-    next.enabledWeekdays = Array.from(new Set(parsedDays));
+    const tokens = weekdaysRaw
+      .split(/[,;|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) {
+      next.enabledWeekdays = [];
+    } else {
+      const parsedDays = tokens
+        .map((token) => {
+          const lower = token.toLowerCase();
+          if (Object.prototype.hasOwnProperty.call(WEEKDAY_TOKEN_MAP, lower)) {
+            return WEEKDAY_TOKEN_MAP[lower];
+          }
+          const n = Number(token);
+          return Number.isInteger(n) && n >= 0 && n <= 6 ? n : -1;
+        })
+        .filter((n) => n >= 0 && n <= 6);
+      if (parsedDays.length > 0) {
+        next.enabledWeekdays = Array.from(new Set(parsedDays)).sort(
+          (a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b)
+        );
+      }
+    }
   }
 
-  const maxItemsRaw = byKey.get('Max_Items_Por_Reserva');
+  const maxItemsRaw = getCfgVal('Max_Items_Por_Reserva');
   if (maxItemsRaw) {
     const n = Number.parseInt(maxItemsRaw, 10);
     if (Number.isFinite(n) && n >= 1 && n <= 20) {
@@ -2430,7 +2593,7 @@ export function parseAvailabilityFromConfigRows(
     }
   }
 
-  const advanceRaw = byKey.get('Dias_Anticipacion_Reserva');
+  const advanceRaw = getCfgVal('Dias_Anticipacion_Reserva');
   if (advanceRaw) {
     const n = Number.parseInt(advanceRaw, 10);
     if (Number.isFinite(n) && n >= 1 && n <= 365) {
@@ -2438,7 +2601,7 @@ export function parseAvailabilityFromConfigRows(
     }
   }
 
-  const blockedRaw = byKey.get('Fechas_Bloqueadas');
+  const blockedRaw = getCfgVal('Fechas_Bloqueadas');
   if (blockedRaw !== undefined) {
     if (blockedRaw === 'Ninguna' || blockedRaw === '') {
       next.blockedDates = [];
@@ -2458,7 +2621,7 @@ export function parseAvailabilityFromConfigRows(
     }
   }
 
-  const slotsRaw = byKey.get('Bloques_Horarios');
+  const slotsRaw = getCfgVal('Bloques_Horarios');
   if (slotsRaw) {
     const parsedSlots = slotsRaw
       .split('|')

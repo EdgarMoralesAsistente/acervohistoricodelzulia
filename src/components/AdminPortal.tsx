@@ -278,6 +278,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   }>({ configured: false, senderEmail: '', providerLabel: '' });
   const [savingRoles, setSavingRoles] = useState<boolean>(false);
   const availabilitySaveTimerRef = useRef<number | null>(null);
+  const availabilityRequestSeqRef = useRef<number>(0);
   const systemConfigSaveTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<AdminTab>(activeTab);
   const editingConfigGuardRef = useRef<boolean>(false);
@@ -2185,7 +2186,13 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   };
 
   const persistAvailability = useCallback(
-    async (targetAvailability: AvailabilityConfig, silent = false) => {
+    async (
+      targetAvailability: AvailabilityConfig,
+      silent = false,
+      forceSheetsSync = false
+    ) => {
+      const requestSeq = availabilityRequestSeqRef.current + 1;
+      availabilityRequestSeqRef.current = requestSeq;
       setSavingCalendar(true);
       if (!silent) {
         setStatusFeedback('');
@@ -2198,7 +2205,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${authToken}`,
           },
-          body: JSON.stringify(targetAvailability),
+          body: JSON.stringify({
+            ...targetAvailability,
+            ...(forceSheetsSync ? { forceSheetsSync: true } : {}),
+          }),
         });
         if (res.status === 401) {
           setAuthToken('');
@@ -2207,22 +2217,39 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         const data = (await res.json()) as {
           availability?: AvailabilityConfig;
           googleSheets?: GoogleSheetsConfig;
+          sheetsSync?: { synced: boolean; message: string };
           error?: string;
         };
         if (!res.ok || !data.availability) {
           setStatusError(data.error || 'No se pudo guardar la configuración del calendario.');
           return;
         }
-        setAvailability(data.availability);
+        if (requestSeq === availabilityRequestSeqRef.current) {
+          setAvailability(data.availability);
+        }
         if (data.googleSheets) setSheetsConfig(data.googleSheets);
-        setStatusFeedback(
-          'Disponibilidad de calendario y horarios actualizada y sincronizada con el portal público.'
-        );
+
+        if (data.sheetsSync?.synced) {
+          setStatusFeedback(
+            'Disponibilidad de calendario y horarios actualizada y sincronizada con Google Sheets y el portal público.'
+          );
+        } else if (data.googleSheets?.webhookUrl) {
+          setStatusFeedback('');
+          setStatusError(
+            `Disponibilidad guardada en el servidor, pero no se pudo sincronizar con Google Sheets (${data.sheetsSync?.message || 'error de sincronización'}). Presione «Guardar disponibilidad» o verifique Integración Google Sheets para reflejar el cambio en Vercel.`
+          );
+        } else {
+          setStatusFeedback(
+            'Disponibilidad de calendario y horarios actualizada en el portal público.'
+          );
+        }
         notifySyncChange('admin');
       } catch {
         setStatusError('Error de conexión al guardar disponibilidad.');
       } finally {
-        setSavingCalendar(false);
+        if (requestSeq === availabilityRequestSeqRef.current) {
+          setSavingCalendar(false);
+        }
       }
     },
     [authToken]
@@ -2253,7 +2280,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       window.clearTimeout(availabilitySaveTimerRef.current);
       availabilitySaveTimerRef.current = null;
     }
-    await persistAvailability(availability, false);
+    await persistAvailability(availability, false, true);
   };
 
   const handleSaveSheetsConfig = async () => {

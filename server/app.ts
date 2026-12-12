@@ -58,6 +58,8 @@ import {
 import {
   buildInventoryQrPayload,
   computeDayAvailability,
+  ensureAvailabilityHydratedFromSheets,
+  ensureConfigOnlyHydratedFromSheets,
   ensureStoreHydratedFromSheets,
   findRegisteredUserByCedula,
   markStoreHydratedNow,
@@ -1517,6 +1519,9 @@ export function createApiApp(): express.Express {
       'Cache-Control',
       'no-store, no-cache, must-revalidate, proxy-revalidate'
     );
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+    res.setHeader('Surrogate-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
     next();
@@ -1567,7 +1572,8 @@ export function createApiApp(): express.Express {
 
   // Public: Calendar availability for a specific month or single date
   app.get('/api/availability', async (req, res) => {
-    const { store } = await ensureStoreHydratedFromSheets();
+    const forceFresh = req.query.fresh === '1';
+    const { store } = await ensureAvailabilityHydratedFromSheets(forceFresh);
     const dateParam = typeof req.query.date === 'string' ? req.query.date.trim() : '';
     const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : '';
 
@@ -1864,6 +1870,10 @@ export function createApiApp(): express.Express {
       parish = par;
       userProfile = rawProfile;
       affiliation = `${rawProfile} · ${mun}`;
+    }
+
+    if (process.env.VERCEL === '1') {
+      await ensureAvailabilityHydratedFromSheets(true);
     }
 
     const dayAvailability = computeDayAvailability(store, date);
@@ -3344,11 +3354,19 @@ export function createApiApp(): express.Express {
     requireAdminAuth,
     requirePermission('config', 'createEdit'),
     async (req, res) => {
-    const { store } = await ensureStoreHydratedFromSheets();
-    const body = req.body as Partial<AvailabilityConfig>;
+    const store = await ensureConfigOnlyHydratedFromSheets();
+    const body = req.body as Partial<AvailabilityConfig> & {
+      forceSheetsSync?: boolean;
+    };
 
     const enabledWeekdays = Array.isArray(body.enabledWeekdays)
-      ? body.enabledWeekdays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+      ? Array.from(
+          new Set(
+            body.enabledWeekdays.filter(
+              (d) => Number.isInteger(d) && d >= 0 && d <= 6
+            )
+          )
+        ).sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
       : store.availability.enabledWeekdays;
 
     const maxItems =
@@ -3398,9 +3416,19 @@ export function createApiApp(): express.Express {
 
     writeStore(store);
     markStoreHydratedNow();
-    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-      buildConfigSheet(store.systemConfig, store.availability),
-    ]);
+
+    const configPayload = buildConfigSheet(store.systemConfig, store.availability);
+    let sheetsSync: { synced: boolean; message: string };
+    if (body.forceSheetsSync && store.googleSheets.webhookUrl) {
+      const result = await syncSheetUpsert(store.googleSheets.webhookUrl, configPayload);
+      store.googleSheets.lastSyncAt = new Date().toISOString();
+      store.googleSheets.lastSyncStatus = result.message;
+      writeStore(store);
+      sheetsSync = { synced: result.ok, message: result.message };
+    } else {
+      sheetsSync = await syncSheetsIfAutoEnabled(store, [configPayload]);
+    }
+
     res.json({
       availability: store.availability,
       googleSheets: store.googleSheets,

@@ -260,7 +260,7 @@ export function ReservationModal({
       setLoadingMonth(true);
       try {
         const res = await fetch(
-          `/api/availability?month=${encodeURIComponent(toMonthKey(viewYear, viewMonth))}&_t=${Date.now()}`,
+          `/api/availability?month=${encodeURIComponent(toMonthKey(viewYear, viewMonth))}&fresh=1&_t=${Date.now()}`,
           { cache: 'no-store' }
         );
         if (!res.ok) throw new Error('Error consultando disponibilidad');
