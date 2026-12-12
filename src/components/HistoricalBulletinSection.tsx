@@ -53,6 +53,7 @@ export function HistoricalBulletinSection({
   const activeEntries = entries ?? BULLETIN_ENTRIES;
   const [selectedCategory, setSelectedCategory] = useState<BulletinItemType>('Todo');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [showAllSecondary, setShowAllSecondary] = useState<boolean>(false);
 
   const filterCategories = useMemo(() => {
     const baseLines =
@@ -139,6 +140,9 @@ export function HistoricalBulletinSection({
 
   const leadEntry = visibleEntries[0] ?? null;
   const secondaryEntries = visibleEntries.slice(1);
+  const displayedSecondaryEntries = showAllSecondary
+    ? secondaryEntries
+    : secondaryEntries.slice(0, 3);
 
   const handleClearFilters = () => {
     setSelectedCategory('Todo');
@@ -478,106 +482,117 @@ export function HistoricalBulletinSection({
               </article>
             )}
 
-            {/* Tier 2: Secondary Scholarly Blog Grid */}
+            {/* Tier 2: Compact 3-Column Single-Row Blog Grid */}
             {secondaryEntries.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {secondaryEntries.map((entry) => (
-                  <article
-                    key={entry.id}
-                    className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden flex flex-col hover:border-[#0F2C59]/35 transition-colors"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectEntry(entry)}
-                      className="text-left group cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0F2C59]"
-                      aria-label={`Leer artículo: ${entry.title}`}
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {displayedSecondaryEntries.map((entry) => (
+                    <article
+                      key={entry.id}
+                      className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden flex flex-col hover:border-[#0F2C59]/35 transition-colors"
                     >
-                      <ArchivalImage
-                        src={entry.featuredImage}
-                        alt={entry.featuredImageAlt}
-                        fallbackLabel={entry.title}
-                        aspectClassName="aspect-[16/10]"
-                        className="border-b border-[#E2E8F0] group-hover:[&_img]:scale-[1.02]"
-                      />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectEntry(entry)}
+                        className="text-left group cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0F2C59]"
+                        aria-label={`Leer artículo: ${entry.title}`}
+                      >
+                        <ArchivalImage
+                          src={entry.featuredImage}
+                          alt={entry.featuredImageAlt}
+                          fallbackLabel={entry.title}
+                          aspectClassName="aspect-[16/9]"
+                          className="border-b border-[#E2E8F0] group-hover:[&_img]:scale-[1.02]"
+                        />
+                      </button>
 
-                    <div className="p-6 flex-1 flex flex-col justify-between gap-5">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
-                          <span className="font-semibold text-[#B48A3E]">{entry.type}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{entry.edition}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{entry.date}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{entry.readingTimeOrSchedule}</span>
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#4A5568]">
+                            <span className="font-semibold text-[#B48A3E]">{entry.type}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">{entry.date}</span>
+                          </div>
+
+                          <h4 className="mt-1.5 font-serif text-base font-semibold text-[#1A1A1A] leading-snug line-clamp-2 text-balance">
+                            <button
+                              type="button"
+                              onClick={() => onSelectEntry(entry)}
+                              className="text-left hover:text-[#0F2C59] transition-colors cursor-pointer"
+                            >
+                              {entry.title}
+                            </button>
+                          </h4>
+
+                          <p className="mt-1.5 text-xs text-[#4A5568] leading-relaxed line-clamp-2">
+                            {entry.summary}
+                          </p>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#4A5568]">
+                            {entry.tags.slice(0, 3).map((tag, index) => (
+                              <span key={tag} className="inline-flex items-center gap-1.5">
+                                {index > 0 && (
+                                  <span aria-hidden="true" className="text-[#CBD5E1]">
+                                    ·
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSelectTag(selectedTag === tag ? null : tag)
+                                  }
+                                  className={`hover:text-[#0F2C59] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                    selectedTag === tag
+                                      ? 'font-semibold text-[#0F2C59] underline underline-offset-4'
+                                      : ''
+                                  }`}
+                                >
+                                  #{tag}
+                                </button>
+                              </span>
+                            ))}
+                          </div>
                         </div>
 
-                        <h4 className="mt-2.5 font-serif text-xl font-semibold text-[#1A1A1A] leading-snug text-balance">
+                        <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-medium text-[#1A1A1A] truncate">
+                              {entry.author.name}
+                            </p>
+                            <p className="text-[11px] text-[#4A5568] truncate">
+                              <span className="font-mono tabular-nums text-[#0F2C59]">
+                                {entry.sources.length} fuentes
+                              </span>
+                            </p>
+                          </div>
+
                           <button
                             type="button"
                             onClick={() => onSelectEntry(entry)}
-                            className="text-left hover:text-[#0F2C59] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:bg-[#0F2C59] hover:text-white hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            {entry.title}
+                            <span>Leer</span>
+                            <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
                           </button>
-                        </h4>
-
-                        <p className="mt-2 text-sm text-[#4A5568] leading-relaxed line-clamp-3">
-                          {entry.summary}
-                        </p>
-
-                        <div className="mt-3.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#4A5568]">
-                          {entry.tags.slice(0, 4).map((tag, index) => (
-                            <span key={tag} className="inline-flex items-center gap-2">
-                              {index > 0 && (
-                                <span aria-hidden="true" className="text-[#CBD5E1]">
-                                  ·
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onSelectTag(selectedTag === tag ? null : tag)
-                                }
-                                className={`hover:text-[#0F2C59] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                                  selectedTag === tag
-                                    ? 'font-semibold text-[#0F2C59] underline underline-offset-4'
-                                    : ''
-                                }`}
-                              >
-                                #{tag}
-                              </button>
-                            </span>
-                          ))}
                         </div>
                       </div>
+                    </article>
+                  ))}
+                </div>
 
-                      <div className="pt-4 border-t border-[#E2E8F0] flex items-end justify-between gap-4">
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-[#1A1A1A] truncate">
-                            {entry.author.name}
-                          </p>
-                          <p className="text-xs text-[#4A5568] truncate">
-                            {entry.author.role} ·{' '}
-                            <span className="font-mono tabular-nums text-[#0F2C59]">
-                              {entry.sources.length} fuentes
-                            </span>
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onSelectEntry(entry)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:bg-[#0F2C59] hover:text-white hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <span>Leer artículo</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                ))}
+                {secondaryEntries.length > 3 && (
+                  <div className="flex justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSecondary((prev) => !prev)}
+                      className="px-4 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
+                    >
+                      {showAllSecondary
+                        ? 'Mostrar solo 3 artículos'
+                        : `Ver ${secondaryEntries.length - 3} artículo(s) adicional(es)`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

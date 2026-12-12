@@ -84,6 +84,15 @@ export function Footer({
               </li>
               <li>
                 <a
+                  href="#prensa"
+                  onClick={handleAnchorClick('prensa')}
+                  className="hover:text-white hover:underline transition-colors"
+                >
+                  Prensa
+                </a>
+              </li>
+              <li>
+                <a
                   href="#consulta"
                   onClick={handleAnchorClick('consulta')}
                   className="hover:text-white hover:underline transition-colors"

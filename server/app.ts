@@ -6,6 +6,8 @@ import {
   buildConfigSheet,
   buildInventorySheet,
   buildLoansSheet,
+  buildPressCampaignsSheet,
+  buildPressSheet,
   buildReservationsSheet,
   buildRolesSheet,
   buildStaffSheet,
@@ -49,6 +51,8 @@ import {
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
+  DEFAULT_PRESS_AUTHORS,
+  DEFAULT_PRESS_CATEGORIES,
   hashPasswordWithSalt,
 } from './seedData.ts';
 import {
@@ -116,6 +120,20 @@ function getConfiguredBlogAuthors(store: ArchiveStoreState): string[] {
     store.systemConfig.blogAuthors.length > 0
     ? store.systemConfig.blogAuthors
     : [...DEFAULT_BLOG_AUTHORS];
+}
+
+function getConfiguredPressCategories(store: ArchiveStoreState): string[] {
+  return store.systemConfig.pressCategories &&
+    store.systemConfig.pressCategories.length > 0
+    ? store.systemConfig.pressCategories
+    : [...DEFAULT_PRESS_CATEGORIES];
+}
+
+function getConfiguredPressAuthors(store: ArchiveStoreState): string[] {
+  return store.systemConfig.pressAuthors &&
+    store.systemConfig.pressAuthors.length > 0
+    ? store.systemConfig.pressAuthors
+    : [...DEFAULT_PRESS_AUTHORS];
 }
 
 function getConfiguredArchiveNetwork(store: ArchiveStoreState): ArchiveNetworkMember[] {
@@ -200,6 +218,7 @@ const PERMISSION_MODULES: PermissionModuleKey[] = [
   'inventory',
   'reports',
   'blog',
+  'press',
   'users',
   'config',
 ];
@@ -288,8 +307,10 @@ export function buildNewsletterEmailContent(params: {
   ctaLabel?: string;
   ctaUrl?: string;
   isBirthdayCampaign?: boolean;
+  campaignKind?: 'blog' | 'press';
   articles: BlogArticleRecord[];
 }): { htmlBody: string; textBody: string } {
+  const isPressKind = params.campaignKind === 'press';
   const safeInst = escapeHtml(params.institutionName);
   const safeSubtitle = escapeHtml(
     params.institutionSubtitle || 'Patrimonio y Memoria Documental'
@@ -314,7 +335,7 @@ export function buildNewsletterEmailContent(params: {
     safeCtaUrl ||
     sanitizeOptionalCtaUrl(params.shareUrl) ||
     sanitizeOptionalCtaUrl(process.env.APP_URL) ||
-    'https://acervohistoricozulia.gob.ve/#blog';
+    `https://acervohistoricozulia.gob.ve/${isPressKind ? '#prensa' : '#blog'}`;
 
   const shareText = `${params.subject} — ${params.institutionName}`;
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
@@ -332,7 +353,7 @@ export function buildNewsletterEmailContent(params: {
   const mailShareUrl = `mailto:?subject=${encodeURIComponent(
     shareText
   )}&body=${encodeURIComponent(
-    `Le comparto esta edición del Blog Histórico Institucional del ${params.institutionName}:\n\n${params.subject}\n${resolvedShareUrl}`
+    `Le comparto esta edición ${isPressKind ? 'de Prensa y Eventos' : 'del Blog Histórico Institucional'} del ${params.institutionName}:\n\n${params.subject}\n${resolvedShareUrl}`
   )}`;
 
   const articleHtmlBlocks = params.articles
@@ -380,7 +401,11 @@ export function buildNewsletterEmailContent(params: {
         Difusión y Red Académica
       </p>
       <p style="margin:0 0 12px 0;font-size:12px;color:#4A5568;line-height:1.5;">
-        Comparta esta edición del Blog en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
+        ${
+          isPressKind
+            ? 'Comparta esta nota de prensa y agenda de eventos en redes sociales o reenvíela a colegas, medios e investigadores interesados en el patrimonio del Zulia:'
+            : 'Comparta esta edición del Blog en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:'
+        }
       </p>
       <div>
         <a href="${escapeHtml(whatsappShareUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 6px 6px 0;padding:7px 12px;background:#F9F9F7;border:1px solid #CBD5E1;border-radius:4px;font-size:12px;font-weight:600;color:#0F2C59;text-decoration:none;">
@@ -485,7 +510,9 @@ export function buildNewsletterEmailContent(params: {
             ${
               params.isBirthdayCampaign
                 ? 'Celebración Institucional · Feliz Cumpleaños'
-                : 'Blog Histórico Institucional'
+                : isPressKind
+                  ? 'Prensa y Eventos Institucional'
+                  : 'Blog Histórico Institucional'
             }
           </p>
           <h1 style="margin:8px 0 0 0;font-family:Georgia,serif;font-size:22px;font-weight:600;color:#FFFFFF;">
@@ -525,7 +552,7 @@ export function buildNewsletterEmailContent(params: {
             ${safePhone ? `<strong style="color:#FFFFFF;">Teléfono:</strong> ${safePhone} &nbsp;|&nbsp; ` : ''}<strong style="color:#FFFFFF;">Correo:</strong> <a href="mailto:${safeEmail}" style="color:#E6C98F;text-decoration:underline;">${safeEmail}</a>
           </p>
           <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.18);font-size:11px;color:#CBD5E1;">
-            © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">Consultar Blog y Catálogo Digital</a>
+            © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">${isPressKind ? 'Consultar Prensa y Eventos Digitales' : 'Consultar Blog y Catálogo Digital'}</a>
           </div>
           ${unsubscribeHtml}
         </div>
@@ -536,15 +563,19 @@ export function buildNewsletterEmailContent(params: {
   const textArticles = params.articles
     .map(
       (art, i) =>
-        `${i + 1}. ${art.title}\n   ${art.type} · ${art.edition} (${art.date}) · Ref: ${art.doiOrFolio}\n   Autor: ${art.author?.name || 'Equipo Editorial'}\n   ${art.summary}`
+        `${i + 1}. ${art.title}\n   ${art.type} · ${art.edition} (${art.date}) · Ref: ${art.doiOrFolio}\n   Autoría: ${art.author?.name || 'Equipo Editorial'}\n   ${art.summary}`
     )
     .join('\n\n');
+
+  const articlesTextHeading = isPressKind
+    ? 'NOTICIAS Y EVENTOS INCLUIDOS:'
+    : 'ARTÍCULOS INCLUIDOS:';
 
   const renderDynamicBlocksText = (): string[] => {
     if (!params.blocks || params.blocks.length === 0) {
       return [
         params.introText ? `\n${params.introText}` : '',
-        textArticles ? `\nARTÍCULOS INCLUIDOS:\n\n${textArticles}` : '',
+        textArticles ? `\n${articlesTextHeading}\n\n${textArticles}` : '',
       ].filter(Boolean);
     }
 
@@ -553,7 +584,7 @@ export function buildNewsletterEmailContent(params: {
     for (const block of params.blocks) {
       if (block.type === 'articles') {
         if (!articlesRendered && textArticles) {
-          chunks.push(`\nARTÍCULOS INCLUIDOS:\n\n${textArticles}`);
+          chunks.push(`\n${articlesTextHeading}\n\n${textArticles}`);
         }
         articlesRendered = true;
       } else if (block.type === 'divider') {
@@ -575,13 +606,17 @@ export function buildNewsletterEmailContent(params: {
 
   const textBody = [
     `${params.institutionName} — ${
-      params.isBirthdayCampaign ? 'Felicitación de Cumpleaños' : 'Blog Histórico'
+      params.isBirthdayCampaign
+        ? 'Felicitación de Cumpleaños'
+        : isPressKind
+          ? 'Prensa y Eventos'
+          : 'Blog Histórico'
     }`,
     params.segmentLabel ? `Segmento: ${params.segmentLabel}` : '',
     `Asunto: ${params.subject}`,
     ...renderDynamicBlocksText(),
     safeCtaLabel && safeCtaUrl ? `\n${safeCtaLabel}: ${safeCtaUrl}` : '',
-    `\nCOMPARTIR ESTE BLOG:\nEnlace directo: ${resolvedShareUrl}\nWhatsApp: ${whatsappShareUrl}`,
+    `\n${isPressKind ? 'COMPARTIR ESTA NOTA DE PRENSA:' : 'COMPARTIR ESTE BLOG:'}\nEnlace directo: ${resolvedShareUrl}\nWhatsApp: ${whatsappShareUrl}`,
     safeUnsubscribeUrl
       ? `\nBAJA AUTOMÁTICA (ANTI-SPAM):\nSi no desea recibir más correos electrónicos de nuestra lista, puede darse de baja automáticamente aquí:\n${safeUnsubscribeUrl}`
       : '',
@@ -801,7 +836,7 @@ function parseContentTags(raw: unknown): string[] {
 }
 
 function sanitizeImageUrl(value: unknown, fallback: string): string {
-  const clean = sanitizeText(value, 300);
+  const clean = sanitizeText(value, 1200);
   if (!clean) return fallback;
   if (clean.startsWith('/src/assets/') || clean.startsWith('/')) {
     return clean;
@@ -1327,6 +1362,32 @@ function requirePermission(
   };
 }
 
+function requireAnyPermission(
+  moduleKeys: PermissionModuleKey[],
+  action: keyof ModulePermissionSet
+) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const authReq = req as AuthenticatedRequest;
+    const staff = authReq.adminStaff;
+    const permissions = authReq.adminPermissions;
+    if (!staff || !permissions) {
+      res.status(401).json({ error: 'Sesión administrativa requerida.' });
+      return;
+    }
+    if (staff.isProtected || staff.roleId === 'role-superadmin') {
+      next();
+      return;
+    }
+    if (!moduleKeys.some((key) => Boolean(permissions[key]?.[action]))) {
+      res.status(403).json({
+        error: 'Su perfil actual no posee permisos para ejecutar esta acción.',
+      });
+      return;
+    }
+    next();
+  };
+}
+
 function isIsoDateString(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -1466,15 +1527,19 @@ export function createApiApp(): express.Express {
     res.json({ ok: true, service: 'acervo-historico-zulia' });
   });
 
-  // Public: Published blog posts, live catalog inventory, and public institution config
+  // Public: Published blog posts, press posts, live catalog inventory, and public institution config
   app.get('/api/public/content', async (_req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
     const publishedPosts = store.blogPosts
       .filter((post) => post.status === 'Publicado')
       .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
+    const publishedPressPosts = store.pressPosts
+      .filter((post) => post.status === 'Publicado')
+      .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
 
     res.json({
       blogPosts: publishedPosts,
+      pressPosts: publishedPressPosts,
       catalogDocuments: store.inventory.map(mapInventoryRecordToPublicDocument),
       inventoryCollections: store.systemConfig.inventoryCollections ?? [],
       inventoryInstitutions:
@@ -1483,6 +1548,8 @@ export function createApiApp(): express.Express {
         store.systemConfig.institutionSiglas ?? DEFAULT_INSTITUTION_SIGLAS,
       blogThematicLines: getConfiguredBlogThematicLines(store),
       blogAuthors: getConfiguredBlogAuthors(store),
+      pressCategories: getConfiguredPressCategories(store),
+      pressAuthors: getConfiguredPressAuthors(store),
       archiveNetwork: getConfiguredArchiveNetwork(store),
       institution: {
         name: store.systemConfig.institutionName,
@@ -2313,8 +2380,10 @@ export function createApiApp(): express.Express {
       systemConfig: store.systemConfig,
       googleSheets: store.googleSheets,
       blogPosts: store.blogPosts,
+      pressPosts: store.pressPosts,
       newsletterSubscribers: store.newsletterSubscribers,
       newsletterCampaigns: store.newsletterCampaigns,
+      pressCampaigns: store.pressCampaigns,
       roles: store.roles,
       staffAccounts: scopedStaff,
       mailTransport: getDirectMailConfigStatus(),
@@ -3464,8 +3533,10 @@ export function createApiApp(): express.Express {
         availability: result.store.availability,
         systemConfig: result.store.systemConfig,
         blogPosts: result.store.blogPosts,
+        pressPosts: result.store.pressPosts,
         newsletterSubscribers: result.store.newsletterSubscribers,
         newsletterCampaigns: result.store.newsletterCampaigns,
+        pressCampaigns: result.store.pressCampaigns,
         roles: result.store.roles,
         staffAccounts: filterStaffForProfile(result.store.staffAccounts, actorProfile),
         googleSheets: result.store.googleSheets,
@@ -3529,6 +3600,26 @@ export function createApiApp(): express.Express {
     ) {
       res.status(400).json({
         error: 'Debe mantener al menos una opción en el campo «Autor(es)».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.pressCategories) &&
+      sanitizeCatalogOptionList(body.pressCategories, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Categoría de Prensa y Eventos».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.pressAuthors) &&
+      sanitizeCatalogOptionList(body.pressAuthors, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Vocería / Autor de Prensa».',
       });
       return;
     }
@@ -3680,6 +3771,18 @@ export function createApiApp(): express.Express {
         const parsed = sanitizeCatalogOptionList(body.blogAuthors, current);
         return parsed.length > 0 ? parsed : current;
       })(),
+      pressCategories: (() => {
+        const current = getConfiguredPressCategories(store);
+        if (body.pressCategories === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.pressCategories, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      pressAuthors: (() => {
+        const current = getConfiguredPressAuthors(store);
+        if (body.pressAuthors === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.pressAuthors, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
       archiveNetwork: (() => {
         const current = getConfiguredArchiveNetwork(store);
         if (body.archiveNetwork === undefined) return current;
@@ -3770,12 +3873,13 @@ export function createApiApp(): express.Express {
     });
   });
 
-  // Admin: Blog CRUD
-  app.post(
-    '/api/admin/blog',
-    requireAdminAuth,
-    requirePermission('blog', 'createEdit'),
-    async (req, res) => {
+  // Shared editorial CRUD handler for Blog and Prensa y Eventos
+  const handleCreateEditorialPost = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
     const { store } = await ensureStoreHydratedFromSheets();
     const body = req.body as Record<string, unknown>;
 
@@ -3786,16 +3890,26 @@ export function createApiApp(): express.Express {
     const status = (sanitizeText(body.status, 30) || 'Borrador') as BlogPublishStatus;
 
     if (!title || !summary) {
-      res.status(400).json({ error: 'Ingrese al menos el título y el resumen científico del artículo.' });
+      res.status(400).json({
+        error: isPress
+          ? 'Ingrese al menos el título y el resumen de la noticia o evento.'
+          : 'Ingrese al menos el título y el resumen científico del artículo.',
+      });
       return;
     }
 
-    const configuredThematicLines = getConfiguredBlogThematicLines(store);
-    const matchedType = configuredThematicLines.find(
+    const configuredCategories = isPress
+      ? getConfiguredPressCategories(store)
+      : getConfiguredBlogThematicLines(store);
+    const matchedType = configuredCategories.find(
       (line) => line.toLowerCase() === rawType.toLowerCase()
     );
     if (!matchedType) {
-      res.status(400).json({ error: 'Línea temática del Blog inválida.' });
+      res.status(400).json({
+        error: isPress
+          ? 'Categoría de Prensa y Eventos inválida.'
+          : 'Línea temática del Blog inválida.',
+      });
       return;
     }
     const type: BulletinCategoryType = matchedType;
@@ -3806,20 +3920,28 @@ export function createApiApp(): express.Express {
     }
 
     const authorObj = (body.author ?? {}) as Record<string, unknown>;
-    const configuredAuthors = getConfiguredBlogAuthors(store);
+    const configuredAuthors = isPress
+      ? getConfiguredPressAuthors(store)
+      : getConfiguredBlogAuthors(store);
     const rawAuthorName =
       sanitizeText(authorObj.name, 120) ||
       configuredAuthors[0] ||
-      'Equipo Editorial AHEZ';
+      (isPress ? 'Coordinación de Prensa AHEZ' : 'Equipo Editorial AHEZ');
     const matchedAuthor = configuredAuthors.find(
       (item) => item.toLowerCase() === rawAuthorName.toLowerCase()
     );
     if (!matchedAuthor) {
-      res.status(400).json({ error: 'Autor(es) inválido(s) para el Blog.' });
+      res.status(400).json({
+        error: isPress
+          ? 'Vocería / autor inválido para Prensa y Eventos.'
+          : 'Autor(es) inválido(s) para el Blog.',
+      });
       return;
     }
     const authorName = matchedAuthor;
-    const authorRole = sanitizeText(authorObj.role, 120) || 'Investigador Institucional';
+    const authorRole =
+      sanitizeText(authorObj.role, 120) ||
+      (isPress ? 'Periodista / Divulgación' : 'Investigador Institucional');
     const authorAffiliation =
       sanitizeText(authorObj.affiliation, 140) || 'Acervo Histórico del Estado Zulia';
 
@@ -3887,8 +4009,9 @@ export function createApiApp(): express.Express {
       .filter((s) => s.citation);
 
     const isFeatured = Boolean(body.isFeatured);
+    const listKey = isPress ? 'pressPosts' : 'blogPosts';
     if (isFeatured) {
-      store.blogPosts = store.blogPosts.map((p) => ({ ...p, isFeatured: false }));
+      store[listKey] = store[listKey].map((p) => ({ ...p, isFeatured: false }));
     }
 
     const slug = title
@@ -3899,17 +4022,18 @@ export function createApiApp(): express.Express {
       .replace(/^-|-$/g, '')
       .slice(0, 80);
 
-    const blogSiglas = getInstitutionSiglas(
+    const postSiglas = getInstitutionSiglas(
       authorAffiliation || store.systemConfig.institutionName
     );
+    const currentCollection = store[listKey];
     const newPost: BlogArticleRecord = {
-      id: `bol-${blogSiglas.toLowerCase()}-${crypto.randomUUID()}`,
-      slug: slug || `articulo-${Date.now()}`,
+      id: `${isPress ? 'prn' : 'bol'}-${postSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+      slug: slug || `${isPress ? 'prensa' : 'articulo'}-${Date.now()}`,
       articleNumber:
         sanitizeText(body.articleNumber, 60) ||
-        `Art. ${String(store.blogPosts.length + 1).padStart(2, '0')} · Blog`,
+        `${isPress ? 'Prensa' : 'Art.'} ${String(currentCollection.length + 1).padStart(2, '0')} · ${isPress ? 'AHEZ' : 'Blog'}`,
       type,
-      edition: sanitizeText(body.edition, 60) || 'Vol. VII · N.º 43',
+      edition: sanitizeText(body.edition, 60) || (isPress ? 'Prensa AHEZ · 2026' : 'Vol. VII · N.º 43'),
       date:
         sanitizeText(body.date, 60) ||
         new Date().toLocaleDateString('es-VE', {
@@ -3919,7 +4043,7 @@ export function createApiApp(): express.Express {
         }),
       doiOrFolio:
         sanitizeText(body.doiOrFolio, 60) ||
-        `${blogSiglas}-BOL-${new Date().getFullYear()}-${String(store.blogPosts.length + 1).padStart(3, '0')}`,
+        `${postSiglas}-${isPress ? 'PRN' : 'BOL'}-${new Date().getFullYear()}-${String(currentCollection.length + 1).padStart(3, '0')}`,
       title,
       subtitle: subtitle || summary.slice(0, 140),
       author: {
@@ -3929,17 +4053,21 @@ export function createApiApp(): express.Express {
       },
       authorOrVenue: `${authorName} · ${type}`,
       readingTimeOrSchedule:
-        sanitizeText(body.readingTimeOrSchedule, 50) || '6 min de lectura',
-      tags: tags.length > 0 ? tags : ['Zulia', 'Archivo Histórico'],
+        sanitizeText(body.readingTimeOrSchedule, 50) ||
+        (isPress ? 'Nota informativa · 4 min' : '6 min de lectura'),
+      tags: tags.length > 0 ? tags : isPress ? ['Prensa AHEZ', 'Zulia'] : ['Zulia', 'Archivo Histórico'],
       featuredImage: sanitizeImageUrl(
         body.featuredImage,
-        '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg'
+        isPress
+          ? '/src/assets/images/inst_acervo_historico_1796330263798.jpg'
+          : '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg'
       ),
       featuredImageAlt:
-        sanitizeText(body.featuredImageAlt, 240) || `Ilustración documental: ${title}`,
+        sanitizeText(body.featuredImageAlt, 240) ||
+        `${isPress ? 'Fotografía institucional' : 'Ilustración documental'}: ${title}`,
       featuredImageCaption:
         sanitizeText(body.featuredImageCaption, 260) ||
-        `Fig. — Registro visual asociado al artículo «${title}».`,
+        `Fig. — Registro visual asociado a «${title}».`,
       summary,
       pullQuote:
         body.pullQuote && typeof body.pullQuote === 'object'
@@ -3953,7 +4081,13 @@ export function createApiApp(): express.Express {
       sections:
         sections.length > 0
           ? sections
-          : [{ blockType: 'section', heading: '01. Desarrollo de la investigación', paragraphs: [summary] }],
+          : [
+              {
+                blockType: 'section',
+                heading: isPress ? '01. Desarrollo de la información' : '01. Desarrollo de la investigación',
+                paragraphs: [summary],
+              },
+            ],
       bodyParagraphs: (() => {
         const extracted = sections.flatMap((s) => s.paragraphs).filter(Boolean).slice(0, 3);
         return extracted.length > 0 ? extracted : [summary];
@@ -3969,56 +4103,69 @@ export function createApiApp(): express.Express {
       delete newPost.pullQuote;
     }
 
-    store.blogPosts = [newPost, ...store.blogPosts];
+    store[listKey] = [newPost, ...store[listKey]];
     writeStore(store);
     markStoreHydratedNow();
+    const sheetBuilder = isPress ? buildPressSheet : buildBlogSheet;
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-      buildBlogSheet(isFeatured ? store.blogPosts : [newPost], isFeatured),
+      sheetBuilder(isFeatured ? store[listKey] : [newPost], isFeatured),
     ]);
     res.status(201).json({
       post: newPost,
-      blogPosts: store.blogPosts,
+      [listKey]: store[listKey],
       googleSheets: store.googleSheets,
       sheetsSync,
     });
-  });
+  };
 
-  app.put(
-    '/api/admin/blog/:id',
-    requireAdminAuth,
-    requirePermission('blog', 'createEdit'),
-    async (req, res) => {
+  const handleUpdateEditorialPost = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const listKey = isPress ? 'pressPosts' : 'blogPosts';
     const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
     const body = req.body as Record<string, unknown>;
-    const idx = store.blogPosts.findIndex((p) => p.id === id);
+    const idx = store[listKey].findIndex((p) => p.id === id);
 
     if (idx === -1) {
-      res.status(404).json({ error: 'Artículo del Blog no encontrado.' });
+      res.status(404).json({
+        error: isPress ? 'Noticia o evento no encontrado.' : 'Artículo del Blog no encontrado.',
+      });
       return;
     }
 
-    const existing = store.blogPosts[idx];
+    const existing = store[listKey][idx];
     const title = sanitizeText(body.title, 220) || existing.title;
     const summary = sanitizeText(body.summary, 1000) || existing.summary;
     const rawType = sanitizeText(body.type, 80) || existing.type;
     const status = (sanitizeText(body.status, 30) || existing.status) as BlogPublishStatus;
 
-    const configuredThematicLines = getConfiguredBlogThematicLines(store);
+    const configuredCategories = isPress
+      ? getConfiguredPressCategories(store)
+      : getConfiguredBlogThematicLines(store);
     const matchedType =
-      configuredThematicLines.find(
+      configuredCategories.find(
         (line) => line.toLowerCase() === rawType.toLowerCase()
       ) ||
       (rawType.toLowerCase() === existing.type.toLowerCase() ? existing.type : '');
 
     if (!matchedType || !ALLOWED_BLOG_STATUSES.has(status)) {
-      res.status(400).json({ error: 'Línea temática o estado de publicación inválido.' });
+      res.status(400).json({
+        error: isPress
+          ? 'Categoría o estado de publicación inválido.'
+          : 'Línea temática o estado de publicación inválido.',
+      });
       return;
     }
     const type: BulletinCategoryType = matchedType;
 
     const authorObj = (body.author ?? existing.author) as Record<string, unknown>;
-    const configuredAuthors = getConfiguredBlogAuthors(store);
+    const configuredAuthors = isPress
+      ? getConfiguredPressAuthors(store)
+      : getConfiguredBlogAuthors(store);
     const rawAuthorName = sanitizeText(authorObj.name, 120) || existing.author.name;
     const matchedAuthor =
       configuredAuthors.find(
@@ -4028,7 +4175,11 @@ export function createApiApp(): express.Express {
         ? existing.author.name
         : '');
     if (!matchedAuthor) {
-      res.status(400).json({ error: 'Autor(es) inválido(s) para el Blog.' });
+      res.status(400).json({
+        error: isPress
+          ? 'Vocería / autor inválido para Prensa y Eventos.'
+          : 'Autor(es) inválido(s) para el Blog.',
+      });
       return;
     }
     const authorName = matchedAuthor;
@@ -4100,7 +4251,7 @@ export function createApiApp(): express.Express {
     const isFeatured =
       body.isFeatured !== undefined ? Boolean(body.isFeatured) : existing.isFeatured;
     if (isFeatured) {
-      store.blogPosts = store.blogPosts.map((p) => ({ ...p, isFeatured: false }));
+      store[listKey] = store[listKey].map((p) => ({ ...p, isFeatured: false }));
     }
 
     const updated: BlogArticleRecord = {
@@ -4146,53 +4297,98 @@ export function createApiApp(): express.Express {
       updated.pullQuote = pqText ? { text: pqText, attribution: pqAttr } : undefined;
     }
 
-    store.blogPosts[idx] = updated;
+    store[listKey][idx] = updated;
     writeStore(store);
     markStoreHydratedNow();
+    const sheetBuilder = isPress ? buildPressSheet : buildBlogSheet;
     const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-      buildBlogSheet(isFeatured ? store.blogPosts : [updated], isFeatured),
+      sheetBuilder(isFeatured ? store[listKey] : [updated], isFeatured),
     ]);
     res.json({
       post: updated,
-      blogPosts: store.blogPosts,
+      [listKey]: store[listKey],
       googleSheets: store.googleSheets,
       sheetsSync,
     });
-  });
+  };
 
-  app.delete(
-    '/api/admin/blog/:id',
-    requireAdminAuth,
-    requirePermission('blog', 'exportDelete'),
-    async (req, res) => {
+  const handleDeleteEditorialPost = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const listKey = isPress ? 'pressPosts' : 'blogPosts';
     const { store } = await ensureStoreHydratedFromSheets();
     const id = sanitizeText(req.params.id, 100);
-    const next = store.blogPosts.filter((p) => p.id !== id);
-    if (next.length === store.blogPosts.length) {
-      res.status(404).json({ error: 'Artículo no encontrado.' });
+    const next = store[listKey].filter((p) => p.id !== id);
+    if (next.length === store[listKey].length) {
+      res.status(404).json({
+        error: isPress ? 'Noticia o evento no encontrado.' : 'Artículo no encontrado.',
+      });
       return;
     }
-    store.blogPosts = next;
+    store[listKey] = next;
     writeStore(store);
     markStoreHydratedNow();
     const sheetsSync = await deleteSheetRowsIfAutoEnabled(
       store,
-      'Blog',
-      'ID_Articulo',
+      isPress ? 'Prensa' : 'Blog',
+      isPress ? 'ID_Noticia' : 'ID_Articulo',
       [id]
     );
     res.json({
-      blogPosts: store.blogPosts,
+      [listKey]: store[listKey],
       googleSheets: store.googleSheets,
       sheetsSync,
     });
-  });
+  };
 
-  // Admin: Newsletter Subscribers & Email Marketing Campaigns
+  // Admin: Blog CRUD
+  app.post(
+    '/api/admin/blog',
+    requireAdminAuth,
+    requirePermission('blog', 'createEdit'),
+    (req, res) => handleCreateEditorialPost('blog', req, res)
+  );
+  app.put(
+    '/api/admin/blog/:id',
+    requireAdminAuth,
+    requirePermission('blog', 'createEdit'),
+    (req, res) => handleUpdateEditorialPost('blog', req, res)
+  );
+  app.delete(
+    '/api/admin/blog/:id',
+    requireAdminAuth,
+    requirePermission('blog', 'exportDelete'),
+    (req, res) => handleDeleteEditorialPost('blog', req, res)
+  );
+
+  // Admin: Prensa y Eventos CRUD
+  app.post(
+    '/api/admin/press',
+    requireAdminAuth,
+    requirePermission('press', 'createEdit'),
+    (req, res) => handleCreateEditorialPost('press', req, res)
+  );
+  app.put(
+    '/api/admin/press/:id',
+    requireAdminAuth,
+    requirePermission('press', 'createEdit'),
+    (req, res) => handleUpdateEditorialPost('press', req, res)
+  );
+  app.delete(
+    '/api/admin/press/:id',
+    requireAdminAuth,
+    requirePermission('press', 'exportDelete'),
+    (req, res) => handleDeleteEditorialPost('press', req, res)
+  );
+
+  // Admin: Newsletter Subscribers & Email Marketing Campaigns (shared across Blog and Prensa y Eventos)
   app.post(
     '/api/admin/newsletter/subscribers',
     requireAdminAuth,
-    requirePermission('blog', 'createEdit'),
+    requireAnyPermission(['blog', 'press'], 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const body = (req.body ?? {}) as Record<string, unknown>;
@@ -4211,7 +4407,7 @@ export function createApiApp(): express.Express {
 
       if (store.newsletterSubscribers.some((s) => s.email.toLowerCase() === email)) {
         res.status(409).json({
-          error: 'Este correo ya está registrado en la lista de suscriptores del Blog.',
+          error: 'Este correo ya está registrado en la lista de suscriptores del Blog y Prensa.',
         });
         return;
       }
@@ -4251,7 +4447,7 @@ export function createApiApp(): express.Express {
   app.patch(
     '/api/admin/newsletter/subscribers/:id',
     requireAdminAuth,
-    requirePermission('blog', 'createEdit'),
+    requireAnyPermission(['blog', 'press'], 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const id = sanitizeText(req.params.id, 100);
@@ -4320,7 +4516,7 @@ export function createApiApp(): express.Express {
   app.delete(
     '/api/admin/newsletter/subscribers/:id',
     requireAdminAuth,
-    requirePermission('blog', 'exportDelete'),
+    requireAnyPermission(['blog', 'press'], 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const id = sanitizeText(req.params.id, 100);
@@ -4498,6 +4694,7 @@ export function createApiApp(): express.Express {
     actorName: string;
     shareUrl?: string;
     portalBaseUrl?: string;
+    campaignKind?: 'blog' | 'press';
   }): Promise<NewsletterCampaignRecord> => {
     const {
       store,
@@ -4508,7 +4705,10 @@ export function createApiApp(): express.Express {
       actorName,
       shareUrl,
       portalBaseUrl,
+      campaignKind = 'blog',
     } = params;
+    const isPressCampaign = campaignKind === 'press';
+    const campaignListKey = isPressCampaign ? 'pressCampaigns' : 'newsletterCampaigns';
     const isBirthdayCampaign = campaign.segment === 'Cumpleaños';
     const blocksHaveToken = (campaign.blocks ?? []).some(
       (b) =>
@@ -4523,7 +4723,7 @@ export function createApiApp(): express.Express {
       CAMPAIGN_VARIABLE_REGEX.test(campaign.introText);
     const resolvedPortalOrigin = (
       portalBaseUrl ||
-      (shareUrl ? shareUrl.replace(/\/#blog\/?$/i, '') : '') ||
+      (shareUrl ? shareUrl.replace(/\/#(?:blog|prensa)\/?$/i, '') : '') ||
       resolvePortalBaseUrl()
     ).replace(/\/+$/, '');
 
@@ -4583,6 +4783,7 @@ export function createApiApp(): express.Express {
         ctaLabel: campaign.ctaLabel,
         ctaUrl: campaign.ctaUrl,
         isBirthdayCampaign,
+        campaignKind,
         articles: selectedArticles,
       });
       return {
@@ -4625,6 +4826,7 @@ export function createApiApp(): express.Express {
       ctaLabel: campaign.ctaLabel,
       ctaUrl: campaign.ctaUrl,
       isBirthdayCampaign,
+      campaignKind,
       articles: selectedArticles,
     });
 
@@ -4741,13 +4943,13 @@ export function createApiApp(): express.Express {
       sentBy: actorName,
     };
 
-    const existingIdx = store.newsletterCampaigns.findIndex(
+    const existingIdx = store[campaignListKey].findIndex(
       (c) => c.id === updatedCampaign.id
     );
     if (existingIdx >= 0) {
-      store.newsletterCampaigns[existingIdx] = updatedCampaign;
+      store[campaignListKey][existingIdx] = updatedCampaign;
     } else {
-      store.newsletterCampaigns = [updatedCampaign, ...store.newsletterCampaigns];
+      store[campaignListKey] = [updatedCampaign, ...store[campaignListKey]];
     }
 
     writeStore(store);
@@ -4756,439 +4958,534 @@ export function createApiApp(): express.Express {
     return updatedCampaign;
   };
 
-  // Create or save a segmented email campaign draft (or send immediately if mode === 'send')
+  // Shared Email Marketing Campaign handlers for Blog and Prensa y Eventos
+  const handleCreateCampaignDraft = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const postListKey = isPress ? 'pressPosts' : 'blogPosts';
+    const campaignListKey = isPress ? 'pressCampaigns' : 'newsletterCampaigns';
+    const sheetBuilder = isPress ? buildPressCampaignsSheet : buildCampaignsSheet;
+    const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    const campaignName = sanitizeText(body.campaignName, 160);
+    const subject = sanitizeText(body.subject, 200);
+    const blocks = sanitizeCampaignBlocks(body.blocks);
+    const introText = sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks);
+    const ctaLabel = sanitizeText(body.ctaLabel, 80);
+    const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
+    const rawArticleIds = Array.isArray(body.articleIds)
+      ? body.articleIds.map((id) => sanitizeText(id, 100)).filter(Boolean)
+      : [];
+    const includeFullBulletinSubscribers =
+      body.includeFullBulletinSubscribers !== false;
+
+    if (!subject) {
+      res.status(400).json({
+        error: 'Indique el asunto del correo electrónico para la campaña.',
+      });
+      return;
+    }
+
+    const selectedArticles = store[postListKey].filter((p) =>
+      rawArticleIds.includes(p.id)
+    );
+    if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
+      res.status(400).json({
+        error: isPress
+          ? 'Seleccione al menos una noticia o evento de Prensa o redacte contenido en algún bloque.'
+          : 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
+      });
+      return;
+    }
+
+    const resolved = resolveCampaignSegmentation({
+      subscribers: store.newsletterSubscribers,
+      registeredUsers: store.registeredUsers,
+      staffAccounts: store.staffAccounts,
+      rawSegment: sanitizeText(body.segment, 120),
+      rawTargetInterests: body.targetInterests,
+      includeFullBulletinSubscribers,
+      rawRecipientIds: body.recipientIds,
+    });
+
+    const cmpSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
+    const draftCampaign: NewsletterCampaignRecord = {
+      id: `${isPress ? 'cmpp' : 'cmp'}-${cmpSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+      campaignName: campaignName || subject,
+      subject,
+      introText,
+      ...(blocks ? { blocks } : {}),
+      ctaLabel: ctaLabel || undefined,
+      ctaUrl: ctaUrl || undefined,
+      articleIds: selectedArticles.map((a) => a.id),
+      articleTitles: selectedArticles.map((a) => a.title),
+      segment: resolved.segment,
+      targetInterests:
+        resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
+      includeFullBulletinSubscribers,
+      recipientIds:
+        (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
+        resolved.recipientIds.length > 0
+          ? resolved.recipientIds
+          : undefined,
+      recipientCount: resolved.targetSubscribers.length,
+      sentCount: 0,
+      failedCount: 0,
+      status: 'Borrador',
+      deliveryDetails: `Borrador listo para ${resolved.targetSubscribers.length} destinatario(s) en «${resolved.segmentLabel}».`,
+      createdAt: new Date().toISOString(),
+      sentBy:
+        authReq.adminStaff?.fullName ||
+        (isPress ? 'Coordinación de Prensa AHEZ' : 'Equipo Editorial AHEZ'),
+    };
+
+    store[campaignListKey] = [draftCampaign, ...store[campaignListKey]];
+    writeStore(store);
+    markStoreHydratedNow();
+
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      sheetBuilder([draftCampaign]),
+    ]);
+
+    res.status(201).json({
+      campaign: draftCampaign,
+      [campaignListKey]: store[campaignListKey],
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
+  };
+
+  const handleUpdateCampaignDraft = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const postListKey = isPress ? 'pressPosts' : 'blogPosts';
+    const campaignListKey = isPress ? 'pressCampaigns' : 'newsletterCampaigns';
+    const sheetBuilder = isPress ? buildPressCampaignsSheet : buildCampaignsSheet;
+    const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const id = sanitizeText(req.params.id, 100);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const idx = store[campaignListKey].findIndex((c) => c.id === id);
+
+    if (idx === -1) {
+      res.status(404).json({ error: 'Campaña no encontrada.' });
+      return;
+    }
+
+    const existing = store[campaignListKey][idx];
+    const campaignName = sanitizeText(body.campaignName, 160) || existing.campaignName;
+    const subject = sanitizeText(body.subject, 200) || existing.subject;
+    const blocks =
+      body.blocks !== undefined ? sanitizeCampaignBlocks(body.blocks) : existing.blocks;
+    const introText =
+      body.introText !== undefined
+        ? sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks)
+        : existing.introText;
+    const ctaLabel =
+      body.ctaLabel !== undefined
+        ? sanitizeText(body.ctaLabel, 80)
+        : existing.ctaLabel || '';
+    const ctaUrl =
+      body.ctaUrl !== undefined
+        ? sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500))
+        : sanitizeOptionalCtaUrl(existing.ctaUrl || '');
+    const rawArticleIds = Array.isArray(body.articleIds)
+      ? body.articleIds.map((aid) => sanitizeText(aid, 100)).filter(Boolean)
+      : existing.articleIds;
+    const includeFullBulletinSubscribers =
+      body.includeFullBulletinSubscribers !== undefined
+        ? body.includeFullBulletinSubscribers !== false
+        : existing.includeFullBulletinSubscribers !== false;
+
+    const selectedArticles = store[postListKey].filter((p) =>
+      rawArticleIds.includes(p.id)
+    );
+    if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
+      res.status(400).json({
+        error: isPress
+          ? 'Seleccione al menos una noticia o evento de Prensa o redacte contenido en algún bloque.'
+          : 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
+      });
+      return;
+    }
+
+    const resolved = resolveCampaignSegmentation({
+      subscribers: store.newsletterSubscribers,
+      registeredUsers: store.registeredUsers,
+      staffAccounts: store.staffAccounts,
+      rawSegment:
+        body.segment !== undefined
+          ? sanitizeText(body.segment, 120)
+          : existing.segment,
+      rawTargetInterests:
+        body.targetInterests !== undefined
+          ? body.targetInterests
+          : existing.targetInterests,
+      includeFullBulletinSubscribers,
+      rawRecipientIds:
+        body.recipientIds !== undefined ? body.recipientIds : existing.recipientIds,
+    });
+
+    const updated: NewsletterCampaignRecord = {
+      ...existing,
+      campaignName: campaignName || subject,
+      subject,
+      introText,
+      ...(blocks ? { blocks } : { blocks: undefined }),
+      ctaLabel: ctaLabel || undefined,
+      ctaUrl: ctaUrl || undefined,
+      articleIds: selectedArticles.map((a) => a.id),
+      articleTitles: selectedArticles.map((a) => a.title),
+      segment: resolved.segment,
+      targetInterests:
+        resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
+      includeFullBulletinSubscribers,
+      recipientIds:
+        (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
+        resolved.recipientIds.length > 0
+          ? resolved.recipientIds
+          : undefined,
+      recipientCount: resolved.targetSubscribers.length,
+      status: existing.status === 'Enviada' ? existing.status : 'Borrador',
+      deliveryDetails:
+        existing.status === 'Enviada'
+          ? existing.deliveryDetails
+          : `Borrador actualizado para ${resolved.targetSubscribers.length} destinatario(s) en «${resolved.segmentLabel}».`,
+      sentBy: authReq.adminStaff?.fullName || existing.sentBy,
+    };
+
+    store[campaignListKey][idx] = updated;
+    writeStore(store);
+    markStoreHydratedNow();
+
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, [
+      sheetBuilder([updated]),
+    ]);
+
+    res.json({
+      campaign: updated,
+      [campaignListKey]: store[campaignListKey],
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
+  };
+
+  const handleSendSavedCampaign = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const postListKey = isPress ? 'pressPosts' : 'blogPosts';
+    const campaignListKey = isPress ? 'pressCampaigns' : 'newsletterCampaigns';
+    const sheetBuilder = isPress ? buildPressCampaignsSheet : buildCampaignsSheet;
+    const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const id = sanitizeText(req.params.id, 100);
+    const existing = store[campaignListKey].find((c) => c.id === id);
+
+    if (!existing) {
+      res.status(404).json({ error: 'Campaña no encontrada.' });
+      return;
+    }
+
+    const resolved = resolveCampaignSegmentation({
+      subscribers: store.newsletterSubscribers,
+      registeredUsers: store.registeredUsers,
+      staffAccounts: store.staffAccounts,
+      rawSegment: existing.segment,
+      rawTargetInterests: existing.targetInterests,
+      includeFullBulletinSubscribers: existing.includeFullBulletinSubscribers !== false,
+      rawRecipientIds: existing.recipientIds,
+    });
+
+    if (resolved.targetSubscribers.length === 0) {
+      res.status(400).json({
+        error:
+          existing.segment === 'Cumpleaños'
+            ? 'No existen usuarios o funcionarios activos seleccionados ni cumpleañeros con fecha registrada para hoy.'
+            : 'No existen suscriptores activos en la segmentación configurada para esta campaña.',
+      });
+      return;
+    }
+
+    const selectedArticles = store[postListKey].filter((p) =>
+      existing.articleIds.includes(p.id)
+    );
+
+    const portalBaseUrl = resolvePortalBaseUrl(req);
+    const shareUrl = `${portalBaseUrl}/${isPress ? '#prensa' : '#blog'}`;
+
+    const sentCampaign = await executeCampaignDispatch({
+      store,
+      campaign: existing,
+      targetSubscribers: resolved.targetSubscribers,
+      selectedArticles,
+      segmentLabel: resolved.segmentLabel,
+      actorName:
+        authReq.adminStaff?.fullName ||
+        (isPress ? 'Coordinación de Prensa AHEZ' : 'Equipo Editorial AHEZ'),
+      shareUrl,
+      portalBaseUrl,
+      campaignKind: kind,
+    });
+
+    const sheetsToSync: GoogleSheetSyncPayload[] = [
+      sheetBuilder([sentCampaign]),
+    ];
+    if (sentCampaign.sentCount > 0 && sentCampaign.segment !== 'Cumpleaños') {
+      sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
+
+    res.json({
+      campaign: sentCampaign,
+      [campaignListKey]: store[campaignListKey],
+      newsletterSubscribers: store.newsletterSubscribers,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
+  };
+
+  const handleDeleteSavedCampaign = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const campaignListKey = isPress ? 'pressCampaigns' : 'newsletterCampaigns';
+    const { store } = await ensureStoreHydratedFromSheets();
+    const id = sanitizeText(req.params.id, 100);
+    const target = store[campaignListKey].find((c) => c.id === id);
+
+    if (!target) {
+      res.status(404).json({ error: 'Campaña no encontrada.' });
+      return;
+    }
+
+    store[campaignListKey] = store[campaignListKey].filter((c) => c.id !== id);
+    writeStore(store);
+    markStoreHydratedNow();
+
+    const sheetsSync = await deleteSheetRowsIfAutoEnabled(
+      store,
+      isPress ? 'Campanas_Prensa' : 'Campanas',
+      'ID_Campana',
+      [id]
+    );
+
+    res.json({
+      [campaignListKey]: store[campaignListKey],
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
+  };
+
+  const handleSendImmediateCampaign = async (
+    kind: 'blog' | 'press',
+    req: Request,
+    res: Response
+  ) => {
+    const isPress = kind === 'press';
+    const postListKey = isPress ? 'pressPosts' : 'blogPosts';
+    const campaignListKey = isPress ? 'pressCampaigns' : 'newsletterCampaigns';
+    const sheetBuilder = isPress ? buildPressCampaignsSheet : buildCampaignsSheet;
+    const { store } = await ensureStoreHydratedFromSheets();
+    const authReq = req as AuthenticatedRequest;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    const campaignId = sanitizeText(body.campaignId, 100);
+    const campaignName = sanitizeText(body.campaignName, 160);
+    const subject = sanitizeText(body.subject, 200);
+    const blocks = sanitizeCampaignBlocks(body.blocks);
+    const introText = sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks);
+    const ctaLabel = sanitizeText(body.ctaLabel, 80);
+    const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
+    const rawArticleIds = Array.isArray(body.articleIds)
+      ? body.articleIds.map((id) => sanitizeText(id, 100)).filter(Boolean)
+      : [];
+    const includeFullBulletinSubscribers =
+      body.includeFullBulletinSubscribers !== false;
+
+    if (!subject) {
+      res.status(400).json({
+        error: isPress
+          ? 'Indique el asunto del correo electrónico para enviar Prensa y Eventos.'
+          : 'Indique el asunto del correo electrónico para enviar el Blog.',
+      });
+      return;
+    }
+
+    const selectedArticles = store[postListKey].filter((p) =>
+      rawArticleIds.includes(p.id)
+    );
+    if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
+      res.status(400).json({
+        error: isPress
+          ? 'Seleccione al menos una noticia o evento de Prensa o redacte contenido en algún bloque.'
+          : 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
+      });
+      return;
+    }
+
+    const resolved = resolveCampaignSegmentation({
+      subscribers: store.newsletterSubscribers,
+      registeredUsers: store.registeredUsers,
+      staffAccounts: store.staffAccounts,
+      rawSegment: sanitizeText(body.segment, 120),
+      rawTargetInterests: body.targetInterests,
+      includeFullBulletinSubscribers,
+      rawRecipientIds: body.recipientIds,
+    });
+
+    if (resolved.targetSubscribers.length === 0) {
+      res.status(400).json({
+        error:
+          resolved.segment === 'Cumpleaños'
+            ? 'No existen usuarios o funcionarios activos seleccionados ni cumpleañeros con fecha registrada para hoy.'
+            : 'No existen suscriptores activos en el segmento seleccionado para realizar el envío.',
+      });
+      return;
+    }
+
+    const sendCmpSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
+    const baseCampaign: NewsletterCampaignRecord = {
+      id:
+        campaignId && store[campaignListKey].some((c) => c.id === campaignId)
+          ? campaignId
+          : `${isPress ? 'cmpp' : 'cmp'}-${sendCmpSiglas.toLowerCase()}-${crypto.randomUUID()}`,
+      campaignName: campaignName || subject,
+      subject,
+      introText,
+      ...(blocks ? { blocks } : {}),
+      ctaLabel: ctaLabel || undefined,
+      ctaUrl: ctaUrl || undefined,
+      articleIds: selectedArticles.map((a) => a.id),
+      articleTitles: selectedArticles.map((a) => a.title),
+      segment: resolved.segment,
+      targetInterests:
+        resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
+      includeFullBulletinSubscribers,
+      recipientIds:
+        (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
+        resolved.recipientIds.length > 0
+          ? resolved.recipientIds
+          : undefined,
+      recipientCount: resolved.targetSubscribers.length,
+      sentCount: 0,
+      failedCount: 0,
+      status: 'Borrador',
+      deliveryDetails: '',
+      createdAt: new Date().toISOString(),
+      sentBy:
+        authReq.adminStaff?.fullName ||
+        (isPress ? 'Coordinación de Prensa AHEZ' : 'Equipo Editorial AHEZ'),
+    };
+
+    const portalBaseUrl = resolvePortalBaseUrl(req);
+    const shareUrl = `${portalBaseUrl}/${isPress ? '#prensa' : '#blog'}`;
+
+    const campaign = await executeCampaignDispatch({
+      store,
+      campaign: baseCampaign,
+      targetSubscribers: resolved.targetSubscribers,
+      selectedArticles,
+      segmentLabel: resolved.segmentLabel,
+      actorName:
+        authReq.adminStaff?.fullName ||
+        (isPress ? 'Coordinación de Prensa AHEZ' : 'Equipo Editorial AHEZ'),
+      shareUrl,
+      portalBaseUrl,
+      campaignKind: kind,
+    });
+
+    const sheetsToSync: GoogleSheetSyncPayload[] = [
+      sheetBuilder([campaign]),
+    ];
+    if (campaign.sentCount > 0 && campaign.segment !== 'Cumpleaños') {
+      sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
+    }
+    const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
+
+    res.status(201).json({
+      campaign,
+      [campaignListKey]: store[campaignListKey],
+      newsletterSubscribers: store.newsletterSubscribers,
+      googleSheets: store.googleSheets,
+      sheetsSync,
+    });
+  };
+
+  // Blog Campaign routes
   app.post(
     '/api/admin/newsletter/campaigns',
     requireAdminAuth,
     requirePermission('blog', 'createEdit'),
-    async (req, res) => {
-      const { store } = await ensureStoreHydratedFromSheets();
-      const authReq = req as AuthenticatedRequest;
-      const body = (req.body ?? {}) as Record<string, unknown>;
-
-      const campaignName = sanitizeText(body.campaignName, 160);
-      const subject = sanitizeText(body.subject, 200);
-      const blocks = sanitizeCampaignBlocks(body.blocks);
-      const introText = sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks);
-      const ctaLabel = sanitizeText(body.ctaLabel, 80);
-      const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
-      const rawArticleIds = Array.isArray(body.articleIds)
-        ? body.articleIds.map((id) => sanitizeText(id, 100)).filter(Boolean)
-        : [];
-      const includeFullBulletinSubscribers =
-        body.includeFullBulletinSubscribers !== false;
-
-      if (!subject) {
-        res.status(400).json({
-          error: 'Indique el asunto del correo electrónico para la campaña.',
-        });
-        return;
-      }
-
-      const selectedArticles = store.blogPosts.filter((p) =>
-        rawArticleIds.includes(p.id)
-      );
-      if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
-        res.status(400).json({
-          error: 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
-        });
-        return;
-      }
-
-      const resolved = resolveCampaignSegmentation({
-        subscribers: store.newsletterSubscribers,
-        registeredUsers: store.registeredUsers,
-        staffAccounts: store.staffAccounts,
-        rawSegment: sanitizeText(body.segment, 120),
-        rawTargetInterests: body.targetInterests,
-        includeFullBulletinSubscribers,
-        rawRecipientIds: body.recipientIds,
-      });
-
-      const cmpSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
-      const draftCampaign: NewsletterCampaignRecord = {
-        id: `cmp-${cmpSiglas.toLowerCase()}-${crypto.randomUUID()}`,
-        campaignName: campaignName || subject,
-        subject,
-        introText,
-        ...(blocks ? { blocks } : {}),
-        ctaLabel: ctaLabel || undefined,
-        ctaUrl: ctaUrl || undefined,
-        articleIds: selectedArticles.map((a) => a.id),
-        articleTitles: selectedArticles.map((a) => a.title),
-        segment: resolved.segment,
-        targetInterests:
-          resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
-        includeFullBulletinSubscribers,
-        recipientIds:
-          (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
-          resolved.recipientIds.length > 0
-            ? resolved.recipientIds
-            : undefined,
-        recipientCount: resolved.targetSubscribers.length,
-        sentCount: 0,
-        failedCount: 0,
-        status: 'Borrador',
-        deliveryDetails: `Borrador listo para ${resolved.targetSubscribers.length} destinatario(s) en «${resolved.segmentLabel}».`,
-        createdAt: new Date().toISOString(),
-        sentBy: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
-      };
-
-      store.newsletterCampaigns = [draftCampaign, ...store.newsletterCampaigns];
-      writeStore(store);
-      markStoreHydratedNow();
-
-      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-        buildCampaignsSheet([draftCampaign]),
-      ]);
-
-      res.status(201).json({
-        campaign: draftCampaign,
-        newsletterCampaigns: store.newsletterCampaigns,
-        googleSheets: store.googleSheets,
-        sheetsSync,
-      });
-    }
+    (req, res) => handleCreateCampaignDraft('blog', req, res)
   );
-
   app.put(
     '/api/admin/newsletter/campaigns/:id',
     requireAdminAuth,
     requirePermission('blog', 'createEdit'),
-    async (req, res) => {
-      const { store } = await ensureStoreHydratedFromSheets();
-      const authReq = req as AuthenticatedRequest;
-      const id = sanitizeText(req.params.id, 100);
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const idx = store.newsletterCampaigns.findIndex((c) => c.id === id);
-
-      if (idx === -1) {
-        res.status(404).json({ error: 'Campaña no encontrada.' });
-        return;
-      }
-
-      const existing = store.newsletterCampaigns[idx];
-      const campaignName = sanitizeText(body.campaignName, 160) || existing.campaignName;
-      const subject = sanitizeText(body.subject, 200) || existing.subject;
-      const blocks =
-        body.blocks !== undefined ? sanitizeCampaignBlocks(body.blocks) : existing.blocks;
-      const introText =
-        body.introText !== undefined
-          ? sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks)
-          : existing.introText;
-      const ctaLabel =
-        body.ctaLabel !== undefined
-          ? sanitizeText(body.ctaLabel, 80)
-          : existing.ctaLabel || '';
-      const ctaUrl =
-        body.ctaUrl !== undefined
-          ? sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500))
-          : sanitizeOptionalCtaUrl(existing.ctaUrl || '');
-      const rawArticleIds = Array.isArray(body.articleIds)
-        ? body.articleIds.map((aid) => sanitizeText(aid, 100)).filter(Boolean)
-        : existing.articleIds;
-      const includeFullBulletinSubscribers =
-        body.includeFullBulletinSubscribers !== undefined
-          ? body.includeFullBulletinSubscribers !== false
-          : existing.includeFullBulletinSubscribers !== false;
-
-      const selectedArticles = store.blogPosts.filter((p) =>
-        rawArticleIds.includes(p.id)
-      );
-      if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
-        res.status(400).json({
-          error: 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
-        });
-        return;
-      }
-
-      const resolved = resolveCampaignSegmentation({
-        subscribers: store.newsletterSubscribers,
-        registeredUsers: store.registeredUsers,
-        staffAccounts: store.staffAccounts,
-        rawSegment:
-          body.segment !== undefined
-            ? sanitizeText(body.segment, 120)
-            : existing.segment,
-        rawTargetInterests:
-          body.targetInterests !== undefined
-            ? body.targetInterests
-            : existing.targetInterests,
-        includeFullBulletinSubscribers,
-        rawRecipientIds:
-          body.recipientIds !== undefined ? body.recipientIds : existing.recipientIds,
-      });
-
-      const updated: NewsletterCampaignRecord = {
-        ...existing,
-        campaignName: campaignName || subject,
-        subject,
-        introText,
-        ...(blocks ? { blocks } : { blocks: undefined }),
-        ctaLabel: ctaLabel || undefined,
-        ctaUrl: ctaUrl || undefined,
-        articleIds: selectedArticles.map((a) => a.id),
-        articleTitles: selectedArticles.map((a) => a.title),
-        segment: resolved.segment,
-        targetInterests:
-          resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
-        includeFullBulletinSubscribers,
-        recipientIds:
-          (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
-          resolved.recipientIds.length > 0
-            ? resolved.recipientIds
-            : undefined,
-        recipientCount: resolved.targetSubscribers.length,
-        status: existing.status === 'Enviada' ? existing.status : 'Borrador',
-        deliveryDetails:
-          existing.status === 'Enviada'
-            ? existing.deliveryDetails
-            : `Borrador actualizado para ${resolved.targetSubscribers.length} destinatario(s) en «${resolved.segmentLabel}».`,
-        sentBy: authReq.adminStaff?.fullName || existing.sentBy,
-      };
-
-      store.newsletterCampaigns[idx] = updated;
-      writeStore(store);
-      markStoreHydratedNow();
-
-      const sheetsSync = await syncSheetsIfAutoEnabled(store, [
-        buildCampaignsSheet([updated]),
-      ]);
-
-      res.json({
-        campaign: updated,
-        newsletterCampaigns: store.newsletterCampaigns,
-        googleSheets: store.googleSheets,
-        sheetsSync,
-      });
-    }
+    (req, res) => handleUpdateCampaignDraft('blog', req, res)
   );
-
   app.post(
     '/api/admin/newsletter/campaigns/:id/send',
     requireAdminAuth,
     requirePermission('blog', 'approveManage'),
-    async (req, res) => {
-      const { store } = await ensureStoreHydratedFromSheets();
-      const authReq = req as AuthenticatedRequest;
-      const id = sanitizeText(req.params.id, 100);
-      const existing = store.newsletterCampaigns.find((c) => c.id === id);
-
-      if (!existing) {
-        res.status(404).json({ error: 'Campaña no encontrada.' });
-        return;
-      }
-
-      const resolved = resolveCampaignSegmentation({
-        subscribers: store.newsletterSubscribers,
-        registeredUsers: store.registeredUsers,
-        staffAccounts: store.staffAccounts,
-        rawSegment: existing.segment,
-        rawTargetInterests: existing.targetInterests,
-        includeFullBulletinSubscribers: existing.includeFullBulletinSubscribers !== false,
-        rawRecipientIds: existing.recipientIds,
-      });
-
-      if (resolved.targetSubscribers.length === 0) {
-        res.status(400).json({
-          error:
-            existing.segment === 'Cumpleaños'
-              ? 'No existen usuarios o funcionarios activos seleccionados ni cumpleañeros con fecha registrada para hoy.'
-              : 'No existen suscriptores activos en la segmentación configurada para esta campaña.',
-        });
-        return;
-      }
-
-      const selectedArticles = store.blogPosts.filter((p) =>
-        existing.articleIds.includes(p.id)
-      );
-
-      const portalBaseUrl = resolvePortalBaseUrl(req);
-      const shareUrl = `${portalBaseUrl}/#blog`;
-
-      const sentCampaign = await executeCampaignDispatch({
-        store,
-        campaign: existing,
-        targetSubscribers: resolved.targetSubscribers,
-        selectedArticles,
-        segmentLabel: resolved.segmentLabel,
-        actorName: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
-        shareUrl,
-        portalBaseUrl,
-      });
-
-      const sheetsToSync: GoogleSheetSyncPayload[] = [
-        buildCampaignsSheet([sentCampaign]),
-      ];
-      if (sentCampaign.sentCount > 0 && sentCampaign.segment !== 'Cumpleaños') {
-        sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
-      }
-      const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
-
-      res.json({
-        campaign: sentCampaign,
-        newsletterCampaigns: store.newsletterCampaigns,
-        newsletterSubscribers: store.newsletterSubscribers,
-        googleSheets: store.googleSheets,
-        sheetsSync,
-      });
-    }
+    (req, res) => handleSendSavedCampaign('blog', req, res)
   );
-
   app.delete(
     '/api/admin/newsletter/campaigns/:id',
     requireAdminAuth,
     requirePermission('blog', 'exportDelete'),
-    async (req, res) => {
-      const { store } = await ensureStoreHydratedFromSheets();
-      const id = sanitizeText(req.params.id, 100);
-      const target = store.newsletterCampaigns.find((c) => c.id === id);
-
-      if (!target) {
-        res.status(404).json({ error: 'Campaña no encontrada.' });
-        return;
-      }
-
-      store.newsletterCampaigns = store.newsletterCampaigns.filter((c) => c.id !== id);
-      writeStore(store);
-      markStoreHydratedNow();
-
-      const sheetsSync = await deleteSheetRowsIfAutoEnabled(
-        store,
-        'Campanas',
-        'ID_Campana',
-        [id]
-      );
-
-      res.json({
-        newsletterCampaigns: store.newsletterCampaigns,
-        googleSheets: store.googleSheets,
-        sheetsSync,
-      });
-    }
+    (req, res) => handleDeleteSavedCampaign('blog', req, res)
   );
-
   app.post(
     '/api/admin/newsletter/send',
     requireAdminAuth,
     requirePermission('blog', 'approveManage'),
-    async (req, res) => {
-      const { store } = await ensureStoreHydratedFromSheets();
-      const authReq = req as AuthenticatedRequest;
-      const body = (req.body ?? {}) as Record<string, unknown>;
+    (req, res) => handleSendImmediateCampaign('blog', req, res)
+  );
 
-      const campaignId = sanitizeText(body.campaignId, 100);
-      const campaignName = sanitizeText(body.campaignName, 160);
-      const subject = sanitizeText(body.subject, 200);
-      const blocks = sanitizeCampaignBlocks(body.blocks);
-      const introText = sanitizeText(body.introText, 2400) || deriveIntroFromBlocks(blocks);
-      const ctaLabel = sanitizeText(body.ctaLabel, 80);
-      const ctaUrl = sanitizeOptionalCtaUrl(sanitizeText(body.ctaUrl, 500));
-      const rawArticleIds = Array.isArray(body.articleIds)
-        ? body.articleIds.map((id) => sanitizeText(id, 100)).filter(Boolean)
-        : [];
-      const includeFullBulletinSubscribers =
-        body.includeFullBulletinSubscribers !== false;
-
-      if (!subject) {
-        res.status(400).json({
-          error: 'Indique el asunto del correo electrónico para enviar el Blog.',
-        });
-        return;
-      }
-
-      const selectedArticles = store.blogPosts.filter((p) =>
-        rawArticleIds.includes(p.id)
-      );
-      if (selectedArticles.length === 0 && !introText && !campaignBlocksHaveContent(blocks)) {
-        res.status(400).json({
-          error: 'Seleccione al menos un artículo del Blog o redacte contenido en algún bloque.',
-        });
-        return;
-      }
-
-      const resolved = resolveCampaignSegmentation({
-        subscribers: store.newsletterSubscribers,
-        registeredUsers: store.registeredUsers,
-        staffAccounts: store.staffAccounts,
-        rawSegment: sanitizeText(body.segment, 120),
-        rawTargetInterests: body.targetInterests,
-        includeFullBulletinSubscribers,
-        rawRecipientIds: body.recipientIds,
-      });
-
-      if (resolved.targetSubscribers.length === 0) {
-        res.status(400).json({
-          error:
-            resolved.segment === 'Cumpleaños'
-              ? 'No existen usuarios o funcionarios activos seleccionados ni cumpleañeros con fecha registrada para hoy.'
-              : 'No existen suscriptores activos en el segmento seleccionado para realizar el envío.',
-        });
-        return;
-      }
-
-      const sendCmpSiglas = getInstitutionSiglas(store.systemConfig.institutionName);
-      const baseCampaign: NewsletterCampaignRecord = {
-        id:
-          campaignId && store.newsletterCampaigns.some((c) => c.id === campaignId)
-            ? campaignId
-            : `cmp-${sendCmpSiglas.toLowerCase()}-${crypto.randomUUID()}`,
-        campaignName: campaignName || subject,
-        subject,
-        introText,
-        ...(blocks ? { blocks } : {}),
-        ctaLabel: ctaLabel || undefined,
-        ctaUrl: ctaUrl || undefined,
-        articleIds: selectedArticles.map((a) => a.id),
-        articleTitles: selectedArticles.map((a) => a.title),
-        segment: resolved.segment,
-        targetInterests:
-          resolved.targetInterests.length > 0 ? resolved.targetInterests : undefined,
-        includeFullBulletinSubscribers,
-        recipientIds:
-          (resolved.segment === 'Selección manual' || resolved.segment === 'Cumpleaños') &&
-          resolved.recipientIds.length > 0
-            ? resolved.recipientIds
-            : undefined,
-        recipientCount: resolved.targetSubscribers.length,
-        sentCount: 0,
-        failedCount: 0,
-        status: 'Borrador',
-        deliveryDetails: '',
-        createdAt: new Date().toISOString(),
-        sentBy: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
-      };
-
-      const portalBaseUrl = resolvePortalBaseUrl(req);
-      const shareUrl = `${portalBaseUrl}/#blog`;
-
-      const campaign = await executeCampaignDispatch({
-        store,
-        campaign: baseCampaign,
-        targetSubscribers: resolved.targetSubscribers,
-        selectedArticles,
-        segmentLabel: resolved.segmentLabel,
-        actorName: authReq.adminStaff?.fullName || 'Equipo Editorial AHEZ',
-        shareUrl,
-        portalBaseUrl,
-      });
-
-      const sheetsToSync: GoogleSheetSyncPayload[] = [
-        buildCampaignsSheet([campaign]),
-      ];
-      if (campaign.sentCount > 0 && campaign.segment !== 'Cumpleaños') {
-        sheetsToSync.push(buildSubscribersSheet(store.newsletterSubscribers, true));
-      }
-      const sheetsSync = await syncSheetsIfAutoEnabled(store, sheetsToSync);
-
-      res.status(201).json({
-        campaign,
-        newsletterCampaigns: store.newsletterCampaigns,
-        newsletterSubscribers: store.newsletterSubscribers,
-        googleSheets: store.googleSheets,
-        sheetsSync,
-      });
-    }
+  // Prensa y Eventos Campaign routes
+  app.post(
+    '/api/admin/press/campaigns',
+    requireAdminAuth,
+    requirePermission('press', 'createEdit'),
+    (req, res) => handleCreateCampaignDraft('press', req, res)
+  );
+  app.put(
+    '/api/admin/press/campaigns/:id',
+    requireAdminAuth,
+    requirePermission('press', 'createEdit'),
+    (req, res) => handleUpdateCampaignDraft('press', req, res)
+  );
+  app.post(
+    '/api/admin/press/campaigns/:id/send',
+    requireAdminAuth,
+    requirePermission('press', 'approveManage'),
+    (req, res) => handleSendSavedCampaign('press', req, res)
+  );
+  app.delete(
+    '/api/admin/press/campaigns/:id',
+    requireAdminAuth,
+    requirePermission('press', 'exportDelete'),
+    (req, res) => handleDeleteSavedCampaign('press', req, res)
+  );
+  app.post(
+    '/api/admin/press/send',
+    requireAdminAuth,
+    requirePermission('press', 'approveManage'),
+    (req, res) => handleSendImmediateCampaign('press', req, res)
   );
 
   app.post('/api/admin/newsletter/test', requireAdminAuth, async (req, res) => {
@@ -5201,6 +5498,7 @@ export function createApiApp(): express.Express {
     const canTest =
       isSuper ||
       Boolean(profile.permissions.blog?.approveManage) ||
+      Boolean(profile.permissions.press?.approveManage) ||
       Boolean(profile.permissions.config?.approveManage);
 
     if (!canTest) {

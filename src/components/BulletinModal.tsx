@@ -36,6 +36,7 @@ const DEFAULT_FOOTER_INSTITUTION: InstitutionInfo = {
 interface BulletinModalProps {
   entry: BulletinEntry | null;
   institution?: InstitutionInfo;
+  variant?: 'blog' | 'press';
   basketWarning?: string;
   onClose: () => void;
   onSelectTag: (tag: string) => void;
@@ -56,6 +57,7 @@ function isValidEmail(value: string): boolean {
 export function BulletinModal({
   entry,
   institution,
+  variant = 'blog',
   basketWarning,
   onClose,
   onSelectTag,
@@ -90,17 +92,21 @@ export function BulletinModal({
 
   if (!entry) return null;
 
+  const isPress = variant === 'press';
   const activeInstitution = institution ?? DEFAULT_FOOTER_INSTITUTION;
+  const sectionHash = isPress ? '#prensa' : '#blog';
   const articleShareUrl =
     typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}/#blog`
-      : 'https://acervohistoricozulia.gob.ve/#blog';
+      ? `${window.location.origin}/${sectionHash}`
+      : `https://acervohistoricozulia.gob.ve/${sectionHash}`;
   const firstProseSectionIndex = entry.sections.findIndex((sec) => {
     const bt = sec.blockType || 'section';
     return (bt === 'section' || bt === 'paragraph') && sec.paragraphs.some((p) => p.trim());
   });
 
-  const formattedCitation = `${entry.author.name} (${entry.date}). «${entry.title}». Blog del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`;
+  const formattedCitation = isPress
+    ? `${entry.author.name} (${entry.date}). «${entry.title}». Prensa y Eventos del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`
+    : `${entry.author.name} (${entry.date}). «${entry.title}». Blog del Acervo Histórico del Estado Zulia, ${entry.edition}, ref. ${entry.doiOrFolio}.`;
 
   const handleCopyCitation = async () => {
     try {
@@ -143,7 +149,7 @@ export function BulletinModal({
           email: cleanEmail,
           interestArea: subscription.interestArea,
           acceptedTerms: subscription.acceptedTerms,
-          source: 'Artículo Blog',
+          source: isPress ? 'Nota Prensa y Eventos' : 'Artículo Blog',
         }),
       });
       const data = (await response.json()) as {
@@ -215,7 +221,7 @@ export function BulletinModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar lectura del artículo"
+            aria-label={isPress ? 'Cerrar lectura de la noticia' : 'Cerrar lectura del artículo'}
             className="p-2 text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7] rounded-md transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -351,6 +357,7 @@ export function BulletinModal({
               edition={entry.edition}
               shareUrl={articleShareUrl}
               institutionName={activeInstitution.name}
+              variant={variant}
             />
           </article>
 
@@ -359,7 +366,7 @@ export function BulletinModal({
             {/* Author Card */}
             <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-5 space-y-2">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
-                Autoría
+                {isPress ? 'Vocería / Redacción' : 'Autoría'}
               </p>
               <div className="flex items-start gap-2.5 pt-1">
                 <UserRound
@@ -657,6 +664,7 @@ export function BulletinModal({
         <ArticleInstitutionalFooter
           institution={activeInstitution}
           portalUrl={articleShareUrl}
+          variant={variant}
         />
       </div>
     </div>

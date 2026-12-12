@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, Cake, Mail, Tag, X } from 'lucide-react';
+import { ArrowUpRight, Cake, Mail, Megaphone, Tag, X } from 'lucide-react';
 import type {
   AvailabilityConfig,
   BlogArticleRecord,
@@ -23,11 +23,19 @@ interface AdminDashboardTabProps {
   registeredUsers: RegisteredUser[];
   staffAccounts?: StaffAccount[];
   blogPosts: BlogArticleRecord[];
+  pressPosts?: BlogArticleRecord[];
   inventory?: InventoryRecord[];
   newsletterSubscribers?: NewsletterSubscriberRecord[];
   availability: AvailabilityConfig | null;
   onNavigateTab: (
-    tab: 'reservations' | 'loans' | 'inventory' | 'blog' | 'reports' | 'config-users'
+    tab:
+      | 'reservations'
+      | 'loans'
+      | 'inventory'
+      | 'blog'
+      | 'press'
+      | 'reports'
+      | 'config-users'
   ) => void;
   onPrepareBirthdayEmail?: (recipientId?: string) => void;
 }
@@ -61,6 +69,7 @@ export function AdminDashboardTab({
   registeredUsers,
   staffAccounts = [],
   blogPosts,
+  pressPosts = [],
   inventory = [],
   newsletterSubscribers = [],
   availability,
@@ -188,7 +197,59 @@ export function AdminDashboardTab({
     }));
 
     const publishedBlogCount = blogPosts.filter((b) => b.status === 'Publicado').length;
+    const publishedPressCount = pressPosts.filter((p) => p.status === 'Publicado').length;
+    const inReviewPressCount = pressPosts.filter((p) => p.status === 'En revisión').length;
+    const draftPressCount = pressPosts.filter((p) => p.status === 'Borrador').length;
+    const featuredPressCount = pressPosts.filter(
+      (p) => p.status === 'Publicado' && p.isFeatured
+    ).length;
     const totalCitedSources = blogPosts.reduce((sum, b) => sum + b.sources.length, 0);
+    const totalPressSources = pressPosts.reduce((sum, p) => sum + p.sources.length, 0);
+    const pressPublicationRate =
+      pressPosts.length > 0
+        ? Math.round((publishedPressCount / pressPosts.length) * 100)
+        : 0;
+
+    const pressCategoryMap = new Map<
+      string,
+      { category: string; total: number; published: number }
+    >();
+    const pressAuthorMap = new Map<
+      string,
+      { author: string; total: number; published: number }
+    >();
+    for (const p of pressPosts) {
+      const cat = (p.type || '').trim() || 'General';
+      const prevCat = pressCategoryMap.get(cat) ?? {
+        category: cat,
+        total: 0,
+        published: 0,
+      };
+      prevCat.total += 1;
+      if (p.status === 'Publicado') prevCat.published += 1;
+      pressCategoryMap.set(cat, prevCat);
+
+      const auth = (p.author?.name || '').trim() || 'Prensa AHEZ';
+      const prevAuth = pressAuthorMap.get(auth) ?? {
+        author: auth,
+        total: 0,
+        published: 0,
+      };
+      prevAuth.total += 1;
+      if (p.status === 'Publicado') prevAuth.published += 1;
+      pressAuthorMap.set(auth, prevAuth);
+    }
+
+    const pressCategoryBreakdown = Array.from(pressCategoryMap.values()).sort(
+      (a, b) => b.total - a.total || a.category.localeCompare(b.category, 'es')
+    );
+    const pressAuthorBreakdown = Array.from(pressAuthorMap.values()).sort(
+      (a, b) => b.total - a.total || a.author.localeCompare(b.author, 'es')
+    );
+    const latestPublishedPress = pressPosts
+      .filter((p) => p.status === 'Publicado')
+      .slice(0, 3);
+
     const totalSubscribersCount = newsletterSubscribers.length;
     const activeSubscribersCount = newsletterSubscribers.filter(
       (s) => s.status === 'Activo'
@@ -240,13 +301,22 @@ export function AdminDashboardTab({
       profileBreakdown,
       statusCounts,
       publishedBlogCount,
+      publishedPressCount,
+      inReviewPressCount,
+      draftPressCount,
+      featuredPressCount,
+      totalPressSources,
+      pressPublicationRate,
+      pressCategoryBreakdown,
+      pressAuthorBreakdown,
+      latestPublishedPress,
       totalCitedSources,
       totalSubscribersCount,
       activeSubscribersCount,
       institutionBreakdown,
       totalInventoryCopies,
     };
-  }, [reservations, loans, registeredUsers, blogPosts, newsletterSubscribers, availability, inventory]);
+  }, [reservations, loans, registeredUsers, blogPosts, pressPosts, newsletterSubscribers, availability, inventory]);
 
   const tagCloud = useMemo(() => {
     const bucket = new Map<
@@ -456,8 +526,8 @@ export function AdminDashboardTab({
             {analytics.occupancyPct}%
           </p>
           <p className="mt-1.5 text-xs text-[#4A5568] tabular-nums">
-            {registeredUsers.length} usuarios registrados · {analytics.publishedBlogCount}{' '}
-            artículos en el Blog
+            {registeredUsers.length} usuarios registrados · {analytics.publishedBlogCount} Blog ·{' '}
+            {analytics.publishedPressCount} Prensa
           </p>
         </div>
       </div>
@@ -715,6 +785,18 @@ export function AdminDashboardTab({
                 </dd>
               </div>
               <div className="py-2.5 flex justify-between">
+                <dt className="text-[#4A5568]">Prensa y Eventos (publicadas)</dt>
+                <dd className="font-mono tabular-nums font-semibold text-[#0F2C59]">
+                  {analytics.publishedPressCount}
+                  {pressPosts.length > analytics.publishedPressCount && (
+                    <span className="text-xs font-normal text-[#64748B]">
+                      {' '}
+                      / {pressPosts.length}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div className="py-2.5 flex justify-between">
                 <dt className="text-[#4A5568]">Cantidad de Suscriptores</dt>
                 <dd className="font-mono tabular-nums font-semibold text-[#B48A3E]">
                   {analytics.activeSubscribersCount}
@@ -729,14 +811,164 @@ export function AdminDashboardTab({
             </dl>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigateTab('blog')}
-            className="w-full px-4 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
-          >
-            Administrar artículos del Blog
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('blog')}
+              className="w-full px-3 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
+            >
+              Administrar Blog
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('press')}
+              className="w-full px-3 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer"
+            >
+              Prensa y Eventos
+            </button>
+          </div>
         </div>
+      </div>
+
+      {/* Prensa y Eventos Coverage & Production Metrics */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Cobertura y Producción · Prensa y Eventos
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#4A5568]">
+              Seguimiento de notas de prensa, convocatorias y agenda de eventos públicos gestionados por el equipo de periodistas.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('reports')}
+              className="px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer whitespace-nowrap"
+            >
+              Ver reportes
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('press')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <span>Gestionar Prensa</span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5">
+            <p className="text-xs text-[#4A5568]">Notas y eventos totales</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-[#0F2C59] tabular-nums">
+              {pressPosts.length}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#4A5568] tabular-nums">
+              {analytics.pressPublicationRate}% tasa de publicación
+            </p>
+          </div>
+
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5">
+            <p className="text-xs text-[#4A5568]">Publicados en portal</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-[#166534] tabular-nums">
+              {analytics.publishedPressCount}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#4A5568] tabular-nums">
+              {analytics.featuredPressCount} destacado(s) en portada
+            </p>
+          </div>
+
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5">
+            <p className="text-xs text-[#4A5568]">En revisión / Borrador</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-[#92400E] tabular-nums">
+              {analytics.inReviewPressCount + analytics.draftPressCount}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#4A5568] tabular-nums">
+              {analytics.inReviewPressCount} en revisión · {analytics.draftPressCount} borrador(es)
+            </p>
+          </div>
+
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5">
+            <p className="text-xs text-[#4A5568]">Vocerías activas</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-[#B48A3E] tabular-nums">
+              {analytics.pressAuthorBreakdown.length}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#4A5568] tabular-nums">
+              {analytics.totalPressSources} referencias y fuentes citadas
+            </p>
+          </div>
+        </div>
+
+        {pressPosts.length > 0 && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2 border-t border-[#E2E8F0]">
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Distribución por Categoría de Prensa / Evento
+              </p>
+              <div className="space-y-2.5">
+                {analytics.pressCategoryBreakdown.map((cat) => {
+                  const maxVal = analytics.pressCategoryBreakdown[0]?.total || 1;
+                  const widthPct = Math.round((cat.total / maxVal) * 100);
+                  return (
+                    <div key={cat.category} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-[#1A1A1A]">{cat.category}</span>
+                        <span className="font-mono tabular-nums text-[#0F2C59]">
+                          {cat.total} ({cat.published} pub.)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full bg-[#F1F0EC] rounded overflow-hidden">
+                        <div
+                          className="h-full bg-[#0F2C59] rounded transition-all duration-300"
+                          style={{ width: `${Math.max(6, widthPct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Producción por Vocería / Redacción
+              </p>
+              <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7] text-xs">
+                {analytics.pressAuthorBreakdown.slice(0, 5).map((entry) => (
+                  <li
+                    key={entry.author}
+                    className="px-3.5 py-2 flex items-center justify-between gap-2"
+                  >
+                    <span className="font-medium text-[#1A1A1A] truncate">
+                      {entry.author}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#0F2C59] shrink-0">
+                      {entry.total} {entry.total === 1 ? 'nota' : 'notas'} · {entry.published} pub.
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              {analytics.latestPublishedPress[0] && (
+                <p className="text-[11px] text-[#4A5568] leading-relaxed">
+                  Última publicación activa:{' '}
+                  <strong className="text-[#1A1A1A]">
+                    {analytics.latestPublishedPress[0].title}
+                  </strong>{' '}
+                  ({analytics.latestPublishedPress[0].type} ·{' '}
+                  {analytics.latestPublishedPress[0].date}).
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Birthday Alerts & Reminders Card */}

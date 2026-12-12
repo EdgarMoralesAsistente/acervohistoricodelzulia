@@ -13,6 +13,7 @@ const NAV_LINKS = [
   { label: 'Colecciones', href: '#colecciones' },
   { label: 'Red de Archivos', href: '#red-de-archivos' },
   { label: 'Blog', href: '#blog' },
+  { label: 'Prensa', href: '#prensa' },
   { label: 'Consulta', href: '#consulta' },
   { label: 'Contacto', href: '#contacto' },
 ];

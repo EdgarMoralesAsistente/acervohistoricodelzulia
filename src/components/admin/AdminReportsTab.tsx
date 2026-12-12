@@ -35,6 +35,7 @@ interface AdminReportsTabProps {
   loans: ReadingRoomLoan[];
   registeredUsers: RegisteredUser[];
   blogPosts: BlogArticleRecord[];
+  pressPosts?: BlogArticleRecord[];
   inventory?: InventoryRecord[];
   systemConfig: SystemGeneralConfig;
   currentUserInstitution?: string;
@@ -43,7 +44,14 @@ interface AdminReportsTabProps {
 }
 
 type ReportsWorkspaceSection = 'management' | 'qr';
-type ReportType = 'general' | 'loans' | 'funds' | 'inventory' | 'users' | 'blog';
+type ReportType =
+  | 'general'
+  | 'loans'
+  | 'funds'
+  | 'inventory'
+  | 'users'
+  | 'blog'
+  | 'press';
 
 const DEFAULT_FALLBACK_INSTITUTION = 'Acervo Histórico';
 
@@ -77,6 +85,11 @@ const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }
     id: 'blog',
     label: 'Informe de Producción Editorial (Blog)',
     description: 'Artículos divulgativos, líneas temáticas, autores y aparato de fuentes citadas.',
+  },
+  {
+    id: 'press',
+    label: 'Informe de Cobertura y Producción de Prensa y Eventos',
+    description: 'Notas de prensa, eventos públicos, categorías, vocerías activas, estado editorial y fuentes documentales citadas.',
   },
 ];
 
@@ -112,6 +125,7 @@ export function AdminReportsTab({
   loans,
   registeredUsers,
   blogPosts,
+  pressPosts = [],
   inventory = [],
   systemConfig,
   currentUserInstitution = DEFAULT_FALLBACK_INSTITUTION,
@@ -1053,6 +1067,193 @@ export function AdminReportsTab({
       return { generatedAt, headers, rows, kpis, charts };
     }
 
+    if (reportType === 'press') {
+      const headers = [
+        'Folio_Prensa',
+        'Edicion',
+        'Categoria_Prensa_Evento',
+        'Titulo',
+        'Voceria_Redaccion',
+        'Fecha_Publicacion',
+        'Estado',
+        'Destacado',
+        'Etiquetas',
+        'Fuentes_Citadas',
+      ];
+      const rows = pressPosts.map((p) => [
+        p.doiOrFolio,
+        p.edition,
+        p.type,
+        p.title,
+        p.author.name,
+        p.date,
+        p.status,
+        p.isFeatured ? 'Sí' : 'No',
+        p.tags.join(' | '),
+        p.sources.length,
+      ]);
+
+      const publishedCount = pressPosts.filter((p) => p.status === 'Publicado').length;
+      const inReviewCount = pressPosts.filter((p) => p.status === 'En revisión').length;
+      const draftCount = pressPosts.filter((p) => p.status === 'Borrador').length;
+      const featuredCount = pressPosts.filter(
+        (p) => p.status === 'Publicado' && p.isFeatured
+      ).length;
+      const totalSources = pressPosts.reduce((s, p) => s + p.sources.length, 0);
+      const publicationRate =
+        pressPosts.length > 0
+          ? Math.round((publishedCount / pressPosts.length) * 100)
+          : 0;
+
+      const catMap = new Map<
+        string,
+        { total: number; published: number; sources: number; authors: Set<string> }
+      >();
+      const authorMap = new Map<string, { total: number; published: number }>();
+
+      for (const p of pressPosts) {
+        const catKey = (p.type || '').trim() || 'General';
+        const prevCat = catMap.get(catKey) ?? {
+          total: 0,
+          published: 0,
+          sources: 0,
+          authors: new Set<string>(),
+        };
+        prevCat.total += 1;
+        if (p.status === 'Publicado') prevCat.published += 1;
+        prevCat.sources += p.sources.length;
+        if (p.author?.name) prevCat.authors.add(p.author.name);
+        catMap.set(catKey, prevCat);
+
+        const authKey = (p.author?.name || '').trim() || 'Prensa AHEZ';
+        const prevAuth = authorMap.get(authKey) ?? { total: 0, published: 0 };
+        prevAuth.total += 1;
+        if (p.status === 'Publicado') prevAuth.published += 1;
+        authorMap.set(authKey, prevAuth);
+      }
+
+      const kpis = [
+        { label: 'Notas y eventos totales', value: String(pressPosts.length) },
+        {
+          label: 'Publicados en portal',
+          value: `${publishedCount} (${publicationRate}%)`,
+        },
+        {
+          label: 'En revisión / Borrador',
+          value: String(inReviewCount + draftCount),
+        },
+        {
+          label: 'Vocerías activas / Fuentes',
+          value: `${authorMap.size} voc. · ${totalSources} f.`,
+        },
+      ];
+
+      const pressStatusDonut = [
+        { label: 'Publicado', value: publishedCount, color: '#166534' },
+        { label: 'En revisión', value: inReviewCount, color: '#D97706' },
+        { label: 'Borrador', value: draftCount, color: '#475569' },
+      ];
+
+      const sortedCategories = Array.from(catMap.entries()).sort(
+        (a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0], 'es')
+      );
+      const categoryBars = sortedCategories.map(([cat, info], idx) => ({
+        label: cat,
+        value: info.total,
+        hint: `${info.published} pub.`,
+        color: palette[idx % palette.length],
+      }));
+
+      const sortedAuthors = Array.from(authorMap.entries()).sort(
+        (a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0], 'es')
+      );
+      const authorBars = sortedAuthors.map(([author, info], idx) => ({
+        label: author,
+        value: info.total,
+        hint: `${info.published} pub.`,
+        color: idx % 2 === 0 ? '#0F2C59' : '#B48A3E',
+      }));
+
+      const charts: ReportChartSpec[] = [
+        {
+          id: 'press-status-donut',
+          title: 'Estado Editorial de Prensa y Eventos',
+          subtitle: 'Proporción de notas y eventos publicados, en revisión y en borrador',
+          kind: 'donut',
+          unitLabel: 'publicaciones',
+          insight: `Tasa de publicación: ${publicationRate}% (${featuredCount} destacada(s) en portada).`,
+          data: pressStatusDonut,
+        },
+        {
+          id: 'press-category-hbar',
+          title: 'Cobertura por Categoría de Prensa / Evento',
+          subtitle: 'Distribución de notas, comunicados, exposiciones y convocatorias',
+          kind: 'hbar',
+          unitLabel: 'notas/eventos',
+          insight: categoryBars[0]
+            ? `Categoría de mayor cobertura: ${categoryBars[0].label} (${categoryBars[0].value} registros · ${categoryBars[0].hint}).`
+            : undefined,
+          data: categoryBars,
+        },
+        {
+          id: 'press-author-vbar',
+          title: 'Producción por Vocería / Redacción',
+          subtitle: 'Participación editorial de periodistas, voceros y coordinaciones',
+          kind: 'vbar',
+          unitLabel: 'notas/eventos',
+          insight: authorBars[0]
+            ? `Vocería con mayor producción: ${authorBars[0].label} (${authorBars[0].value} registros).`
+            : undefined,
+          data: authorBars,
+        },
+      ];
+
+      const maxCatCount = sortedCategories[0]?.[1].total || 1;
+      const summaryRows: Array<Array<string | number>> = sortedCategories.map(
+        ([cat, info]) => {
+          const sharePct =
+            pressPosts.length > 0
+              ? Math.round((info.total / pressPosts.length) * 100)
+              : 0;
+          return [
+            cat,
+            '',
+            info.total,
+            `${info.published} (${sharePct}% del total)`,
+            Array.from(info.authors).join(' · ') || 'Prensa AHEZ',
+          ];
+        }
+      );
+      const summaryMeta: ReportSummaryTableRowMeta[] = sortedCategories.map(
+        ([, info]) => ({
+          isGroupHeader: false,
+          barRatio: maxCatCount > 0 ? info.total / maxCatCount : 0,
+          barColor: '#0F2C59',
+        })
+      );
+
+      const supplementaryTables: ReportSummaryTable[] = [
+        {
+          id: 'press-coverage-summary-table',
+          title: 'Resumen de Cobertura por Categoría de Prensa y Eventos',
+          subtitle:
+            'Volumen producido, publicaciones activas en portal y vocerías participantes por categoría editorial.',
+          headers: [
+            'Categoría de Prensa / Evento',
+            'Distribución (Barra)',
+            'Total Notas',
+            'Publicadas (% Total)',
+            'Vocerías Participantes',
+          ],
+          barColumnIndex: 1,
+          rows: summaryRows,
+          rowMeta: summaryMeta,
+        },
+      ];
+
+      return { generatedAt, headers, rows, kpis, charts, supplementaryTables };
+    }
+
     // Default: 'general'
     const headers = [
       'Codigo_Reserva',
@@ -1251,6 +1452,7 @@ export function AdminReportsTab({
     filteredInventory,
     filteredUsers,
     blogPosts,
+    pressPosts,
     effectiveInstitutions,
     effectiveInstitutionSet,
     matchesSelectedInstitution,

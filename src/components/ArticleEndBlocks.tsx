@@ -17,6 +17,7 @@ interface ArticleShareSectionProps {
   shareUrl: string;
   institutionName: string;
   compact?: boolean;
+  variant?: 'blog' | 'press';
 }
 
 export function ArticleShareSection({
@@ -25,10 +26,14 @@ export function ArticleShareSection({
   shareUrl,
   institutionName,
   compact = false,
+  variant = 'blog',
 }: ArticleShareSectionProps) {
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const cleanTitle = title.trim() || 'Artículo del Blog Histórico Institucional';
+  const isPress = variant === 'press';
+  const cleanTitle =
+    title.trim() ||
+    (isPress ? 'Nota de Prensa y Eventos Institucionales' : 'Artículo del Blog Histórico Institucional');
   const shareText = `${cleanTitle}${edition ? ` (${edition})` : ''} — ${institutionName}`;
 
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(
@@ -46,7 +51,9 @@ export function ArticleShareSection({
   const mailUrl = `mailto:?subject=${encodeURIComponent(
     shareText
   )}&body=${encodeURIComponent(
-    `Le comparto este artículo del Blog Histórico Institucional del ${institutionName}:\n\n${cleanTitle}\n${shareUrl}`
+    isPress
+      ? `Le comparto esta nota de Prensa y Eventos del ${institutionName}:\n\n${cleanTitle}\n${shareUrl}`
+      : `Le comparto este artículo del Blog Histórico Institucional del ${institutionName}:\n\n${cleanTitle}\n${shareUrl}`
   )}`;
 
   const handleCopyLink = async () => {
@@ -100,7 +107,9 @@ export function ArticleShareSection({
           compact ? 'text-[11px]' : 'text-xs leading-relaxed'
         }`}
       >
-        Comparta este artículo del Blog en redes sociales o reenvíelo a colegas, docentes e investigadores interesados en la historia del Zulia:
+        {isPress
+          ? 'Comparta esta nota de prensa o convocatoria en redes sociales o reenvíela a colegas, medios e investigadores:'
+          : 'Comparta este artículo del Blog en redes sociales o reenvíelo a colegas, docentes e investigadores interesados en la historia del Zulia:'}
       </p>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -162,12 +171,14 @@ interface ArticleInstitutionalFooterProps {
   institution: ArticleFooterInstitution;
   portalUrl: string;
   compact?: boolean;
+  variant?: 'blog' | 'press';
 }
 
 export function ArticleInstitutionalFooter({
   institution,
   portalUrl,
   compact = false,
+  variant = 'blog',
 }: ArticleInstitutionalFooterProps) {
   return (
     <footer
@@ -238,7 +249,9 @@ export function ArticleInstitutionalFooter({
           rel="noopener noreferrer"
           className="text-[#E6C98F] hover:text-white underline"
         >
-          Consultar Blog y Catálogo Digital
+          {variant === 'press'
+            ? 'Consultar Prensa y Catálogo Digital'
+            : 'Consultar Blog y Catálogo Digital'}
         </a>
       </div>
     </footer>

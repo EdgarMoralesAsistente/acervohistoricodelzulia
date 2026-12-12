@@ -28,7 +28,6 @@ import {
   Search,
   Send,
   Share2,
-  Sparkles,
   Star,
   Trash2,
   UserPlus,
@@ -77,6 +76,7 @@ interface CampaignComposerPayload {
 }
 
 interface AdminBlogTabProps {
+  mode?: 'blog' | 'press';
   blogPosts: BlogArticleRecord[];
   subscribers: NewsletterSubscriberRecord[];
   campaigns: NewsletterCampaignRecord[];
@@ -117,6 +117,7 @@ interface AdminBlogTabProps {
   ) => Promise<NewsletterCampaignRecord | null>;
   onDispatchExistingCampaign: (id: string) => Promise<NewsletterCampaignRecord | null>;
   onDeleteCampaign: (id: string) => Promise<void>;
+  onOpenSystemConfig?: () => void;
 }
 
 type BlogWorkspaceSection = 'articles' | 'subscribers' | 'marketing';
@@ -136,6 +137,21 @@ const DEFAULT_BLOG_AUTHORS: string[] = [
   'Ing. Teresa Mavárez Villasmil',
   'Dr. Carlos Eduardo Parra',
   'Equipo Editorial AHEZ',
+];
+
+const DEFAULT_PRESS_CATEGORIES: BulletinCategoryType[] = [
+  'Nota de Prensa',
+  'Coloquio y Jornada',
+  'Exposición Documental',
+  'Comunicado Oficial',
+  'Convocatoria',
+];
+
+const DEFAULT_PRESS_AUTHORS: string[] = [
+  'Coordinación de Prensa AHEZ',
+  'Equipo de Divulgación Cultural',
+  'Dirección General AHEZ',
+  'Red de Archivos del Zulia',
 ];
 
 const NEWSLETTER_INTEREST_AREAS: NewsletterInterestArea[] = [
@@ -263,6 +279,9 @@ const resolveCampaignVariables = (
 const DEFAULT_CAMPAIGN_INTRO =
   'Estimado lector e investigador: ponemos a su disposición las más recientes investigaciones documentales, transcripciones paleográficas y reseñas de nuestro acervo zuliano.';
 
+const DEFAULT_PRESS_CAMPAIGN_INTRO =
+  'Estimado lector y aliado institucional: compartimos las notas de prensa más recientes, jornadas abiertas, exposiciones documentales y convocatorias del Acervo Histórico del Estado Zulia.';
+
 const createCampaignBlockId = (): string =>
   `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -300,12 +319,15 @@ const hasCampaignComposerContent = (
   );
 };
 
-const getCampaignBlockLabel = (type: EmailCampaignBlockType): string => {
+const getCampaignBlockLabel = (
+  type: EmailCampaignBlockType,
+  isPress = false
+): string => {
   switch (type) {
     case 'text':
-      return 'Texto editorial';
+      return isPress ? 'Texto informativo' : 'Texto editorial';
     case 'articles':
-      return 'Artículos del Blog';
+      return isPress ? 'Noticias y Eventos' : 'Artículos del Blog';
     case 'callout':
       return 'Recuadro destacado';
     case 'cta':
@@ -574,26 +596,30 @@ interface EditorDraft {
 
 function createEmptyDraft(
   defaultThematicLine: string,
-  defaultAuthorName: string
+  defaultAuthorName: string,
+  isPress = false
 ): EditorDraft {
+  const year = new Date().getFullYear();
   return {
     title: '',
     subtitle: '',
     type: defaultThematicLine,
     status: 'Borrador',
-    edition: 'Vol. VII · N.º 43',
+    edition: isPress ? `Prensa AHEZ · ${year}` : 'Vol. VII · N.º 43',
     date: new Date().toLocaleDateString('es-VE', {
       day: '2-digit',
       month: 'long',
       year: 'numeric',
     }),
-    doiOrFolio: `AHEZ-BOL-${new Date().getFullYear()}-043-01`,
-    readingTimeOrSchedule: '6 min de lectura',
+    doiOrFolio: isPress ? `AHEZ-PRN-${year}-019` : `AHEZ-BOL-${year}-043-01`,
+    readingTimeOrSchedule: isPress ? 'Lectura institucional · 4 min' : '6 min de lectura',
     authorName: defaultAuthorName,
-    authorRole: 'Investigador Institucional',
+    authorRole: isPress ? 'Oficina de Prensa y Divulgación' : 'Investigador Institucional',
     authorAffiliation: 'Acervo Histórico del Estado Zulia',
-    tagsText: 'Maracaibo, Zulia, Archivo Histórico',
-    featuredImage: IMAGE_PRESETS[0].url,
+    tagsText: isPress
+      ? 'Prensa, Eventos, Maracaibo, AHEZ'
+      : 'Maracaibo, Zulia, Archivo Histórico',
+    featuredImage: isPress ? '' : IMAGE_PRESETS[0].url,
     featuredImageAlt: '',
     featuredImageCaption: '',
     summary: '',
@@ -604,14 +630,16 @@ function createEmptyDraft(
     sections: [
       {
         blockType: 'section',
-        heading: '01. Introducción y contexto documental',
+        heading: isPress
+          ? '01. Alcance y contexto informativo'
+          : '01. Introducción y contexto documental',
         paragraphs: [''],
       },
     ],
     sources: [
       {
         id: `src-${Date.now()}`,
-        sourceType: 'Fuente primaria',
+        sourceType: isPress ? 'Hemerografía' : 'Fuente primaria',
         citation: '',
         archiveCode: '',
       },
@@ -658,6 +686,7 @@ function postToDraft(post: BlogArticleRecord): EditorDraft {
 }
 
 export function AdminBlogTab({
+  mode = 'blog',
   blogPosts,
   subscribers,
   campaigns,
@@ -683,10 +712,12 @@ export function AdminBlogTab({
   onSendCampaign,
   onDispatchExistingCampaign,
   onDeleteCampaign,
+  onOpenSystemConfig,
 }: AdminBlogTabProps) {
+  const isPress = mode === 'press';
   const [section, setSection] = useState<BlogWorkspaceSection>('articles');
 
-  // --- Articles state ---
+  // --- Articles / Press state ---
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'Todos' | BlogPublishStatus>('Todos');
   const [editingDraft, setEditingDraft] = useState<EditorDraft | null>(null);
@@ -694,10 +725,15 @@ export function AdminBlogTab({
   const [saving, setSaving] = useState<boolean>(false);
 
   const thematicLines = useMemo(() => {
+    if (isPress) {
+      const configured = systemConfig?.pressCategories;
+      if (configured && configured.length > 0) return configured;
+      return DEFAULT_PRESS_CATEGORIES;
+    }
     const configured = systemConfig?.blogThematicLines;
     if (configured && configured.length > 0) return configured;
     return DEFAULT_BLOG_THEMATIC_LINES;
-  }, [systemConfig?.blogThematicLines]);
+  }, [isPress, systemConfig?.blogThematicLines, systemConfig?.pressCategories]);
 
   const editorThematicOptions = useMemo(() => {
     if (
@@ -711,19 +747,25 @@ export function AdminBlogTab({
     return thematicLines;
   }, [editingDraft?.type, thematicLines]);
 
-  const defaultNewArticleLine = useMemo(
-    () =>
-      thematicLines.includes('Historia Urbana')
-        ? 'Historia Urbana'
-        : thematicLines[0] || DEFAULT_BLOG_THEMATIC_LINES[0],
-    [thematicLines]
-  );
+  const defaultNewArticleLine = useMemo(() => {
+    if (isPress) {
+      return thematicLines[0] || DEFAULT_PRESS_CATEGORIES[0];
+    }
+    return thematicLines.includes('Historia Urbana')
+      ? 'Historia Urbana'
+      : thematicLines[0] || DEFAULT_BLOG_THEMATIC_LINES[0];
+  }, [isPress, thematicLines]);
 
   const blogAuthors = useMemo(() => {
+    if (isPress) {
+      const configured = systemConfig?.pressAuthors;
+      if (configured && configured.length > 0) return configured;
+      return DEFAULT_PRESS_AUTHORS;
+    }
     const configured = systemConfig?.blogAuthors;
     if (configured && configured.length > 0) return configured;
     return DEFAULT_BLOG_AUTHORS;
-  }, [systemConfig?.blogAuthors]);
+  }, [isPress, systemConfig?.blogAuthors, systemConfig?.pressAuthors]);
 
   const editorAuthorOptions = useMemo(() => {
     if (
@@ -738,8 +780,10 @@ export function AdminBlogTab({
   }, [editingDraft?.authorName, blogAuthors]);
 
   const defaultNewArticleAuthor = useMemo(
-    () => blogAuthors[0] || DEFAULT_BLOG_AUTHORS[0],
-    [blogAuthors]
+    () =>
+      blogAuthors[0] ||
+      (isPress ? DEFAULT_PRESS_AUTHORS[0] : DEFAULT_BLOG_AUTHORS[0]),
+    [blogAuthors, isPress]
   );
 
   // --- Subscribers state ---
@@ -771,16 +815,25 @@ export function AdminBlogTab({
       month: 'long',
       year: 'numeric',
     });
-    return `Blog Institucional AHEZ — ${monthLabel}`;
+    return isPress
+      ? `Prensa y Eventos AHEZ — ${monthLabel}`
+      : `Blog Institucional AHEZ — ${monthLabel}`;
   });
   const [campaignSubject, setCampaignSubject] = useState<string>(() => {
     const first = blogPosts.find((p) => p.status === 'Publicado') ?? blogPosts[0];
+    if (isPress) {
+      return first
+        ? `Prensa AHEZ — ${first.title}`
+        : 'Noticias y Agenda de Eventos del Acervo Histórico del Estado Zulia';
+    }
     return first
       ? `Blog Histórico AHEZ — ${first.title}`
       : 'Nueva edición del Blog del Acervo Histórico del Estado Zulia';
   });
   const [campaignBlocks, setCampaignBlocks] = useState<EmailCampaignBlock[]>(() =>
-    buildDefaultCampaignBlocks(DEFAULT_CAMPAIGN_INTRO)
+    buildDefaultCampaignBlocks(
+      isPress ? DEFAULT_PRESS_CAMPAIGN_INTRO : DEFAULT_CAMPAIGN_INTRO
+    )
   );
   const campaignIntro = useMemo(
     () => deriveCampaignIntroFromBlocks(campaignBlocks),
@@ -1038,93 +1091,6 @@ export function AdminBlogTab({
     }
   }, []);
 
-  const handleGenerateTemplateForInterest = (
-    target: 'all' | NewsletterInterestArea
-  ) => {
-    const monthYear = new Date().toLocaleDateString('es-VE', {
-      month: 'long',
-      year: 'numeric',
-    });
-    const topPublished = publishedPosts.slice(0, 3);
-
-    if (target === 'all' || target === 'Blog completo (artículos, noticias y eventos)') {
-      if (target === 'all') {
-        setSegmentationMode('all');
-      } else {
-        setSegmentationMode('interests');
-        setSelectedInterests([target]);
-      }
-      setCampaignName(`Edición General del Blog — ${monthYear}`);
-      setCampaignSubject(
-        topPublished[0]
-          ? `Blog Histórico AHEZ — ${topPublished[0].title}`
-          : `Nueva entrega del Blog Histórico del Estado Zulia (${monthYear})`
-      );
-      setSingleIntroBlockContent(
-        'Estimado suscriptor e investigador: compartimos la edición completa del Blog del Acervo Histórico del Estado Zulia, con artículos arbitrados, nuevas catalogaciones documentales y próximos encuentros académicos.'
-      );
-      setSelectedArticleIds(topPublished.map((p) => p.id));
-      setCtaLabel('Leer el Blog completo en el portal');
-      return;
-    }
-
-    setSegmentationMode('interests');
-    setSelectedInterests([target]);
-
-    if (target === 'Artículos de investigación histórica') {
-      const researchPosts = publishedPosts
-        .filter(
-          (p) =>
-            p.type === 'Paleografía y Diplomática' ||
-            p.type === 'Historia Urbana' ||
-            p.type === 'Cartografía y Economía'
-        )
-        .slice(0, 3);
-      const chosen = researchPosts.length > 0 ? researchPosts : topPublished;
-      setCampaignName(`Serie Investigación Histórica — ${monthYear}`);
-      setCampaignSubject(
-        chosen[0]
-          ? `Investigación Histórica AHEZ — ${chosen[0].title}`
-          : `Nuevos artículos de investigación histórica (${monthYear})`
-      );
-      setSingleIntroBlockContent(
-        'Estimado investigador: ponemos a su alcance los más recientes estudios historiográficos, transcripciones paleográficas y análisis de fuentes primarias elaborados sobre los fondos del Acervo Histórico del Estado Zulia.'
-      );
-      setSelectedArticleIds(chosen.map((p) => p.id));
-      setCtaLabel('Consultar fuentes primarias en el archivo');
-    } else if (target === 'Noticias y nuevas catalogaciones') {
-      const catalogPosts = publishedPosts
-        .filter(
-          (p) =>
-            p.type === 'Conservación Científica' || p.type === 'Hemerografía'
-        )
-        .slice(0, 2);
-      setCampaignName(`Novedades y Catalogaciones — ${monthYear}`);
-      setCampaignSubject(
-        `Novedades y Nuevas Catalogaciones del Acervo Histórico del Zulia`
-      );
-      setSingleIntroBlockContent(
-        'Le informamos sobre los nuevos fondos documentales, tomos de la Biblioteca de Temas Zulianos y ediciones hemerográficas incorporadas recientemente al catálogo público para consulta presencial en sala.'
-      );
-      setSelectedArticleIds(
-        (catalogPosts.length > 0 ? catalogPosts : topPublished.slice(0, 1)).map(
-          (p) => p.id
-        )
-      );
-      setCtaLabel('Explorar catálogo actualizado');
-    } else if (target === 'Agenda de eventos y coloquios') {
-      setCampaignName(`Agenda de Eventos y Coloquios — ${monthYear}`);
-      setCampaignSubject(
-        `Agenda de Eventos, Coloquios y Visitas — Acervo Histórico del Zulia`
-      );
-      setSingleIntroBlockContent(
-        'Le invitamos a conocer la programación de coloquios historiográficos, jornadas de divulgación documental y horarios habilitados de nuestra Sala de Lectura y espacios culturales asociados en Maracaibo.'
-      );
-      setSelectedArticleIds([]);
-      setCtaLabel('Reservar visita o consulta en sala');
-    }
-  };
-
   const handleToggleInterestSelection = (area: NewsletterInterestArea) => {
     setSegmentationMode('interests');
     setSelectedInterests((prev) => {
@@ -1154,7 +1120,7 @@ export function AdminBlogTab({
       'Complete su registro de usuario — Acervo Histórico del Estado Zulia'
     );
     setSingleIntroBlockContent(
-      'Estimado suscriptor del Blog Histórico: detectamos que ya forma parte de nuestra lista de lectores, pero aún no ha formalizado su registro en la base de datos de usuarios del portal.\n\nAl registrarse como usuario podrá solicitar turnos de consulta en Sala de Lectura, reservar fondos documentales y recibir seguimiento personalizado de sus solicitudes de investigación.'
+      `Estimado suscriptor ${isPress ? 'de Prensa y Eventos' : 'del Blog Histórico'}: detectamos que ya forma parte de nuestra lista de lectores, pero aún no ha formalizado su registro en la base de datos de usuarios del portal.\n\nAl registrarse como usuario podrá solicitar turnos de consulta en Sala de Lectura, reservar fondos documentales y recibir seguimiento personalizado de sus solicitudes de investigación.`
     );
     setSelectedArticleIds([]);
     setCtaLabel('Registrarme como usuario en el portal');
@@ -1208,10 +1174,17 @@ export function AdminBlogTab({
   );
 
   useEffect(() => {
-    if (!birthdayPresetRequest) return;
+    if (isPress && section !== 'articles') {
+      setSection('articles');
+    }
+  }, [isPress, section]);
+
+  useEffect(() => {
+    if (!birthdayPresetRequest || isPress) return;
     handleGenerateBirthdayCampaign(birthdayPresetRequest.recipientId);
     onClearBirthdayPresetRequest?.();
   }, [
+    isPress,
     birthdayPresetRequest,
     handleGenerateBirthdayCampaign,
     onClearBirthdayPresetRequest,
@@ -1273,13 +1246,27 @@ export function AdminBlogTab({
   const handlePrepareArticleDispatch = (post: BlogArticleRecord) => {
     setEditingCampaignId(null);
     setSelectedArticleIds([post.id]);
-    setCampaignName(`Difusión artículo — ${post.edition}`);
-    setCampaignSubject(`Blog AHEZ (${post.edition}) — ${post.title}`);
+    setCampaignName(
+      isPress
+        ? `Difusión prensa — ${post.edition}`
+        : `Difusión artículo — ${post.edition}`
+    );
+    setCampaignSubject(
+      isPress
+        ? `Prensa AHEZ (${post.edition}) — ${post.title}`
+        : `Blog AHEZ (${post.edition}) — ${post.title}`
+    );
     setSingleIntroBlockContent(
-      `Compartimos la nueva entrega de nuestra línea «${post.type}», preparada por ${post.author.name}: ${post.subtitle || post.title}.`
+      isPress
+        ? `Compartimos la nota de Prensa y Eventos en «${post.type}», emitida por ${post.author.name}: ${post.subtitle || post.title}.`
+        : `Compartimos la nueva entrega de nuestra línea «${post.type}», preparada por ${post.author.name}: ${post.subtitle || post.title}.`
     );
     setSegmentationMode('interests');
-    setSelectedInterests(['Artículos de investigación histórica']);
+    setSelectedInterests([
+      isPress
+        ? 'Noticias y nuevas catalogaciones'
+        : 'Artículos de investigación histórica',
+    ]);
     setSection('marketing');
   };
 
@@ -1394,11 +1381,12 @@ export function AdminBlogTab({
         // Ignore invalid preview CTA URL
       }
     }
+    const hash = isPress ? '#prensa' : '#blog';
     if (typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}/#blog`;
+      return `${window.location.origin}/${hash}`;
     }
-    return 'https://acervohistoricozulia.gob.ve/#blog';
-  }, [ctaUrl]);
+    return `https://acervohistoricozulia.gob.ve/${hash}`;
+  }, [ctaUrl, isPress]);
 
   const institutionFooter = useMemo(
     () => ({
@@ -1415,7 +1403,10 @@ export function AdminBlogTab({
     [systemConfig]
   );
 
-  const shareTextPayload = `${campaignSubject.trim() || 'Blog Histórico Institucional'} — ${institutionFooter.name}`;
+  const shareTextPayload = `${
+    campaignSubject.trim() ||
+    (isPress ? 'Prensa y Eventos Institucional' : 'Blog Histórico Institucional')
+  } — ${institutionFooter.name}`;
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
     `${shareTextPayload}\n${previewShareUrl}`
   )}`;
@@ -1431,7 +1422,9 @@ export function AdminBlogTab({
   const mailShareUrl = `mailto:?subject=${encodeURIComponent(
     shareTextPayload
   )}&body=${encodeURIComponent(
-    `Le comparto esta edición del Blog Histórico Institucional del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Blog Histórico'}\n${previewShareUrl}`
+    isPress
+      ? `Le comparto esta nota de Prensa y Eventos del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Prensa y Eventos'}\n${previewShareUrl}`
+      : `Le comparto esta edición del Blog Histórico Institucional del ${institutionFooter.name}:\n\n${campaignSubject.trim() || 'Blog Histórico'}\n${previewShareUrl}`
   )}`;
 
   const handleUpdateCampaignBlock = (
@@ -1553,7 +1546,7 @@ export function AdminBlogTab({
     }
     const idx = campaignBlocks.findIndex((b) => b.id === resolvedVariableTarget.blockId);
     const block = campaignBlocks[idx];
-    const blockTitle = block ? getCampaignBlockLabel(block.type) : 'Bloque de texto';
+    const blockTitle = block ? getCampaignBlockLabel(block.type, isPress) : 'Bloque de texto';
     const fieldName =
       resolvedVariableTarget.field === 'heading'
         ? 'Título'
@@ -1561,7 +1554,7 @@ export function AdminBlogTab({
           ? 'Texto del botón'
           : 'Contenido';
     return `Bloque ${idx + 1} (${blockTitle}) · ${fieldName}`;
-  }, [resolvedVariableTarget, campaignBlocks]);
+  }, [resolvedVariableTarget, campaignBlocks, isPress]);
 
   const handleInsertCampaignVariable = (token: string) => {
     if (resolvedVariableTarget.kind === 'subject') {
@@ -1674,7 +1667,7 @@ export function AdminBlogTab({
   const gmailComposeUrl = useMemo(() => {
     const bccList = matchedCampaignRecipients.map((r) => r.email).join(',');
     const resolvedSubject = resolveCampaignVariables(
-      campaignSubject.trim() || 'Blog Histórico AHEZ',
+      campaignSubject.trim() || (isPress ? 'Prensa y Eventos AHEZ' : 'Blog Histórico AHEZ'),
       previewRecipient,
       previewMatchedUser,
       previewMatchedStaff,
@@ -1686,10 +1679,11 @@ export function AdminBlogTab({
 
     const blockBodyParts: string[] = [];
     let articlesIncluded = false;
+    const digestTitle = isPress ? 'NOTICIAS Y EVENTOS:' : 'ARTÍCULOS DEL BLOG:';
     for (const block of previewResolvedBlocks) {
       if (block.type === 'articles') {
         if (!articlesIncluded && articlesDigest) {
-          blockBodyParts.push(`ARTÍCULOS DEL BLOG:\n\n${articlesDigest}`);
+          blockBodyParts.push(`${digestTitle}\n\n${articlesDigest}`);
         }
         articlesIncluded = true;
       } else if (block.type === 'divider') {
@@ -1706,7 +1700,7 @@ export function AdminBlogTab({
       }
     }
     if (!articlesIncluded && articlesDigest) {
-      blockBodyParts.push(`ARTÍCULOS DEL BLOG:\n\n${articlesDigest}`);
+      blockBodyParts.push(`${digestTitle}\n\n${articlesDigest}`);
     }
 
     const bodyParts = [
@@ -1730,6 +1724,7 @@ export function AdminBlogTab({
     ctaLabel,
     previewShareUrl,
     institutionFooter.name,
+    isPress,
   ]);
 
   const handleCopyShareLink = async () => {
@@ -1835,11 +1830,12 @@ export function AdminBlogTab({
   };
 
   const articlePreviewUrl = useMemo(() => {
+    const hash = isPress ? '#prensa' : '#blog';
     if (typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}/#blog`;
+      return `${window.location.origin}/${hash}`;
     }
-    return 'https://acervohistoricozulia.gob.ve/#blog';
-  }, []);
+    return `https://acervohistoricozulia.gob.ve/${hash}`;
+  }, [isPress]);
 
   if (editingDraft) {
     return (
@@ -1850,12 +1846,16 @@ export function AdminBlogTab({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#B48A3E]">
-              Editor Científico del Blog
+              {isPress ? 'Gestor de Prensa y Eventos' : 'Editor Científico del Blog'}
             </p>
             <h2 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
               {editingDraft.id
-                ? 'Editar artículo institucional'
-                : 'Redactar nuevo artículo del Blog'}
+                ? isPress
+                  ? 'Editar noticia o evento institucional'
+                  : 'Editar artículo institucional'
+                : isPress
+                  ? 'Redactar nueva noticia o evento'
+                  : 'Redactar nuevo artículo del Blog'}
             </h2>
           </div>
 
@@ -1872,7 +1872,11 @@ export function AdminBlogTab({
               disabled={saving}
               className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md cursor-pointer"
             >
-              {saving ? 'Guardando...' : 'Guardar artículo'}
+              {saving
+                ? 'Guardando...'
+                : isPress
+                  ? 'Guardar publicación'
+                  : 'Guardar artículo'}
             </button>
           </div>
         </div>
@@ -1881,7 +1885,7 @@ export function AdminBlogTab({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="md:col-span-2">
             <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-              Título del artículo *
+              {isPress ? 'Título de la noticia o evento *' : 'Título del artículo *'}
             </label>
             <input
               type="text"
@@ -1895,9 +1899,21 @@ export function AdminBlogTab({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-              Línea temática *
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-[#1A1A1A]">
+                {isPress ? 'Categoría de Prensa / Evento *' : 'Línea temática *'}
+              </label>
+              {isPress && onOpenSystemConfig && (
+                <button
+                  type="button"
+                  onClick={onOpenSystemConfig}
+                  className="text-[11px] font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                  title="Configurar opciones en Configuración General"
+                >
+                  Configurar
+                </button>
+              )}
+            </div>
             <select
               value={editingDraft.type}
               onChange={(e) =>
@@ -1982,9 +1998,21 @@ export function AdminBlogTab({
         {/* Author + Tags + Featured Image */}
         <div className="pt-4 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-              Autor(es) *
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-[#1A1A1A]">
+                {isPress ? 'Vocería / Redacción *' : 'Autor(es) *'}
+              </label>
+              {isPress && onOpenSystemConfig && (
+                <button
+                  type="button"
+                  onClick={onOpenSystemConfig}
+                  className="text-[11px] font-medium text-[#0F2C59] hover:underline cursor-pointer"
+                  title="Configurar vocerías y redacción en Configuración General"
+                >
+                  Configurar
+                </button>
+              )}
+            </div>
             <select
               required
               value={editingDraft.authorName}
@@ -2061,21 +2089,37 @@ export function AdminBlogTab({
 
           <div>
             <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-              Imagen destacada del archivo
+              {isPress
+                ? 'Imagen Destacada de la Noticia o Evento'
+                : 'Imagen destacada del archivo'}
             </label>
-            <select
-              value={editingDraft.featuredImage}
-              onChange={(e) =>
-                setEditingDraft({ ...editingDraft, featuredImage: e.target.value })
-              }
-              className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
-            >
-              {IMAGE_PRESETS.map((img) => (
-                <option key={img.url} value={img.url}>
-                  {img.label}
-                </option>
-              ))}
-            </select>
+            {isPress ? (
+              <input
+                type="text"
+                inputMode="url"
+                maxLength={1200}
+                value={editingDraft.featuredImage}
+                onChange={(e) =>
+                  setEditingDraft({ ...editingDraft, featuredImage: e.target.value })
+                }
+                placeholder="https://ejemplo.com/imagen-noticia.jpg"
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+              />
+            ) : (
+              <select
+                value={editingDraft.featuredImage}
+                onChange={(e) =>
+                  setEditingDraft({ ...editingDraft, featuredImage: e.target.value })
+                }
+                className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+              >
+                {IMAGE_PRESETS.map((img) => (
+                  <option key={img.url} value={img.url}>
+                    {img.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="md:col-span-2">
@@ -2123,7 +2167,11 @@ export function AdminBlogTab({
               }
               className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
             />
-            <span>Marcar como artículo destacado en la portada del Blog</span>
+            <span>
+              {isPress
+                ? 'Marcar como noticia o evento destacado en la sección Prensa'
+                : 'Marcar como artículo destacado en la portada del Blog'}
+            </span>
           </label>
         </div>
 
@@ -2136,7 +2184,9 @@ export function AdminBlogTab({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-                    Cuerpo del artículo (Secciones numeradas)
+                    {isPress
+                      ? 'Cuerpo de la noticia o evento (Bloques modulares)'
+                      : 'Cuerpo del artículo (Secciones numeradas)'}
                   </h3>
                   <p className="text-[11px] text-[#64748B] mt-0.5">
                     Combine títulos, subtítulos, párrafos, citas destacadas, imágenes o listas; los cambios se reflejan en la vista previa derecha.
@@ -2523,7 +2573,11 @@ export function AdminBlogTab({
 
             {/* Automatic End-of-Article Blocks Notice */}
             <div className="p-3.5 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-xs text-[#4A5568]">
-              <strong className="text-[#0F2C59]">Cierre institucional automático:</strong> Todo artículo incluye al final, por defecto, la sección de{' '}
+              <strong className="text-[#0F2C59]">Cierre institucional automático:</strong>{' '}
+              {isPress
+                ? 'Toda publicación de prensa'
+                : 'Todo artículo'}{' '}
+              incluye al final, por defecto, la sección de{' '}
               <span className="font-medium text-[#1A1A1A]">Difusión y Red Académica</span> para compartirlo y el{' '}
               <span className="font-medium text-[#1A1A1A]">Pie de Página</span> institucional (visible en la vista previa derecha).
             </div>
@@ -2533,7 +2587,7 @@ export function AdminBlogTab({
           <div className="xl:col-span-5 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden xl:sticky xl:top-4">
             <div className="px-5 py-3.5 bg-[#F9F9F7] border-b border-[#E2E8F0] flex items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-                Vista previa del artículo
+                {isPress ? 'Vista previa de la noticia / evento' : 'Vista previa del artículo'}
               </p>
               <span className="text-[11px] font-mono tabular-nums text-[#0F2C59]">
                 {editingDraft.sections.length} elemento(s)
@@ -2545,7 +2599,7 @@ export function AdminBlogTab({
                 {/* Institutional Header Banner */}
                 <div className="bg-[#0F2C59] px-5 py-4 text-white">
                   <p className="text-[10px] uppercase tracking-[0.18em] text-[#E6C98F]">
-                    Blog Histórico Institucional
+                    {isPress ? 'Prensa y Eventos Institucional' : 'Blog Histórico Institucional'}
                   </p>
                   <p className="mt-1 font-serif text-base font-semibold">
                     {institutionFooter.name}
@@ -2560,7 +2614,10 @@ export function AdminBlogTab({
                 <div className="p-5 bg-[#F9F9F7] space-y-4 max-h-[72vh] overflow-y-auto">
                   <div className="space-y-1.5">
                     <p className="font-serif text-lg font-semibold text-[#1A1A1A] leading-snug text-balance">
-                      {editingDraft.title.trim() || 'Título del artículo del Blog'}
+                      {editingDraft.title.trim() ||
+                        (isPress
+                          ? 'Título de la noticia o evento'
+                          : 'Título del artículo del Blog')}
                     </p>
                     {editingDraft.subtitle.trim() && (
                       <p className="text-xs font-medium text-[#0F2C59] leading-relaxed">
@@ -2668,6 +2725,7 @@ export function AdminBlogTab({
                     shareUrl={articlePreviewUrl}
                     institutionName={institutionFooter.name}
                     compact
+                    variant={mode}
                   />
                 </div>
 
@@ -2676,6 +2734,7 @@ export function AdminBlogTab({
                   institution={institutionFooter}
                   portalUrl={articlePreviewUrl}
                   compact
+                  variant={mode}
                 />
               </div>
             </div>
@@ -2700,7 +2759,7 @@ export function AdminBlogTab({
             }`}
           >
             <Newspaper className="w-4 h-4" aria-hidden="true" />
-            <span>Artículos del Blog</span>
+            <span>{isPress ? 'Noticias y Eventos' : 'Artículos del Blog'}</span>
             <span
               className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
                 section === 'articles' ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#0F2C59]'
@@ -2710,61 +2769,75 @@ export function AdminBlogTab({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSection('subscribers')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              section === 'subscribers'
-                ? 'bg-[#0F2C59] text-white'
-                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-            }`}
-          >
-            <Users className="w-4 h-4" aria-hidden="true" />
-            <span>Suscriptores</span>
-            <span
-              className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
-                section === 'subscribers'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[#F1F5F9] text-[#0F2C59]'
-              }`}
-            >
-              {activeSubscribers.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSection('marketing')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              section === 'marketing'
-                ? 'bg-[#0F2C59] text-white'
-                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-            }`}
-          >
-            <Mail className="w-4 h-4" aria-hidden="true" />
-            <span>Email Marketing y Envíos</span>
-            {campaigns.length > 0 && (
-              <span
-                className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
-                  section === 'marketing'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-[#F1F5F9] text-[#0F2C59]'
+          {!isPress && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSection('subscribers')}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  section === 'subscribers'
+                    ? 'bg-[#0F2C59] text-white'
+                    : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
                 }`}
               >
-                {campaigns.length}
-              </span>
-            )}
-          </button>
+                <Users className="w-4 h-4" aria-hidden="true" />
+                <span>Suscriptores</span>
+                <span
+                  className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                    section === 'subscribers'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#F1F5F9] text-[#0F2C59]'
+                  }`}
+                >
+                  {activeSubscribers.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSection('marketing')}
+                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  section === 'marketing'
+                    ? 'bg-[#0F2C59] text-white'
+                    : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+                }`}
+              >
+                <Mail className="w-4 h-4" aria-hidden="true" />
+                <span>Email Marketing y Envíos</span>
+                {campaigns.length > 0 && (
+                  <span
+                    className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                      section === 'marketing'
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[#F1F5F9] text-[#0F2C59]'
+                    }`}
+                  >
+                    {campaigns.length}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
         </div>
 
         <p className="text-xs text-[#4A5568]">
-          Sincronizado con hojas <span className="font-mono font-medium text-[#0F2C59]">Blog</span>,{' '}
-          <span className="font-mono font-medium text-[#0F2C59]">Suscriptores</span> y{' '}
-          <span className="font-mono font-medium text-[#0F2C59]">Campanas</span> en Google Sheets
+          {isPress ? (
+            <>
+              Sincronizado con hoja{' '}
+              <span className="font-mono font-medium text-[#0F2C59]">Prensa</span> en Google Sheets
+            </>
+          ) : (
+            <>
+              Sincronizado con hojas{' '}
+              <span className="font-mono font-medium text-[#0F2C59]">Blog</span>,{' '}
+              <span className="font-mono font-medium text-[#0F2C59]">Suscriptores</span> y{' '}
+              <span className="font-mono font-medium text-[#0F2C59]">Campanas</span> en Google Sheets
+            </>
+          )}
         </p>
       </div>
 
-      {/* SECTION 1: ARTICLES */}
+      {/* SECTION 1: ARTICLES / PRESS */}
       {section === 'articles' && (
         <div className="space-y-6">
           <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -2778,7 +2851,11 @@ export function AdminBlogTab({
                   type="search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Buscar artículo del Blog, autor o etiqueta..."
+                  placeholder={
+                    isPress
+                      ? 'Buscar noticia, evento, vocería o etiqueta...'
+                      : 'Buscar artículo del Blog, autor o etiqueta...'
+                  }
                   className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
               </div>
@@ -2806,13 +2883,19 @@ export function AdminBlogTab({
                 type="button"
                 onClick={() =>
                   setEditingDraft(
-                    createEmptyDraft(defaultNewArticleLine, defaultNewArticleAuthor)
+                    createEmptyDraft(
+                      defaultNewArticleLine,
+                      defaultNewArticleAuthor,
+                      isPress
+                    )
                   )
                 }
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
-                <span>Nuevo artículo del Blog</span>
+                <span>
+                  {isPress ? 'Nueva noticia o evento' : 'Nuevo artículo del Blog'}
+                </span>
               </button>
             )}
           </div>
@@ -2822,8 +2905,12 @@ export function AdminBlogTab({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
-                    <th className="py-3 px-5">Artículo</th>
-                    <th className="py-3 px-4">Autor y Línea</th>
+                    <th className="py-3 px-5">
+                      {isPress ? 'Noticia / Evento' : 'Artículo'}
+                    </th>
+                    <th className="py-3 px-4">
+                      {isPress ? 'Vocería y Categoría' : 'Autor y Línea'}
+                    </th>
                     <th className="py-3 px-3 text-right">Fuentes</th>
                     <th className="py-3 px-4">Estado</th>
                     <th className="py-3 px-5 text-right">Acciones</th>
@@ -2875,14 +2962,16 @@ export function AdminBlogTab({
 
                       <td className="py-3 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            title="Preparar envío por Email Marketing"
-                            onClick={() => handlePrepareArticleDispatch(post)}
-                            className="p-1.5 rounded border border-[#E2E8F0] text-[#0F2C59] hover:border-[#0F2C59] hover:bg-[#EFF6FF] cursor-pointer"
-                          >
-                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                          {!isPress && (
+                            <button
+                              type="button"
+                              title="Preparar envío por Email Marketing"
+                              onClick={() => handlePrepareArticleDispatch(post)}
+                              className="p-1.5 rounded border border-[#E2E8F0] text-[#0F2C59] hover:border-[#0F2C59] hover:bg-[#EFF6FF] cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
 
                           {canCreateEdit && (
                             <>
@@ -2906,7 +2995,9 @@ export function AdminBlogTab({
                                 title={
                                   post.status === 'Publicado'
                                     ? 'Mover a borrador'
-                                    : 'Publicar en el Blog'
+                                    : isPress
+                                      ? 'Publicar en Prensa y Eventos'
+                                      : 'Publicar en el Blog'
                                 }
                                 onClick={() =>
                                   void onUpdatePost(post.id, {
@@ -2920,7 +3011,7 @@ export function AdminBlogTab({
 
                               <button
                                 type="button"
-                                title="Editar artículo"
+                                title={isPress ? 'Editar noticia o evento' : 'Editar artículo'}
                                 onClick={() => setEditingDraft(postToDraft(post))}
                                 className="p-1.5 rounded border border-[#E2E8F0] text-[#1A1A1A] hover:border-[#0F2C59] cursor-pointer"
                               >
@@ -2932,7 +3023,9 @@ export function AdminBlogTab({
                           {canDeleteExport && (
                             <button
                               type="button"
-                              title="Eliminar artículo"
+                              title={
+                                isPress ? 'Eliminar noticia o evento' : 'Eliminar artículo'
+                              }
                               onClick={() => void onDeletePost(post.id)}
                               className="p-1.5 rounded border border-[#E2E8F0] text-[#991B1B] hover:border-[#991B1B] cursor-pointer"
                             >
@@ -2951,7 +3044,7 @@ export function AdminBlogTab({
       )}
 
       {/* SECTION 2: NEWSLETTER SUBSCRIBERS */}
-      {section === 'subscribers' && (
+      {!isPress && section === 'subscribers' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-[#E2E8F0] rounded-lg p-4">
@@ -3294,12 +3387,13 @@ export function AdminBlogTab({
       )}
 
       {/* SECTION 3: EMAIL MARKETING & SEGMENTED CAMPAIGN GENERATOR */}
-      {section === 'marketing' && (
+      {!isPress && section === 'marketing' && (
         <div className="space-y-6">
           {mailTransport?.configured ? (
             <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#166534]">
               <p>
-                <strong>Envío directo desde Gmail activo ({mailTransport.senderEmail}):</strong> las campañas del Blog se enviarán directamente desde su correo sin depender de Google Apps Script.
+                <strong>Envío directo desde Gmail activo ({mailTransport.senderEmail}):</strong>{' '}
+                las campañas de {isPress ? 'Prensa y Eventos' : 'Blog'} se enviarán directamente desde su correo sin depender de Google Apps Script.
               </p>
               {onTestEmailDelivery && (
                 <button
@@ -3414,102 +3508,6 @@ export function AdminBlogTab({
               </div>
             </div>
           )}
-
-          {/* Audience Segmentation Overview & One-Click Segmented Campaign Generator */}
-          <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#B48A3E]">
-                  Generador de Campañas Segmentadas por Interés
-                </p>
-                <h2 className="mt-0.5 font-serif text-lg font-semibold text-[#1A1A1A]">
-                  Audiencia activa por área de interés del Blog
-                </h2>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleGenerateBirthdayCampaign()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#FFFBEB] border border-[#FDE68A] hover:border-[#B48A3E] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Cake className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-                  <span>
-                    Plantilla de Cumpleaños ({todayBirthdayContacts.length} hoy)
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleGenerateUnregisteredInviteCampaign}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] hover:border-[#B48A3E] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    Invitar a no registrados ({activeUnregisteredSubscribers.length})
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGenerateTemplateForInterest('all')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-                  <span>Generar edición general ({activeSubscribers.length})</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-              {NEWSLETTER_INTEREST_AREAS.map((area) => {
-                const directCount = interestCounts[area] ?? 0;
-                const fullCount =
-                  interestCounts['Blog completo (artículos, noticias y eventos)'] ?? 0;
-                const reachCount =
-                  area === 'Blog completo (artículos, noticias y eventos)'
-                    ? directCount
-                    : includeFullBulletin
-                      ? directCount + fullCount
-                      : directCount;
-                const isSelected =
-                  segmentationMode === 'interests' && selectedInterests.includes(area);
-
-                return (
-                  <div
-                    key={area}
-                    className={`border rounded-lg p-4 flex flex-col justify-between gap-3 transition-colors ${
-                      isSelected
-                        ? 'bg-[#EFF6FF]/60 border-[#0F2C59]'
-                        : 'bg-[#F9F9F7] border-[#E2E8F0]'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-semibold text-[#1A1A1A] leading-snug">
-                          {area}
-                        </p>
-                        <span className="font-mono tabular-nums text-sm font-semibold text-[#0F2C59] shrink-0">
-                          {directCount}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-[11px] text-[#4A5568] tabular-nums">
-                        {area === 'Blog completo (artículos, noticias y eventos)'
-                          ? 'Reciben todas las entregas temáticas'
-                          : `Alcance total con Blog completo: ${reachCount} suscriptor(es)`}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleGenerateTemplateForInterest(area)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Generar campaña</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Left 7 cols: Segmented Campaign Builder */}
@@ -3965,7 +3963,11 @@ export function AdminBlogTab({
                     value={campaignSubject}
                     onFocus={() => setActiveVariableTarget({ kind: 'subject' })}
                     onChange={(e) => setCampaignSubject(e.target.value)}
-                    placeholder="Ej. Blog Histórico Vol. VII — Nuevos hallazgos para [nombre]"
+                    placeholder={
+                      isPress
+                        ? 'Ej. Prensa AHEZ — Invitación al Coloquio para [nombre]'
+                        : 'Ej. Blog Histórico Vol. VII — Nuevos hallazgos para [nombre]'
+                    }
                     className="w-full px-3.5 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                   />
                 </div>
@@ -4039,7 +4041,7 @@ export function AdminBlogTab({
                   const isDragOver =
                     dragOverBlockId === block.id && draggingBlockId !== block.id;
                   const isDragging = draggingBlockId === block.id;
-                  const blockLabel = getCampaignBlockLabel(block.type);
+                  const blockLabel = getCampaignBlockLabel(block.type, isPress);
 
                   return (
                     <div
@@ -4194,7 +4196,9 @@ export function AdminBlogTab({
                           <div className="space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                               <span className="text-[#4A5568]">
-                                Seleccione los artículos que aparecerán en esta posición del correo:
+                                {isPress
+                                  ? 'Seleccione las noticias o eventos que aparecerán en esta posición del correo:'
+                                  : 'Seleccione los artículos que aparecerán en esta posición del correo:'}
                               </span>
                               <div className="flex items-center gap-3">
                                 <button
@@ -4365,7 +4369,9 @@ export function AdminBlogTab({
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-                        <span>Artículos del Blog</span>
+                        <span>
+                          {isPress ? 'Noticias y Eventos' : 'Artículos del Blog'}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -4401,7 +4407,11 @@ export function AdminBlogTab({
                     type="url"
                     value={ctaUrl}
                     onChange={(e) => setCtaUrl(e.target.value)}
-                    placeholder="https://tu-sitio.vercel.app/#blog"
+                    placeholder={
+                      isPress
+                        ? 'https://tu-sitio.vercel.app/#prensa'
+                        : 'https://tu-sitio.vercel.app/#blog'
+                    }
                     className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                   />
                 </div>
@@ -4494,7 +4504,8 @@ export function AdminBlogTab({
                   Vista previa del correo
                 </p>
                 <span className="text-[11px] font-mono tabular-nums text-[#0F2C59]">
-                  {campaignBlocks.length} bloque(s) · {selectedArticlesForEmail.length} art.
+                  {campaignBlocks.length} bloque(s) · {selectedArticlesForEmail.length}{' '}
+                  {isPress ? 'nota(s)' : 'art.'}
                 </span>
               </div>
 
@@ -4504,7 +4515,9 @@ export function AdminBlogTab({
                     <p className="text-[10px] uppercase tracking-[0.18em] text-[#E6C98F]">
                       {segmentationMode === 'birthday'
                         ? 'Celebración Institucional · Feliz Cumpleaños'
-                        : 'Blog Histórico Institucional'}
+                        : isPress
+                          ? 'Prensa y Eventos Institucional'
+                          : 'Blog Histórico Institucional'}
                     </p>
                     <p className="mt-1 font-serif text-base font-semibold">
                       {institutionFooter.name}
@@ -4536,7 +4549,9 @@ export function AdminBlogTab({
                           <div key={block.id} className="space-y-3">
                             {selectedArticlesForEmail.length === 0 ? (
                               <p className="text-xs italic text-[#4A5568] bg-white border border-[#E2E8F0] rounded p-3">
-                                Bloque de artículos sin selecciones (puede incluir artículos o eliminar este bloque en el panel izquierdo).
+                                {isPress
+                                  ? 'Bloque de noticias y eventos sin selecciones (puede incluir notas o eliminar este bloque en el panel izquierdo).'
+                                  : 'Bloque de artículos sin selecciones (puede incluir artículos o eliminar este bloque en el panel izquierdo).'}
                               </p>
                             ) : (
                               selectedArticlesForEmail.map((art) => (
@@ -4651,7 +4666,9 @@ export function AdminBlogTab({
                       </div>
 
                       <p className="text-[11px] text-[#4A5568] leading-snug">
-                        Comparta esta edición del Blog en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:
+                        {isPress
+                          ? 'Comparta esta edición de Prensa y Eventos en redes sociales o reenvíela a colegas, medios e investigadores:'
+                          : 'Comparta esta edición del Blog en redes sociales o reenvíela a colegas, docentes e investigadores interesados en la historia del Zulia:'}
                       </p>
 
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -4743,7 +4760,9 @@ export function AdminBlogTab({
                         rel="noopener noreferrer"
                         className="text-[#E6C98F] hover:text-white underline"
                       >
-                        Consultar Blog y Catálogo Digital
+                        {isPress
+                          ? 'Consultar Prensa y Catálogo Digital'
+                          : 'Consultar Blog y Catálogo Digital'}
                       </a>
                     </div>
 
@@ -4770,7 +4789,8 @@ export function AdminBlogTab({
                   Campañas Creadas e Historial de Envíos
                 </h3>
                 <p className="text-xs text-[#4A5568]">
-                  Borradores y envíos segmentados sincronizados con la hoja Campanas de Google Sheets.
+                  Borradores y envíos segmentados sincronizados con la hoja{' '}
+                  {isPress ? 'Campanas_Prensa' : 'Campanas'} de Google Sheets.
                 </p>
               </div>
             </div>
@@ -4781,7 +4801,9 @@ export function AdminBlogTab({
                   <tr className="bg-[#F9F9F7] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
                     <th className="py-3 px-5">Campaña y Asunto</th>
                     <th className="py-3 px-4">Segmento e Intereses</th>
-                    <th className="py-3 px-4">Artículos</th>
+                    <th className="py-3 px-4">
+                      {isPress ? 'Noticias y Eventos' : 'Artículos'}
+                    </th>
                     <th className="py-3 px-4 text-right">Entregados</th>
                     <th className="py-3 px-4">Estado y Detalle</th>
                     <th className="py-3 px-5 text-right">Acciones</th>
@@ -4794,7 +4816,9 @@ export function AdminBlogTab({
                         colSpan={6}
                         className="py-8 px-5 text-center text-xs sm:text-sm text-[#4A5568]"
                       >
-                        Aún no se han creado campañas del Blog. Seleccione un área de interés arriba o configure su primera campaña en el formulario.
+                        {isPress
+                          ? 'Aún no se han creado campañas de Prensa y Eventos. Seleccione un segmento arriba o configure su primera campaña en el formulario.'
+                          : 'Aún no se han creado campañas del Blog. Seleccione un área de interés arriba o configure su primera campaña en el formulario.'}
                       </td>
                     </tr>
                   ) : (
@@ -4835,7 +4859,9 @@ export function AdminBlogTab({
                           <td className="py-3 px-4 text-xs text-[#4A5568] max-w-xs">
                             {cmp.articleTitles.length > 0
                               ? cmp.articleTitles.join(' · ')
-                              : 'Comunicado editorial'}
+                              : isPress
+                                ? 'Comunicado de prensa'
+                                : 'Comunicado editorial'}
                           </td>
                           <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
                             {cmp.sentCount}/{cmp.recipientCount}

@@ -10,6 +10,7 @@ import {
   FileBarChart2,
   Lock,
   LogOut,
+  Megaphone,
   Newspaper,
   RefreshCw,
   Settings,
@@ -48,6 +49,7 @@ import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import type { BulkImportSummary } from './admin/AdminInventoryBulkModal';
 import { AdminInventoryTab } from './admin/AdminInventoryTab';
 import { AdminLoansTab } from './admin/AdminLoansTab';
+import { AdminPressTab } from './admin/AdminPressTab';
 import { AdminReportsTab } from './admin/AdminReportsTab';
 import { AdminReservationsCrmTab } from './admin/AdminReservationsCrmTab';
 import {
@@ -66,6 +68,7 @@ type AdminTab =
   | 'inventory'
   | 'reports'
   | 'blog'
+  | 'press'
   | 'config';
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -75,6 +78,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   inventory: 'Base de Datos de Inventario',
   reports: 'Reportes de Gestión Institucional',
   blog: 'Gestión Editorial del Blog',
+  press: 'Gestión de Prensa y Eventos',
   config: 'Configuración General, Usuarios y Permisos',
 };
 
@@ -125,6 +129,19 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
     'Ing. Teresa Mavárez Villasmil',
     'Dr. Carlos Eduardo Parra',
     'Equipo Editorial AHEZ',
+  ],
+  pressCategories: [
+    'Nota de Prensa',
+    'Coloquio y Jornada',
+    'Exposición Documental',
+    'Comunicado Oficial',
+    'Convocatoria',
+  ],
+  pressAuthors: [
+    'Coordinación de Prensa AHEZ',
+    'Equipo de Divulgación Cultural',
+    'Dirección General AHEZ',
+    'Red de Archivos del Zulia',
   ],
   archiveNetwork: DEFAULT_ARCHIVE_NETWORK,
 };
@@ -223,10 +240,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     autoSync: false,
   });
   const [blogPosts, setBlogPosts] = useState<BlogArticleRecord[]>([]);
+  const [pressPosts, setPressPosts] = useState<BlogArticleRecord[]>([]);
   const [newsletterSubscribers, setNewsletterSubscribers] = useState<
     NewsletterSubscriberRecord[]
   >([]);
   const [newsletterCampaigns, setNewsletterCampaigns] = useState<
+    NewsletterCampaignRecord[]
+  >([]);
+  const [pressCampaigns, setPressCampaigns] = useState<
     NewsletterCampaignRecord[]
   >([]);
   const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
@@ -337,8 +358,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           systemConfig: SystemGeneralConfig;
           googleSheets: GoogleSheetsConfig;
           blogPosts: BlogArticleRecord[];
+          pressPosts?: BlogArticleRecord[];
           newsletterSubscribers?: NewsletterSubscriberRecord[];
           newsletterCampaigns?: NewsletterCampaignRecord[];
+          pressCampaigns?: NewsletterCampaignRecord[];
           roles: AdminRoleDefinition[];
           staffAccounts: StaffAccount[];
           mailTransport?: {
@@ -362,6 +385,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               'inventory',
               'reports',
               'blog',
+              'press',
               'config',
             ];
             const canViewWithPerms = (tab: AdminTab) =>
@@ -426,6 +450,16 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 data.systemConfig.blogAuthors.length > 0
                   ? data.systemConfig.blogAuthors
                   : DEFAULT_SYSTEM_CONFIG_FALLBACK.blogAuthors,
+              pressCategories:
+                data.systemConfig.pressCategories &&
+                data.systemConfig.pressCategories.length > 0
+                  ? data.systemConfig.pressCategories
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.pressCategories,
+              pressAuthors:
+                data.systemConfig.pressAuthors &&
+                data.systemConfig.pressAuthors.length > 0
+                  ? data.systemConfig.pressAuthors
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.pressAuthors,
               archiveNetwork:
                 Array.isArray(data.systemConfig.archiveNetwork) &&
                 data.systemConfig.archiveNetwork.length > 0
@@ -437,8 +471,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         }
 
         setBlogPosts(data.blogPosts ?? []);
+        setPressPosts(data.pressPosts ?? []);
         setNewsletterSubscribers(data.newsletterSubscribers ?? []);
         setNewsletterCampaigns(data.newsletterCampaigns ?? []);
+        setPressCampaigns(data.pressCampaigns ?? []);
         setRoles(data.roles ?? []);
         setStaffAccounts(data.staffAccounts ?? []);
         if (data.mailTransport) {
@@ -880,6 +916,105 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  // --- Handlers: Prensa y Eventos ---
+  const handleCreatePressPost = async (payload: Partial<BlogArticleRecord>) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/press', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        post?: BlogArticleRecord;
+        pressPosts?: BlogArticleRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.pressPosts) {
+        setStatusError(data.error || 'No se pudo crear la noticia o evento.');
+        return;
+      }
+      setPressPosts(data.pressPosts);
+      setStatusFeedback(
+        `Publicación «${data.post?.title ?? 'Prensa'}» guardada en Prensa y Eventos.`
+      );
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error al guardar la noticia o evento en Prensa.');
+    }
+  };
+
+  const handleUpdatePressPost = async (id: string, payload: Partial<BlogArticleRecord>) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/press/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        post?: BlogArticleRecord;
+        pressPosts?: BlogArticleRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.pressPosts) {
+        setStatusError(data.error || 'No se pudo actualizar la nota o evento.');
+        return;
+      }
+      setPressPosts(data.pressPosts);
+      setStatusFeedback(
+        `Publicación «${data.post?.title ?? ''}» actualizada en Prensa y Eventos.`
+      );
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error al guardar cambios en Prensa y Eventos.');
+    }
+  };
+
+  const handleDeletePressPost = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/press/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        pressPosts?: BlogArticleRecord[];
+        error?: string;
+      };
+      if (!res.ok || !data.pressPosts) {
+        setStatusError(data.error || 'No se pudo eliminar la publicación de Prensa.');
+        return;
+      }
+      setPressPosts(data.pressPosts);
+      setStatusFeedback('Publicación eliminada de Prensa y Eventos.');
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error al eliminar la publicación de Prensa.');
+    }
+  };
+
   // --- Handlers: Newsletter Subscribers & Email Marketing Campaigns ---
   const handleCreateSubscriber = async (payload: {
     fullName: string;
@@ -1213,6 +1348,221 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       return data.campaign;
     } catch {
       setStatusError('Error de conexión al enviar la campaña del Blog.');
+      return null;
+    }
+  };
+
+  const handleSavePressCampaignDraft = async (payload: {
+    id?: string;
+    campaignName: string;
+    subject: string;
+    introText: string;
+    blocks?: import('../types/archive').EmailCampaignBlock[];
+    ctaLabel?: string;
+    ctaUrl?: string;
+    articleIds: string[];
+    segment: NewsletterCampaignRecord['segment'];
+    targetInterests?: NewsletterInterestArea[];
+    includeFullBulletinSubscribers?: boolean;
+    recipientIds?: string[];
+  }): Promise<NewsletterCampaignRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const endpoint = payload.id
+        ? `/api/admin/press/campaigns/${encodeURIComponent(payload.id)}`
+        : '/api/admin/press/campaigns';
+      const method = payload.id ? 'PUT' : 'POST';
+      const res = await fetch(endpoint, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return null;
+      }
+      const data = (await res.json()) as {
+        campaign?: NewsletterCampaignRecord;
+        pressCampaigns?: NewsletterCampaignRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.campaign) {
+        setStatusError(data.error || 'No se pudo guardar el borrador de Prensa.');
+        return null;
+      }
+      if (Array.isArray(data.pressCampaigns)) {
+        setPressCampaigns(data.pressCampaigns);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        `Campaña de Prensa «${data.campaign.campaignName || data.campaign.subject}» guardada como borrador (${data.campaign.recipientCount} destinatarios en el segmento).`
+      );
+      notifySyncChange('admin');
+      return data.campaign;
+    } catch {
+      setStatusError('Error de conexión al guardar la campaña de Prensa.');
+      return null;
+    }
+  };
+
+  const handleDispatchExistingPressCampaign = async (
+    id: string
+  ): Promise<NewsletterCampaignRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(
+        `/api/admin/press/campaigns/${encodeURIComponent(id)}/send`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return null;
+      }
+      const data = (await res.json()) as {
+        campaign?: NewsletterCampaignRecord;
+        pressCampaigns?: NewsletterCampaignRecord[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.campaign) {
+        setStatusError(data.error || 'No se pudo enviar la campaña de Prensa.');
+        return null;
+      }
+      if (Array.isArray(data.pressCampaigns)) {
+        setPressCampaigns(data.pressCampaigns);
+      }
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+
+      if (data.campaign.status === 'Error') {
+        setStatusError(`El envío registró un error: ${data.campaign.deliveryDetails}`);
+      } else if (data.campaign.status === 'Registrada (sin webhook)') {
+        setStatusFeedback(
+          `Campaña registrada para ${data.campaign.recipientCount} destinatarios. Configure y actualice su Google Apps Script para enviar los correos automáticamente.`
+        );
+      } else {
+        setStatusFeedback(
+          `Campaña de Prensa «${data.campaign.campaignName || data.campaign.subject}» enviada (${data.campaign.sentCount}/${data.campaign.recipientCount} correos entregados) y registrada en Google Sheets.`
+        );
+      }
+      notifySyncChange('admin');
+      return data.campaign;
+    } catch {
+      setStatusError('Error de conexión al enviar la campaña de Prensa.');
+      return null;
+    }
+  };
+
+  const handleDeletePressCampaign = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(
+        `/api/admin/press/campaigns/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json()) as {
+        pressCampaigns?: NewsletterCampaignRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.pressCampaigns) {
+        setStatusError(data.error || 'No se pudo eliminar la campaña de Prensa.');
+        return;
+      }
+      setPressCampaigns(data.pressCampaigns);
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback('Campaña de Prensa eliminada del historial.');
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al eliminar la campaña de Prensa.');
+    }
+  };
+
+  const handleSendPressCampaign = async (payload: {
+    campaignId?: string;
+    campaignName?: string;
+    subject: string;
+    introText: string;
+    blocks?: import('../types/archive').EmailCampaignBlock[];
+    ctaLabel?: string;
+    ctaUrl?: string;
+    articleIds: string[];
+    segment: NewsletterCampaignRecord['segment'];
+    targetInterests?: NewsletterInterestArea[];
+    includeFullBulletinSubscribers?: boolean;
+    recipientIds?: string[];
+  }): Promise<NewsletterCampaignRecord | null> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/press/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return null;
+      }
+      const data = (await res.json()) as {
+        campaign?: NewsletterCampaignRecord;
+        pressCampaigns?: NewsletterCampaignRecord[];
+        newsletterSubscribers?: NewsletterSubscriberRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.campaign) {
+        setStatusError(data.error || 'No se pudo procesar el envío de Prensa y Eventos.');
+        return null;
+      }
+      if (Array.isArray(data.pressCampaigns)) {
+        setPressCampaigns(data.pressCampaigns);
+      }
+      if (Array.isArray(data.newsletterSubscribers)) {
+        setNewsletterSubscribers(data.newsletterSubscribers);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+
+      if (data.campaign.status === 'Error') {
+        setStatusError(
+          `El envío registró un error: ${data.campaign.deliveryDetails}`
+        );
+      } else if (data.campaign.status === 'Registrada (sin webhook)') {
+        setStatusFeedback(
+          `Campaña registrada para ${data.campaign.recipientCount} destinatarios. Configure y actualice su Google Apps Script para el envío automático por correo.`
+        );
+      } else {
+        setStatusFeedback(
+          `Campaña de Prensa enviada (${data.campaign.sentCount}/${data.campaign.recipientCount} correos entregados) y guardada en Google Sheets.`
+        );
+      }
+      notifySyncChange('admin');
+      return data.campaign;
+    } catch {
+      setStatusError('Error de conexión al enviar la campaña de Prensa.');
       return null;
     }
   };
@@ -2001,8 +2351,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         availability?: AvailabilityConfig;
         systemConfig?: SystemGeneralConfig;
         blogPosts?: BlogArticleRecord[];
+        pressPosts?: BlogArticleRecord[];
         newsletterSubscribers?: NewsletterSubscriberRecord[];
         newsletterCampaigns?: NewsletterCampaignRecord[];
+        pressCampaigns?: NewsletterCampaignRecord[];
         roles?: AdminRoleDefinition[];
         staffAccounts?: StaffAccount[];
         googleSheets?: GoogleSheetsConfig;
@@ -2019,13 +2371,26 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       if (Array.isArray(data.loans)) setLoans(data.loans);
       if (Array.isArray(data.registeredUsers)) setRegisteredUsers(data.registeredUsers);
       if (data.availability) setAvailability(data.availability);
-      if (data.systemConfig) setSystemConfig(data.systemConfig);
+      if (data.systemConfig) {
+        setSystemConfig({
+          ...DEFAULT_SYSTEM_CONFIG_FALLBACK,
+          ...data.systemConfig,
+          institutionSiglas: {
+            ...DEFAULT_SYSTEM_CONFIG_FALLBACK.institutionSiglas,
+            ...(data.systemConfig.institutionSiglas ?? {}),
+          },
+        });
+      }
       if (Array.isArray(data.blogPosts)) setBlogPosts(data.blogPosts);
+      if (Array.isArray(data.pressPosts)) setPressPosts(data.pressPosts);
       if (Array.isArray(data.newsletterSubscribers)) {
         setNewsletterSubscribers(data.newsletterSubscribers);
       }
       if (Array.isArray(data.newsletterCampaigns)) {
         setNewsletterCampaigns(data.newsletterCampaigns);
+      }
+      if (Array.isArray(data.pressCampaigns)) {
+        setPressCampaigns(data.pressCampaigns);
       }
       if (Array.isArray(data.roles)) setRoles(data.roles);
       if (Array.isArray(data.staffAccounts)) setStaffAccounts(data.staffAccounts);
@@ -2052,14 +2417,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   );
   const birthdayCampaignSentToday = useMemo(
     () =>
-      newsletterCampaigns.some((cmp) => {
+      [...newsletterCampaigns, ...pressCampaigns].some((cmp) => {
         if (cmp.segment !== 'Cumpleaños') return false;
         if (cmp.status !== 'Enviada' && cmp.status !== 'Parcial') return false;
         const created = new Date(cmp.createdAt);
         if (Number.isNaN(created.getTime())) return false;
         return getLocalTodayYmd(created).ymd === todayYmd;
       }),
-    [newsletterCampaigns, todayYmd]
+    [newsletterCampaigns, pressCampaigns, todayYmd]
   );
 
   const navCounts = useMemo(
@@ -2355,6 +2720,23 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               </button>
             )}
 
+            {canViewModule('press') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('press')}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'press'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Megaphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Prensa y Eventos</span>
+                </span>
+              </button>
+            )}
+
             {canViewModule('config') && (
               <button
                 type="button"
@@ -2510,6 +2892,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               registeredUsers={registeredUsers}
               staffAccounts={staffAccounts}
               blogPosts={blogPosts}
+              pressPosts={pressPosts}
               inventory={inventory}
               newsletterSubscribers={newsletterSubscribers}
               availability={availability}
@@ -2618,6 +3001,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               loans={loans}
               registeredUsers={registeredUsers}
               blogPosts={blogPosts}
+              pressPosts={pressPosts}
               inventory={inventory}
               systemConfig={systemConfig}
               currentUserInstitution={currentUser?.institution}
@@ -2655,6 +3039,49 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               onSendCampaign={handleSendNewsletterCampaign}
               onDispatchExistingCampaign={handleDispatchExistingCampaign}
               onDeleteCampaign={handleDeleteCampaign}
+            />
+          )}
+
+          {activeTab === 'press' && (
+            <AdminPressTab
+              pressPosts={pressPosts}
+              subscribers={newsletterSubscribers}
+              campaigns={pressCampaigns}
+              registeredUsers={registeredUsers}
+              staffAccounts={staffAccounts}
+              systemConfig={systemConfig}
+              sheetsConnected={Boolean(sheetsConfig.webhookUrl)}
+              mailTransport={mailTransport}
+              testingEmail={testingEmail}
+              onTestEmailDelivery={handleTestEmailDelivery}
+              birthdayPresetRequest={birthdayPresetRequest}
+              onClearBirthdayPresetRequest={() => setBirthdayPresetRequest(null)}
+              canCreateEdit={hasModulePermission('press', 'createEdit')}
+              canApproveManage={hasModulePermission('press', 'approveManage')}
+              canDeleteExport={hasModulePermission('press', 'exportDelete')}
+              onCreatePost={handleCreatePressPost}
+              onUpdatePost={handleUpdatePressPost}
+              onDeletePost={handleDeletePressPost}
+              onCreateSubscriber={handleCreateSubscriber}
+              onUpdateSubscriber={handleUpdateSubscriber}
+              onDeleteSubscriber={handleDeleteSubscriber}
+              onSaveCampaignDraft={handleSavePressCampaignDraft}
+              onSendCampaign={handleSendPressCampaign}
+              onDispatchExistingCampaign={handleDispatchExistingPressCampaign}
+              onDeleteCampaign={handleDeletePressCampaign}
+              onOpenSystemConfig={
+                hasModulePermission('config', 'view')
+                  ? () => {
+                      setConfigSubTabRequest('general');
+                      setActiveTab('config');
+                      window.setTimeout(() => {
+                        document
+                          .getElementById('cfg-press-catalogs')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 80);
+                    }
+                  : undefined
+              }
             />
           )}
 

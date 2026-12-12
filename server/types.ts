@@ -167,6 +167,8 @@ export interface SystemGeneralConfig {
   institutionSiglas?: Record<string, string>;
   blogThematicLines?: string[];
   blogAuthors?: string[];
+  pressCategories?: string[];
+  pressAuthors?: string[];
   archiveNetwork?: ArchiveNetworkMember[];
 }
 
@@ -283,6 +285,7 @@ export type PermissionModuleKey =
   | 'inventory'
   | 'reports'
   | 'blog'
+  | 'press'
   | 'users'
   | 'config';
 
@@ -416,8 +419,10 @@ export interface ArchiveStoreState {
   systemConfig: SystemGeneralConfig;
   googleSheets: GoogleSheetsConfig;
   blogPosts: BlogArticleRecord[];
+  pressPosts: BlogArticleRecord[];
   newsletterSubscribers: NewsletterSubscriberRecord[];
   newsletterCampaigns: NewsletterCampaignRecord[];
+  pressCampaigns: NewsletterCampaignRecord[];
   roles: AdminRoleDefinition[];
   staffAccounts: StaffAccount[];
   adminCredential: AdminCredentialRecord | null;

@@ -427,6 +427,8 @@ export interface SystemGeneralConfig {
   institutionSiglas?: Record<string, string>;
   blogThematicLines?: string[];
   blogAuthors?: string[];
+  pressCategories?: string[];
+  pressAuthors?: string[];
   archiveNetwork?: ArchiveNetworkMember[];
 }
 
@@ -506,6 +508,7 @@ export type PermissionModuleKey =
   | 'inventory'
   | 'reports'
   | 'blog'
+  | 'press'
   | 'users'
   | 'config';
 

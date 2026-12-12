@@ -6,6 +6,8 @@ import {
   parseCampaignsSheetRows,
   parseInventorySheetRows,
   parseLoansSheetRows,
+  parsePressCampaignsSheetRows,
+  parsePressSheetRows,
   parseReservationsSheetRows,
   parseRolesSheetRows,
   parseStaffSheetRows,
@@ -26,9 +28,11 @@ import {
   ALL_INSTITUTIONS_VALUE,
   createEdgarSuperAdminAccount,
   createFullAccessPermissions,
+  createJournalistRole,
   createSeedBlogPosts,
   createSeedInventory,
   createSeedLoans,
+  createSeedPressPosts,
   createSeedRoles,
   createSeedStaffAccounts,
   createSuperAdminRole,
@@ -38,6 +42,8 @@ import {
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
+  DEFAULT_PRESS_AUTHORS,
+  DEFAULT_PRESS_CATEGORIES,
   DEFAULT_SYSTEM_CONFIG,
 } from './seedData.ts';
 import type {
@@ -404,8 +410,10 @@ function createInitialStore(): ArchiveStoreState {
       };
     })(),
     blogPosts: createSeedBlogPosts(),
+    pressPosts: createSeedPressPosts(),
     newsletterSubscribers: [],
     newsletterCampaigns: [],
+    pressCampaigns: [],
     roles: createSeedRoles(),
     staffAccounts: createSeedStaffAccounts(),
     adminCredential: null,
@@ -450,6 +458,16 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
       store.systemConfig.blogAuthors.length > 0
         ? store.systemConfig.blogAuthors
         : [...DEFAULT_BLOG_AUTHORS],
+    pressCategories:
+      store.systemConfig?.pressCategories &&
+      store.systemConfig.pressCategories.length > 0
+        ? store.systemConfig.pressCategories
+        : [...DEFAULT_PRESS_CATEGORIES],
+    pressAuthors:
+      store.systemConfig?.pressAuthors &&
+      store.systemConfig.pressAuthors.length > 0
+        ? store.systemConfig.pressAuthors
+        : [...DEFAULT_PRESS_AUTHORS],
     archiveNetwork:
       Array.isArray(store.systemConfig?.archiveNetwork) &&
       store.systemConfig.archiveNetwork.length > 0
@@ -644,9 +662,51 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
             migratedId === 'role-admin-general' || migratedId === 'role-archivologo-jefe',
           exportDelete: migratedId === 'role-admin-general' || migratedId === 'role-auditor',
         },
+        press: r.permissions.press ?? {
+          view:
+            migratedId === 'role-superadmin' ||
+            migratedId === 'role-admin-general' ||
+            migratedId === 'role-periodistas' ||
+            migratedId === 'role-archivologo-jefe' ||
+            migratedId === 'role-bibliotecologo' ||
+            migratedId === 'role-auditor',
+          createEdit:
+            migratedId === 'role-superadmin' ||
+            migratedId === 'role-admin-general' ||
+            migratedId === 'role-periodistas',
+          approveManage:
+            migratedId === 'role-superadmin' ||
+            migratedId === 'role-admin-general' ||
+            migratedId === 'role-periodistas',
+          exportDelete:
+            migratedId === 'role-superadmin' ||
+            migratedId === 'role-admin-general' ||
+            migratedId === 'role-periodistas',
+        },
       },
     };
   });
+
+  if (!store.roles.some((r) => r.id === 'role-periodistas')) {
+    const journalistRole = createJournalistRole();
+    const auditorIndex = store.roles.findIndex((r) => r.id === 'role-auditor');
+    if (auditorIndex >= 0) {
+      store.roles = [
+        ...store.roles.slice(0, auditorIndex),
+        journalistRole,
+        ...store.roles.slice(auditorIndex),
+      ];
+    } else {
+      store.roles = [...store.roles, journalistRole];
+    }
+  }
+
+  if (!Array.isArray(store.pressPosts) || store.pressPosts.length === 0) {
+    store.pressPosts = createSeedPressPosts();
+  }
+  if (!Array.isArray(store.pressCampaigns)) {
+    store.pressCampaigns = [];
+  }
 
   const existingSuperRole = store.roles.find((r) => r.id === 'role-superadmin');
   if (!existingSuperRole) {
@@ -789,11 +849,18 @@ export function readStore(): ArchiveStoreState {
           Array.isArray(parsed.blogPosts) && parsed.blogPosts.length > 0
             ? parsed.blogPosts
             : createSeedBlogPosts(),
+        pressPosts:
+          Array.isArray(parsed.pressPosts) && parsed.pressPosts.length > 0
+            ? parsed.pressPosts
+            : createSeedPressPosts(),
         newsletterSubscribers: Array.isArray(parsed.newsletterSubscribers)
           ? parsed.newsletterSubscribers
           : [],
         newsletterCampaigns: Array.isArray(parsed.newsletterCampaigns)
           ? parsed.newsletterCampaigns
+          : [],
+        pressCampaigns: Array.isArray(parsed.pressCampaigns)
+          ? parsed.pressCampaigns
           : [],
         roles:
           Array.isArray(parsed.roles) && parsed.roles.length > 0
@@ -1055,6 +1122,28 @@ export async function ensureStoreHydratedFromSheets(
         }
       }
 
+      if (Array.isArray(sheets.Prensa) && sheets.Prensa.length > 0) {
+        const parsedPress = parsePressSheetRows(sheets.Prensa, store.pressPosts);
+        if (parsedPress.length > 0) {
+          if (force || isVercel) {
+            store.pressPosts = parsedPress;
+          } else {
+            const byId = new Map<string, BlogArticleRecord>();
+            for (const p of store.pressPosts) byId.set(p.id, p);
+            for (const sp of parsedPress) {
+              const existing = byId.get(sp.id);
+              if (!existing || (sp.updatedAt || '') >= (existing.updatedAt || '')) {
+                byId.set(sp.id, sp);
+              }
+            }
+            store.pressPosts = Array.from(byId.values()).sort((a, b) =>
+              (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
       if (Array.isArray(sheets.Suscriptores) && sheets.Suscriptores.length > 0) {
         const parsedSubs = parseSubscribersSheetRows(sheets.Suscriptores);
         if (parsedSubs.length > 0) {
@@ -1090,6 +1179,26 @@ export async function ensureStoreHydratedFromSheets(
               }
             }
             store.newsletterCampaigns = Array.from(byId.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          }
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Campanas_Prensa) && sheets.Campanas_Prensa.length > 0) {
+        const parsedPressCampaigns = parsePressCampaignsSheetRows(sheets.Campanas_Prensa);
+        if (parsedPressCampaigns.length > 0) {
+          if (force || isVercel) {
+            store.pressCampaigns = parsedPressCampaigns;
+          } else {
+            const byId = new Map(store.pressCampaigns.map((c) => [c.id, c]));
+            for (const sc of parsedPressCampaigns) {
+              if (!byId.has(sc.id)) {
+                byId.set(sc.id, sc);
+              }
+            }
+            store.pressCampaigns = Array.from(byId.values()).sort((a, b) =>
               (b.createdAt || '').localeCompare(a.createdAt || '')
             );
           }

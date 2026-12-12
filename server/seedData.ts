@@ -37,6 +37,20 @@ export const DEFAULT_BLOG_AUTHORS: string[] = [
   'Dr. Carlos Eduardo Parra',
   'Equipo Editorial AHEZ',
 ];
+export const DEFAULT_PRESS_CATEGORIES: string[] = [
+  'Nota de Prensa',
+  'Coloquio y Jornada',
+  'Exposición Documental',
+  'Comunicado Oficial',
+  'Convocatoria',
+];
+export const DEFAULT_PRESS_AUTHORS: string[] = [
+  'Coordinación de Prensa AHEZ',
+  'Dirección General AHEZ',
+  'Prensa Casa de la Capitulación',
+  'Prensa Museo Rafael Urdaneta',
+  'Sala de Lectura y Eventos',
+];
 
 export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
   {
@@ -114,6 +128,7 @@ export function createFullAccessPermissions(): RolePermissionsMatrix {
     inventory: { view: true, createEdit: true, approveManage: true, exportDelete: true },
     reports: { view: true, createEdit: true, approveManage: true, exportDelete: true },
     blog: { view: true, createEdit: true, approveManage: true, exportDelete: true },
+    press: { view: true, createEdit: true, approveManage: true, exportDelete: true },
     users: { view: true, createEdit: true, approveManage: true, exportDelete: true },
     config: { view: true, createEdit: true, approveManage: true, exportDelete: true },
   };
@@ -179,6 +194,8 @@ export const DEFAULT_SYSTEM_CONFIG: SystemGeneralConfig = {
   institutionSiglas: { ...DEFAULT_INSTITUTION_SIGLAS },
   blogThematicLines: [...DEFAULT_BLOG_THEMATIC_LINES],
   blogAuthors: [...DEFAULT_BLOG_AUTHORS],
+  pressCategories: [...DEFAULT_PRESS_CATEGORIES],
+  pressAuthors: [...DEFAULT_PRESS_AUTHORS],
   archiveNetwork: DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item })),
 };
 
@@ -703,6 +720,238 @@ export function createSeedBlogPosts(): BlogArticleRecord[] {
   ];
 }
 
+export function createSeedPressPosts(): BlogArticleRecord[] {
+  const now = '2026-12-08T10:00:00.000Z';
+  return [
+    {
+      id: 'prn-nota-digitalizacion-gacetas-1890',
+      slug: 'jornada-digitalizacion-cenital-gacetas-oficiales-zulia',
+      articleNumber: 'Prensa N.º 18 · Sala Institucional',
+      type: 'Nota de Prensa',
+      edition: 'Prensa AHEZ · 2026',
+      date: '08 de diciembre de 2026',
+      doiOrFolio: 'AHEZ-PRN-2026-018',
+      title:
+        'El Acervo Histórico habilita 42 nuevos tomos digitalizados de la Gaceta Oficial del Estado Zulia (1890–1915)',
+      subtitle:
+        'La nueva remesa hemerográfica incorpora captura cenital a 600 DPI y ya puede solicitarse mediante reserva en línea para consulta en Sala de Lectura.',
+      author: {
+        name: 'Coordinación de Prensa AHEZ',
+        role: 'Oficina de Prensa y Divulgación',
+        affiliation: 'Acervo Histórico del Estado Zulia',
+      },
+      authorOrVenue: 'Coordinación de Prensa AHEZ · Sede Central Maracaibo',
+      readingTimeOrSchedule: 'Lectura institucional · 4 min',
+      tags: ['Digitalización', 'Gaceta Oficial', 'Hemeroteca', 'Acceso Abierto', 'Maracaibo'],
+      featuredImage: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
+      featuredImageAlt:
+        'Ejemplar de la Gaceta Oficial del Estado Zulia preparado sobre soporte museográfico en el Acervo Histórico',
+      featuredImageCaption:
+        'Fig. 1 — Tomos restaurados y digitalizados de la serie Gaceta Oficial disponibles en Sala de Lectura.',
+      relatedReferenceCode: 'AHEZ-GOZ-1898-0514',
+      summary:
+        'La Dirección Técnica del Acervo Histórico culminó la estabilización preventiva y digitalización cenital de 42 volúmenes de Gacetas Oficiales comprendidos entre 1890 y 1915, garantizando su preservación frente a manipulaciones frecuentes.',
+      pullQuote: {
+        text: 'Poner en acceso digital las series decimonónicas de la Gaceta Oficial protege los soportes originales mientras amplía las posibilidades de estudio para historiadores y estudiantes.',
+        attribution: 'Dirección General — Acervo Histórico del Estado Zulia',
+      },
+      sections: [
+        {
+          blockType: 'section',
+          heading: '01. Alcance de la entrega documental',
+          paragraphs: [
+            'Las imágenes maestras fueron generadas sin estrés mecánico en cunas en V bajo norma ISO 18916, permitiendo consultar decretos ejecutivos, presupuestos cantonales y resoluciones sobre instrucción pública y puerto de Maracaibo.',
+            'Los usuarios acreditados pueden localizar las referencias en el catálogo en línea y programar su turno en cualquiera de las tres sedes adscritas.',
+          ],
+        },
+      ],
+      bodyParagraphs: [
+        'La Dirección Técnica del Acervo Histórico culminó la estabilización preventiva y digitalización cenital de 42 volúmenes de Gacetas Oficiales comprendidos entre 1890 y 1915.',
+      ],
+      sources: [
+        {
+          id: 'src-prn-goz-1',
+          sourceType: 'Fuente primaria',
+          citation:
+            'Serie Gaceta Oficial del Estado Zulia (1890–1915), Hemeroteca Central del AHEZ.',
+          archiveCode: 'AHEZ-GOZ-1898-0514',
+        },
+      ],
+      status: 'Publicado',
+      isFeatured: true,
+      updatedAt: now,
+    },
+    {
+      id: 'prn-evento-coloquio-cartografia-lago',
+      slug: 'coloquio-regional-cartografia-navegacion-lago-maracaibo',
+      articleNumber: 'Evento · Agenda Cultural',
+      type: 'Coloquio y Jornada',
+      edition: 'Agenda 2026',
+      date: '15 de diciembre de 2026',
+      doiOrFolio: 'AHEZ-PRN-2026-017',
+      title:
+        'Coloquio de Historia Lacustre: Puertos, vapores y mapas históricos de la cuenca de Maracaibo',
+      subtitle:
+        'Mesa académica con historiadores, cartógrafos y conservadores en la Sala de Conferencias de la Casa de la Capitulación.',
+      author: {
+        name: 'Prensa Casa de la Capitulación',
+        role: 'Enlace Cultural y Eventos',
+        affiliation: 'Red de Archivos del Zulia',
+      },
+      authorOrVenue: 'Casa de la Capitulación · Plaza Bolívar, Maracaibo',
+      readingTimeOrSchedule: '15 dic · 9:30 a. m. – 12:30 p. m.',
+      tags: ['Coloquio', 'Lago de Maracaibo', 'Cartografía', 'Casa de la Capitulación', 'Entrada libre'],
+      featuredImage: '/src/assets/images/blog_cartografia_lago_1796151147410.jpg',
+      featuredImageAlt:
+        'Carta hidrográfica histórica del Lago de Maracaibo con instrumentos de medición cartográfica',
+      featuredImageCaption:
+        'Mapa hidrográfico del Archivo Técnico Lacustre que acompañará las ponencias del coloquio.',
+      relatedReferenceCode: 'AHEZ-PD-CAR-1922-007',
+      summary:
+        'Encuentro abierto al público universitario y comunidad investigadora dedicado al examen de las cartas batimétricas de 1922 y los registros portuarios de cabotaje entre Maracaibo, Encontrados y La Ceiba.',
+      pullQuote: {
+        text: 'El diálogo entre fuentes cartográficas y registros aduaneros revela la red económica que vertebró el occidente venezolano durante más de un siglo.',
+        attribution: 'Comité Organizador del Coloquio Regional AHEZ',
+      },
+      sections: [
+        {
+          blockType: 'section',
+          heading: 'Programa y participación',
+          paragraphs: [
+            'La jornada contará con tres ponencias magistrales y la exhibición comentada de cuatro láminas plegables restauradas recientemente en el laboratorio del AHEZ. Entrada libre hasta completar aforo.',
+          ],
+        },
+      ],
+      bodyParagraphs: [
+        'Encuentro abierto al público universitario dedicado al examen de las cartas batimétricas de 1922.',
+      ],
+      sources: [
+        {
+          id: 'src-prn-col-1',
+          sourceType: 'Fuente primaria',
+          citation:
+            'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo (1922). Mapoteca AHEZ.',
+          archiveCode: 'AHEZ-PD-CAR-1922-007',
+        },
+      ],
+      status: 'Publicado',
+      isFeatured: false,
+      updatedAt: '2026-12-06T15:00:00.000Z',
+    },
+    {
+      id: 'prn-expo-actas-diputacion-urdaneta',
+      slug: 'exposicion-documental-actas-provinciales-museo-urdaneta',
+      articleNumber: 'Exposición · Temporada II',
+      type: 'Exposición Documental',
+      edition: 'Muestra Temporal',
+      date: '02 de diciembre de 2026',
+      doiOrFolio: 'AHEZ-PRN-2026-016',
+      title:
+        'Inauguración de la muestra «Tintas de República: Actas Capitulares de Maracaibo 1831–1845»',
+      subtitle:
+        'Exhibición vitrinada de facsímiles, instrumentos de conservación preventiva y manuscritos originales en el Museo Histórico Rafael Urdaneta.',
+      author: {
+        name: 'Prensa Museo Rafael Urdaneta',
+        role: 'Divulgación Museográfica',
+        affiliation: 'Museo Histórico Rafael Urdaneta',
+      },
+      authorOrVenue: 'Museo Histórico Rafael Urdaneta · Galería Principal',
+      readingTimeOrSchedule: 'Lun a Vie · 8:30 a. m. – 3:00 p. m.',
+      tags: ['Exposición', 'Museo Urdaneta', 'Manuscritos', 'Siglo XIX', 'Patrimonio'],
+      featuredImage: '/src/assets/images/inst_museo_urdaneta_1796330264348.jpg',
+      featuredImageAlt:
+        'Sala museográfica del Museo Histórico Rafael Urdaneta en Maracaibo con vitrinas iluminadas',
+      featuredImageCaption:
+        'Vista de la sala expositiva con control microclimático en el Museo Histórico Rafael Urdaneta.',
+      relatedReferenceCode: 'AHEZ-AH-DPM-1835-003',
+      summary:
+        'La exposición presenta el proceso de estabilización de las actas provinciales tempranas del Zulia, acercando al público escolar e investigadores la materialidad del papel verjurado y las tintas ferrogálicas.',
+      sections: [
+        {
+          blockType: 'section',
+          heading: 'Visitas guiadas institucionales',
+          paragraphs: [
+            'Se ofrecen recorridos comentados para delegaciones académicas y cátedras de historia regional previa coordinación con la Sala de Lectura y Eventos.',
+          ],
+        },
+      ],
+      bodyParagraphs: [
+        'La exposición presenta el proceso de estabilización de las actas provinciales tempranas del Zulia.',
+      ],
+      sources: [],
+      status: 'Publicado',
+      isFeatured: false,
+      updatedAt: '2026-12-02T11:30:00.000Z',
+    },
+    {
+      id: 'prn-convocatoria-jornada-investigadores-2027',
+      slug: 'convocatoria-boletin-investigaciones-archivo-historico-2027',
+      articleNumber: 'Convocatoria · Ed. 2027',
+      type: 'Convocatoria',
+      edition: 'Prensa AHEZ · 2026',
+      date: '20 de noviembre de 2026',
+      doiOrFolio: 'AHEZ-PRN-2026-015',
+      title:
+        'Convocatoria abierta para envío de reseñas documentales y estudios hemerográficos primer trimestre 2027',
+      subtitle:
+        'El comité editorial recibe contribuciones basadas en fondos custodiados en el Acervo Histórico, Casa de la Capitulación y Museo Rafael Urdaneta.',
+      author: {
+        name: 'Sala de Lectura y Eventos',
+        role: 'Coordinación Académica y Prensa',
+        affiliation: 'Acervo Histórico del Estado Zulia',
+      },
+      authorOrVenue: 'Acervo Histórico del Estado Zulia · Casco Histórico',
+      readingTimeOrSchedule: 'Cierre de recepción: 30 de enero de 2027',
+      tags: ['Convocatoria', 'Investigadores', 'Publicaciones', 'Historia Regional'],
+      featuredImage: '/src/assets/images/inst_acervo_historico_1796330263798.jpg',
+      featuredImageAlt:
+        'Edificio sede del Acervo Histórico del Estado Zulia en el casco central de Maracaibo',
+      featuredImageCaption:
+        'Sede institucional del Acervo Histórico del Estado Zulia, Av. Obispo Lazo, Maracaibo.',
+      summary:
+        'Invitamos a historiadores, archiveros, cronistas y tesistas universitarios a postular artículos originales sustentados en expedientes manuscritos, prensa decimonónica o bibliografía zuliana de nuestra red.',
+      sections: [
+        {
+          blockType: 'section',
+          heading: 'Lineamientos editoriales',
+          paragraphs: [
+            'Las propuestas deben citar las signaturas topográficas correspondientes y ajustarse a una extensión entre 1.500 y 3.000 palabras. El personal de sala brindará orientación bibliográfica previa.',
+          ],
+        },
+      ],
+      bodyParagraphs: [
+        'Invitamos a historiadores y tesistas universitarios a postular artículos originales sustentados en nuestros fondos.',
+      ],
+      sources: [],
+      status: 'Publicado',
+      isFeatured: false,
+      updatedAt: '2026-11-20T14:00:00.000Z',
+    },
+  ];
+}
+
+export function createJournalistRole(): AdminRoleDefinition {
+  return {
+    id: 'role-periodistas',
+    name: 'Periodistas',
+    description:
+      'Redacción, edición por bloques, publicación y difusión por correo de noticias de prensa, comunicados y agenda de eventos del Acervo Histórico.',
+    isSystemDefault: true,
+    institutionScope: 'assigned',
+    permissions: {
+      dashboard: { view: true, createEdit: false, approveManage: false, exportDelete: false },
+      reservations: { view: false, createEdit: false, approveManage: false, exportDelete: false },
+      loans: { view: false, createEdit: false, approveManage: false, exportDelete: false },
+      inventory: { view: true, createEdit: false, approveManage: false, exportDelete: false },
+      reports: { view: true, createEdit: false, approveManage: false, exportDelete: true },
+      blog: { view: false, createEdit: false, approveManage: false, exportDelete: false },
+      press: { view: true, createEdit: true, approveManage: true, exportDelete: true },
+      users: { view: false, createEdit: false, approveManage: false, exportDelete: false },
+      config: { view: false, createEdit: false, approveManage: false, exportDelete: false },
+    },
+  };
+}
+
 export function createSeedRoles(): AdminRoleDefinition[] {
   return [
     createSuperAdminRole(),
@@ -727,6 +976,7 @@ export function createSeedRoles(): AdminRoleDefinition[] {
         inventory: { view: true, createEdit: true, approveManage: true, exportDelete: false },
         reports: { view: true, createEdit: true, approveManage: true, exportDelete: true },
         blog: { view: true, createEdit: true, approveManage: false, exportDelete: false },
+        press: { view: true, createEdit: false, approveManage: false, exportDelete: false },
         users: { view: true, createEdit: true, approveManage: false, exportDelete: false },
         config: { view: true, createEdit: false, approveManage: false, exportDelete: false },
       },
@@ -744,6 +994,7 @@ export function createSeedRoles(): AdminRoleDefinition[] {
         inventory: { view: true, createEdit: true, approveManage: false, exportDelete: false },
         reports: { view: true, createEdit: false, approveManage: false, exportDelete: true },
         blog: { view: true, createEdit: false, approveManage: false, exportDelete: false },
+        press: { view: true, createEdit: false, approveManage: false, exportDelete: false },
         users: { view: true, createEdit: true, approveManage: false, exportDelete: false },
         config: { view: false, createEdit: false, approveManage: false, exportDelete: false },
       },
@@ -761,10 +1012,12 @@ export function createSeedRoles(): AdminRoleDefinition[] {
         inventory: { view: true, createEdit: false, approveManage: false, exportDelete: false },
         reports: { view: true, createEdit: false, approveManage: false, exportDelete: true },
         blog: { view: true, createEdit: true, approveManage: true, exportDelete: true },
+        press: { view: false, createEdit: false, approveManage: false, exportDelete: false },
         users: { view: false, createEdit: false, approveManage: false, exportDelete: false },
         config: { view: false, createEdit: false, approveManage: false, exportDelete: false },
       },
     },
+    createJournalistRole(),
     {
       id: 'role-auditor',
       name: 'Consultor / Auditor',
@@ -778,6 +1031,7 @@ export function createSeedRoles(): AdminRoleDefinition[] {
         inventory: { view: true, createEdit: false, approveManage: false, exportDelete: true },
         reports: { view: true, createEdit: false, approveManage: false, exportDelete: true },
         blog: { view: true, createEdit: false, approveManage: false, exportDelete: false },
+        press: { view: true, createEdit: false, approveManage: false, exportDelete: false },
         users: { view: true, createEdit: false, approveManage: false, exportDelete: false },
         config: { view: true, createEdit: false, approveManage: false, exportDelete: false },
       },

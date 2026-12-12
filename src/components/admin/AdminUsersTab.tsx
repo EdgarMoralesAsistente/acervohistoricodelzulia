@@ -113,6 +113,11 @@ const MODULE_LABELS: Array<{
   },
   { key: 'blog', label: 'Blog' },
   {
+    key: 'press',
+    label: 'Prensa y Eventos',
+    hint: 'Redacción, noticias/eventos, suscriptores y email marketing de prensa',
+  },
+  {
     key: 'config',
     label: 'Configuración General (Datos, Agenda y Google Sheets)',
     hint: 'Módulo contenedor · Ver: acceder a Datos Institucionales, Agenda y Sheets · Crear/Editar: parámetros, catálogos, horarios y webhook · Aprobar/Gestionar: sincronizar todo y recuperar desde Sheets',

@@ -13,6 +13,7 @@ import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { HistoricalBulletinSection } from './components/HistoricalBulletinSection';
 import { InstitutionalMetrics } from './components/InstitutionalMetrics';
+import { PressEventsSection } from './components/PressEventsSection';
 import { ReservationModal } from './components/ReservationModal';
 import {
   ARCHIVAL_DOCUMENTS,
@@ -21,6 +22,7 @@ import {
   DEFAULT_INSTITUTIONS,
   FEATURED_PIECE,
   INSTITUTION_INFO,
+  PRESS_ENTRIES,
 } from './data/collections';
 import type {
   ArchivalDocument,
@@ -69,15 +71,20 @@ export default function App() {
   const [selectedFundId, setSelectedFundId] = useState<FundId | null>(null);
   const [inspectableRecord, setInspectableRecord] = useState<InspectableRecord | null>(null);
   const [selectedBulletin, setSelectedBulletin] = useState<BulletinEntry | null>(null);
+  const [selectedBulletinVariant, setSelectedBulletinVariant] = useState<'blog' | 'press'>('blog');
   const [selectedBlogTag, setSelectedBlogTag] = useState<string | null>(null);
+  const [selectedPressTag, setSelectedPressTag] = useState<string | null>(null);
   const [publishedBlogPosts, setPublishedBlogPosts] =
     useState<BulletinEntry[]>(BULLETIN_ENTRIES);
+  const [publishedPressPosts, setPublishedPressPosts] =
+    useState<BulletinEntry[]>(PRESS_ENTRIES);
   const [catalogDocuments, setCatalogDocuments] =
     useState<ArchivalDocument[]>(ARCHIVAL_DOCUMENTS);
   const [configuredCollections, setConfiguredCollections] = useState<string[]>([]);
   const [configuredInstitutions, setConfiguredInstitutions] =
     useState<string[]>(DEFAULT_INSTITUTIONS);
   const [configuredBlogThematicLines, setConfiguredBlogThematicLines] = useState<string[]>([]);
+  const [configuredPressCategories, setConfiguredPressCategories] = useState<string[]>([]);
   const [configuredArchiveNetwork, setConfiguredArchiveNetwork] = useState<
     ArchiveNetworkMember[]
   >(DEFAULT_ARCHIVE_NETWORK);
@@ -251,15 +258,20 @@ export default function App() {
       if (contentRes.ok) {
         const contentData = (await contentRes.json()) as {
           blogPosts?: BulletinEntry[];
+          pressPosts?: BulletinEntry[];
           catalogDocuments?: ArchivalDocument[];
           inventoryCollections?: string[];
           inventoryInstitutions?: string[];
           blogThematicLines?: string[];
+          pressCategories?: string[];
           archiveNetwork?: ArchiveNetworkMember[];
           institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
         };
         if (Array.isArray(contentData.blogPosts)) {
           setPublishedBlogPosts(contentData.blogPosts);
+        }
+        if (Array.isArray(contentData.pressPosts)) {
+          setPublishedPressPosts(contentData.pressPosts);
         }
         if (Array.isArray(contentData.catalogDocuments)) {
           setCatalogDocuments(contentData.catalogDocuments);
@@ -278,6 +290,12 @@ export default function App() {
           contentData.blogThematicLines.length > 0
         ) {
           setConfiguredBlogThematicLines(contentData.blogThematicLines);
+        }
+        if (
+          Array.isArray(contentData.pressCategories) &&
+          contentData.pressCategories.length > 0
+        ) {
+          setConfiguredPressCategories(contentData.pressCategories);
         }
         if (
           Array.isArray(contentData.archiveNetwork) &&
@@ -685,7 +703,21 @@ export default function App() {
               thematicLines={configuredBlogThematicLines}
               selectedTag={selectedBlogTag}
               onSelectTag={setSelectedBlogTag}
-              onSelectEntry={(entry) => setSelectedBulletin(entry)}
+              onSelectEntry={(entry) => {
+                setSelectedBulletinVariant('blog');
+                setSelectedBulletin(entry);
+              }}
+            />
+
+            <PressEventsSection
+              entries={publishedPressPosts}
+              pressCategories={configuredPressCategories}
+              selectedTag={selectedPressTag}
+              onSelectTag={setSelectedPressTag}
+              onSelectEntry={(entry) => {
+                setSelectedBulletinVariant('press');
+                setSelectedBulletin(entry);
+              }}
             />
 
             <ConsultationSection
@@ -759,15 +791,22 @@ export default function App() {
       <BulletinModal
         entry={selectedBulletin}
         institution={institutionInfo}
+        variant={selectedBulletinVariant}
         basketWarning={basketWarning}
         onClose={() => {
           setSelectedBulletin(null);
           setBasketWarning('');
         }}
         onSelectTag={(tag) => {
-          setSelectedBlogTag(tag);
+          if (selectedBulletinVariant === 'press') {
+            setSelectedPressTag(tag);
+          } else {
+            setSelectedBlogTag(tag);
+          }
           setSelectedBulletin(null);
-          document.getElementById('blog')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document
+            .getElementById(selectedBulletinVariant === 'press' ? 'prensa' : 'blog')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }}
         onRequestConsultation={handleRequestConsultationFromBulletin}
       />

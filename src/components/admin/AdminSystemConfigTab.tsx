@@ -130,8 +130,10 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Prestamos',
   'Usuarios',
   'Blog',
+  'Prensa',
   'Suscriptores',
   'Campanas',
+  'Campanas_Prensa',
   'Personal',
   'Roles',
   'Configuracion'
@@ -524,6 +526,19 @@ const DEFAULT_BLOG_AUTHORS = [
   'Ing. Teresa Mavárez Villasmil',
   'Dr. Carlos Eduardo Parra',
   'Equipo Editorial AHEZ',
+];
+const DEFAULT_PRESS_CATEGORIES = [
+  'Nota de Prensa',
+  'Coloquio y Jornada',
+  'Exposición Documental',
+  'Comunicado Oficial',
+  'Convocatoria',
+];
+const DEFAULT_PRESS_AUTHORS = [
+  'Coordinación de Prensa AHEZ',
+  'Equipo de Divulgación Cultural',
+  'Dirección General AHEZ',
+  'Red de Archivos del Zulia',
 ];
 
 interface InstitutionsSiglasPanelProps {
@@ -2109,6 +2124,60 @@ export function AdminSystemConfigTab({
             </div>
           </div>
 
+          {/* Configurable Press Dropdowns */}
+          <div id="cfg-press-catalogs" className="pt-5 border-t border-[#E2E8F0] space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                Catálogos Desplegables de Prensa y Eventos
+              </h3>
+              <p className="mt-1 text-xs text-[#4A5568]">
+                Administre las opciones disponibles en «Categoría de Prensa / Evento» y «Vocería / Redacción» al publicar notas desde el módulo Prensa y Eventos.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <CatalogOptionsPanel
+                title="Opciones del campo «Categoría de Prensa / Evento»"
+                description="Tipos de notas de prensa, comunicados y eventos públicos disponibles en la sección Prensa."
+                inputId="cfg-new-press-category"
+                placeholder="Ej. Rueda de Prensa, Jornada Archivística..."
+                readOnly={!canCreateEditSystem}
+                options={
+                  systemConfig.pressCategories &&
+                  systemConfig.pressCategories.length > 0
+                    ? systemConfig.pressCategories
+                    : DEFAULT_PRESS_CATEGORIES
+                }
+                onUpdateOptions={(nextCats) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, pressCategories: nextCats },
+                    true
+                  )
+                }
+              />
+
+              <CatalogOptionsPanel
+                title="Opciones del campo «Vocería / Redacción»"
+                description="Periodistas, voceros y coordinaciones disponibles en el módulo Prensa y Eventos."
+                inputId="cfg-new-press-author"
+                placeholder="Ej. Lic. Adriana Parra (Prensa AHEZ)..."
+                readOnly={!canCreateEditSystem}
+                options={
+                  systemConfig.pressAuthors &&
+                  systemConfig.pressAuthors.length > 0
+                    ? systemConfig.pressAuthors
+                    : DEFAULT_PRESS_AUTHORS
+                }
+                onUpdateOptions={(nextPressAuthors) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, pressAuthors: nextPressAuthors },
+                    true
+                  )
+                }
+              />
+            </div>
+          </div>
+
           {/* Configurable Red de Archivos (Logos + Institutional Information) */}
           <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -2639,7 +2708,7 @@ export function AdminSystemConfigTab({
                 Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 10 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Suscriptores, Campañas, Personal, Roles y Configuración, además de habilitar el envío de correos del Blog.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 12 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles y Configuración, además de habilitar el envío de correos del Blog y Prensa y Eventos.
               </p>
             </div>
 
@@ -2715,7 +2784,7 @@ export function AdminSystemConfigTab({
                     >
                       {syncingSheets
                         ? 'Sincronizando todas las hojas...'
-                        : 'Enviar todo a Sheets (10 hojas)'}
+                        : 'Enviar todo a Sheets (12 hojas)'}
                     </button>
                     {onPullAllSheets && (
                       <button

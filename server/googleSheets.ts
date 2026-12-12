@@ -12,6 +12,8 @@ import {
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
+  DEFAULT_PRESS_AUTHORS,
+  DEFAULT_PRESS_CATEGORIES,
 } from './seedData.ts';
 import type {
   ArchiveNetworkMember,
@@ -43,8 +45,10 @@ export type GoogleSheetTableName =
   | 'Prestamos'
   | 'Usuarios'
   | 'Blog'
+  | 'Prensa'
   | 'Suscriptores'
   | 'Campanas'
+  | 'Campanas_Prensa'
   | 'Personal'
   | 'Roles'
   | 'Configuracion';
@@ -521,6 +525,73 @@ export function buildBlogSheet(
   };
 }
 
+export const PRESS_HEADERS: string[] = [
+  'ID_Noticia',
+  'Slug',
+  'Numero_Noticia',
+  'Titulo',
+  'Subtitulo',
+  'Categoria',
+  'Edicion',
+  'Fecha',
+  'DOI_Folio',
+  'Autor',
+  'Autor_Rol',
+  'Autor_Institucion',
+  'Horario_Lectura',
+  'Etiquetas',
+  'Imagen_URL',
+  'Imagen_Alt',
+  'Imagen_Pie',
+  'Signatura_Relacionada',
+  'Resumen',
+  'Secciones_JSON',
+  'Fuentes_JSON',
+  'Estado',
+  'Destacado',
+  'Actualizado_En',
+];
+
+export function buildPressSheet(
+  posts: BlogArticleRecord[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    sheetName: 'Prensa',
+    keyField: 'ID_Noticia',
+    headers: PRESS_HEADERS,
+    rows: posts.map((post) => ({
+      ID_Noticia: sanitizeSheetCell(post.id),
+      Slug: sanitizeSheetCell(post.slug),
+      Numero_Noticia: sanitizeSheetCell(post.articleNumber),
+      Titulo: sanitizeSheetCell(post.title),
+      Subtitulo: sanitizeSheetCell(post.subtitle),
+      Categoria: sanitizeSheetCell(post.type),
+      Edicion: sanitizeSheetCell(post.edition),
+      Fecha: sanitizeSheetCell(post.date),
+      DOI_Folio: sanitizeSheetCell(post.doiOrFolio),
+      Autor: sanitizeSheetCell(post.author?.name || post.authorOrVenue),
+      Autor_Rol: sanitizeSheetCell(post.author?.role || ''),
+      Autor_Institucion: sanitizeSheetCell(post.author?.affiliation || ''),
+      Horario_Lectura: sanitizeSheetCell(post.readingTimeOrSchedule || ''),
+      Etiquetas: sanitizeSheetCell(
+        Array.isArray(post.tags) ? post.tags.join(' | ') : ''
+      ),
+      Imagen_URL: sanitizeSheetCell(post.featuredImage || ''),
+      Imagen_Alt: sanitizeSheetCell(post.featuredImageAlt || ''),
+      Imagen_Pie: sanitizeSheetCell(post.featuredImageCaption || ''),
+      Signatura_Relacionada: sanitizeSheetCell(post.relatedReferenceCode || ''),
+      Resumen: sanitizeSheetCell(post.summary || ''),
+      Secciones_JSON: sanitizeSheetCell(JSON.stringify(post.sections || [])),
+      Fuentes_JSON: sanitizeSheetCell(JSON.stringify(post.sources || [])),
+      Estado: sanitizeSheetCell(post.status),
+      Destacado: post.isFeatured ? 'Sí' : 'No',
+      Actualizado_En: sanitizeSheetCell(post.updatedAt),
+    })),
+    replaceAll,
+  };
+}
+
 export const STAFF_HEADERS: string[] = [
   'ID_Personal',
   'Codigo_Personal',
@@ -718,6 +789,20 @@ export function buildConfigSheet(
       ).join(' | '),
     ],
     [
+      'Categorias_Prensa',
+      (systemConfig.pressCategories && systemConfig.pressCategories.length > 0
+        ? systemConfig.pressCategories
+        : DEFAULT_PRESS_CATEGORIES
+      ).join(' | '),
+    ],
+    [
+      'Autores_Prensa',
+      (systemConfig.pressAuthors && systemConfig.pressAuthors.length > 0
+        ? systemConfig.pressAuthors
+        : DEFAULT_PRESS_AUTHORS
+      ).join(' | '),
+    ],
+    [
       'Red_Archivos_JSON',
       JSON.stringify(
         systemConfig.archiveNetwork && systemConfig.archiveNetwork.length > 0
@@ -838,6 +923,18 @@ export function buildCampaignsSheet(
   };
 }
 
+export const PRESS_CAMPAIGNS_HEADERS: string[] = [...CAMPAIGNS_HEADERS];
+
+export function buildPressCampaignsSheet(
+  campaigns: NewsletterCampaignRecord[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    ...buildCampaignsSheet(campaigns, replaceAll),
+    sheetName: 'Campanas_Prensa',
+  };
+}
+
 export function buildAllBackendSheets(
   store: ArchiveStoreState
 ): GoogleSheetSyncPayload[] {
@@ -847,8 +944,10 @@ export function buildAllBackendSheets(
     buildLoansSheet(store.loans, true),
     buildUsersSheet(store.registeredUsers, true),
     buildBlogSheet(store.blogPosts, true),
+    buildPressSheet(store.pressPosts, true),
     buildSubscribersSheet(store.newsletterSubscribers, true),
     buildCampaignsSheet(store.newsletterCampaigns, true),
+    buildPressCampaignsSheet(store.pressCampaigns, true),
     buildStaffSheet(store.staffAccounts, store.roles, true),
     buildRolesSheet(store.roles, true),
     buildConfigSheet(store.systemConfig, store.availability),
@@ -1772,7 +1871,7 @@ export function parseBlogSheetRows(
 
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i] ?? {};
-    const id = getRowCell(row, 'ID_Articulo');
+    const id = getRowCell(row, 'ID_Articulo', 'ID_Noticia');
     const title = getRowCell(row, 'Titulo', 'Título');
     if (!id || !title || seenIds.has(id)) continue;
     seenIds.add(id);
@@ -1823,7 +1922,7 @@ export function parseBlogSheetRows(
           .filter(Boolean)
       : existing?.tags || [type];
     const statusRaw = getRowCell(row, 'Estado');
-    const status = (statusRaw === 'Borrador' || statusRaw === 'Publicado' || statusRaw === 'Archivado'
+    const status = (statusRaw === 'Borrador' || statusRaw === 'Publicado' || statusRaw === 'En revisión'
       ? statusRaw
       : existing?.status || 'Publicado') as BlogArticleRecord['status'];
     const featuredRaw = getRowCell(row, 'Destacado').toLowerCase();
@@ -1840,7 +1939,9 @@ export function parseBlogSheetRows(
           .replace(/[\u0300-\u036f]/g, '')
           .replace(/[^a-z0-9]+/g, '-'),
       articleNumber:
-        getRowCell(row, 'Numero_Articulo') || existing?.articleNumber || 'Artículo',
+        getRowCell(row, 'Numero_Articulo', 'Numero_Noticia') ||
+        existing?.articleNumber ||
+        'Artículo',
       type,
       edition: getRowCell(row, 'Edicion') || existing?.edition || 'Vol. VII',
       date: getRowCell(row, 'Fecha') || existing?.date || '',
@@ -1854,7 +1955,7 @@ export function parseBlogSheetRows(
       },
       authorOrVenue: `${authorName} · ${authorRole}`,
       readingTimeOrSchedule:
-        getRowCell(row, 'Tiempo_Lectura') ||
+        getRowCell(row, 'Tiempo_Lectura', 'Horario_Lectura') ||
         existing?.readingTimeOrSchedule ||
         '5 min de lectura',
       tags,
@@ -1883,6 +1984,16 @@ export function parseBlogSheetRows(
   }
 
   return posts.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+export function parsePressSheetRows(
+  rows: Array<Record<string, string>>,
+  existingPosts: BlogArticleRecord[]
+): BlogArticleRecord[] {
+  return parseBlogSheetRows(rows, existingPosts).map((item) => ({
+    ...item,
+    type: item.type || DEFAULT_PRESS_CATEGORIES[0],
+  }));
 }
 
 export function parseSystemConfigFromConfigRows(
@@ -2040,6 +2151,40 @@ export function parseSystemConfigFromConfigRows(
         : current.blogAuthors && current.blogAuthors.length > 0
           ? current.blogAuthors
           : [...DEFAULT_BLOG_AUTHORS];
+    })(),
+    pressCategories: (() => {
+      const raw = byKey.get('Categorias_Prensa');
+      if (!raw) {
+        return current.pressCategories && current.pressCategories.length > 0
+          ? current.pressCategories
+          : [...DEFAULT_PRESS_CATEGORIES];
+      }
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.pressCategories && current.pressCategories.length > 0
+          ? current.pressCategories
+          : [...DEFAULT_PRESS_CATEGORIES];
+    })(),
+    pressAuthors: (() => {
+      const raw = byKey.get('Autores_Prensa');
+      if (!raw) {
+        return current.pressAuthors && current.pressAuthors.length > 0
+          ? current.pressAuthors
+          : [...DEFAULT_PRESS_AUTHORS];
+      }
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0
+        ? list
+        : current.pressAuthors && current.pressAuthors.length > 0
+          ? current.pressAuthors
+          : [...DEFAULT_PRESS_AUTHORS];
     })(),
     archiveNetwork: (() => {
       const rawJson = byKey.get('Red_Archivos_JSON');
@@ -2545,5 +2690,12 @@ export function parseCampaignsSheetRows(
 
   return result.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 }
+
+export function parsePressCampaignsSheetRows(
+  rows: Array<Record<string, string>>
+): NewsletterCampaignRecord[] {
+  return parseCampaignsSheetRows(rows);
+}
+
 
 
