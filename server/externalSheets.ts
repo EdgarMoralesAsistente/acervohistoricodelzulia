@@ -396,19 +396,7 @@ function mapRawRowToExternalRecord(
       imageUrl,
     };
 
-    const searchText = normalizeExternalSearchText(
-      [
-        fechaYear,
-        dia,
-        mes,
-        gazetteRomanYear,
-        gazetteNumber,
-        gazetteType,
-        decreeNumber,
-        ente,
-        sumario,
-      ].join(' ')
-    );
+    const searchText = normalizeExternalSearchText(sumario);
 
     return {
       record,
@@ -484,21 +472,7 @@ function mapRawRowToExternalRecord(
       imageUrl,
     };
 
-    const searchText = normalizeExternalSearchText(
-      [
-        personName,
-        cedula,
-        expediente,
-        gazetteNumber,
-        gazetteType,
-        gazetteYear,
-        gazetteDate,
-        page,
-        column,
-        line,
-        transcriptor,
-      ].join(' ')
-    );
+    const searchText = normalizeExternalSearchText(personName);
 
     return {
       record,
@@ -584,7 +558,13 @@ function mapRawRowToExternalRecord(
   };
 
   const searchText = normalizeExternalSearchText(
-    fields.map((f) => `${f.key} ${f.value}`).join(' ')
+    fields
+      .filter((f) => {
+        const hk = normalizeHeaderKey(f.key);
+        return hk !== 'transcriptor' && hk !== 'analista';
+      })
+      .map((f) => `${f.key} ${f.value}`)
+      .join(' ')
   );
 
   return {
@@ -696,9 +676,11 @@ async function tryAppsScriptDirectSearch(
   | {
       supported: true;
       ok: true;
+      fieldScopedSearch: boolean;
       totalMatched: number;
       totalSourceRows?: number;
       records: ExternalGazetteRecord[];
+      warning?: string;
     }
   | {
       supported: false;
@@ -707,6 +689,7 @@ async function tryAppsScriptDirectSearch(
 > {
   const url = new URL(source.sourceUrl);
   url.searchParams.set('action', 'search');
+  url.searchParams.set('schemaType', source.schemaType);
   if (source.sheetName.trim()) {
     url.searchParams.set('sheetName', source.sheetName.trim());
   }
@@ -732,7 +715,14 @@ async function tryAppsScriptDirectSearch(
     return { supported: false };
   }
 
-  const records: ExternalGazetteRecord[] = [];
+  const fieldScopedSearch = json.fieldScopedSearch === true;
+  const queryTokens = normalizeExternalSearchText(params.query)
+    .split(/\s+/)
+    .filter(Boolean);
+  const gazetteTypeNorm = normalizeExternalSearchText(params.gazetteType);
+  const yearNorm = normalizeExternalSearchText(params.year);
+
+  const indexedItems: IndexedExternalRecord[] = [];
   for (let i = 0; i < json.rows.length; i += 1) {
     const rawItem = json.rows[i];
     if (!rawItem || typeof rawItem !== 'object') continue;
@@ -747,13 +737,31 @@ async function tryAppsScriptDirectSearch(
       rowObj[k] = String(v ?? '');
     }
     const mapped = mapRawRowToExternalRecord(source, rowObj, rowNumber);
-    if (mapped) records.push(mapped.record);
+    if (mapped) indexedItems.push(mapped);
   }
 
-  const totalMatched =
+  let records = indexedItems.map((m) => m.record);
+  let totalMatched =
     typeof json.totalMatched === 'number' && Number.isFinite(json.totalMatched)
       ? json.totalMatched
       : records.length;
+  let warning: string | undefined;
+
+  if (!fieldScopedSearch && queryTokens.length > 0) {
+    const filtered = filterIndexedRecords(
+      indexedItems,
+      queryTokens,
+      gazetteTypeNorm,
+      yearNorm
+    );
+    records = filtered.map((m) => m.record);
+    if (records.length < indexedItems.length) {
+      totalMatched = records.length;
+    }
+    warning =
+      'Su Web App de Apps Script aún tiene la versión anterior (busca en todas las columnas). Copie el código actualizado en Configuración General → Google Sheets y créelo como «Nueva versión» en Apps Script.';
+  }
+
   const totalSourceRows =
     typeof json.totalRows === 'number' && Number.isFinite(json.totalRows)
       ? json.totalRows
@@ -762,9 +770,11 @@ async function tryAppsScriptDirectSearch(
   return {
     supported: true,
     ok: true,
+    fieldScopedSearch,
     totalMatched,
     totalSourceRows,
     records,
+    ...(warning ? { warning } : {}),
   };
 }
 
@@ -1059,6 +1069,7 @@ export async function searchExternalGazettes(params: {
               schemaType: singleSource.schemaType,
               matchedCount: direct.totalMatched,
               totalSourceRows: direct.totalSourceRows,
+              ...(direct.warning ? { error: direct.warning } : {}),
             },
           ],
           configuredSourcesCount: 1,
@@ -1085,7 +1096,7 @@ export async function searchExternalGazettes(params: {
             totalSourceRows: direct.totalSourceRows,
             totalMatched: direct.totalMatched,
             records: direct.records,
-            error: undefined as string | undefined,
+            error: direct.warning as string | undefined,
           };
         }
       }

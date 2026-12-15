@@ -289,7 +289,15 @@ export function AdminExternalGazettesTab({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar por nombre de persona, cédula, N° de gaceta, decreto, ente o sumario..."
+                  placeholder={
+                    configuredSources.find((s) => s.id === selectedSourceId)?.schemaType ===
+                    'naturalizations'
+                      ? 'Buscar en el campo Nombre de la Persona...'
+                      : configuredSources.find((s) => s.id === selectedSourceId)?.schemaType ===
+                          'decrees'
+                        ? 'Buscar en el campo Sumario del decreto...'
+                        : 'Buscar en Nombre de la Persona (Nacionalización) o Sumario (Decretos)...'
+                  }
                   className="w-full pl-9 pr-9 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
                 />
                 {searchQuery && (

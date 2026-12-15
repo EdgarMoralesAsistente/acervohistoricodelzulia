@@ -180,10 +180,10 @@ export function CatalogSearchSubpage({
 
   const searchPlaceholder =
     selectedExternalSource?.schemaType === 'naturalizations'
-      ? 'Busque por nombre completo de la persona, cédula, N° de gaceta, año o expediente...'
+      ? 'Busque por Nombre de la Persona en Gacetas Oficiales de Nacionalización...'
       : selectedExternalSource?.schemaType === 'decrees'
-        ? 'Busque por N° de decreto, N° de gaceta, ente emisor, palabra clave del sumario o año...'
-        : 'Escriba título, autor, persona naturalizada, N° de gaceta, decreto, cédula o signatura...';
+        ? 'Busque palabras clave dentro del Sumario de los Decretos Nacionales...'
+        : 'Escriba título, autor o signatura (Inventario), o Nombre de la Persona / Sumario (Gacetas Oficiales)...';
 
   return (
     <section
@@ -266,7 +266,7 @@ export function CatalogSearchSubpage({
               htmlFor="buscador-documental-subpagina"
               className="block text-xs font-semibold uppercase tracking-[0.12em] text-[#4A5568]"
             >
-              Búsqueda unificada por palabras clave, persona, decreto, gaceta o signatura
+              Búsqueda en catálogo e índice de Gacetas (Nombre de la persona / Sumario)
             </label>
             {hasActiveFilter && (
               <button
@@ -854,7 +854,9 @@ export function CatalogSearchSubpage({
                         No se encontraron registros en Gacetas Oficiales con esos criterios
                       </p>
                       <p className="mt-1.5 text-xs text-[#4A5568] max-w-lg mx-auto">
-                        Puede buscar por nombre de persona, cédula, N° de gaceta, N° de decreto, ente emisor o año.
+                        En Gacetas Oficiales la búsqueda consulta únicamente el campo{' '}
+                        <strong>Nombre de la Persona</strong> (Nacionalización) y el campo{' '}
+                        <strong>Sumario</strong> (Decretos), y puede combinarla con Tipo de edición o Año.
                       </p>
                     </div>
                   ) : (

@@ -560,33 +560,92 @@ function doGet(e) {
 
   if (action === 'search') {
     var qTokens = normExtText_(p.q || '').split(/\\s+/).filter(Boolean);
+    var schemaType = String(p.schemaType || '').trim();
     var typeNorm = normExtText_(p.gazetteType || '');
     var yearNorm = normExtText_(p.year || '');
     var limit = Math.max(1, Math.min(50, Number(p.limit || 25)));
     var offset = Math.max(0, Number(p.offset || 0));
 
+    var headerNorms = headers.map(function(h) {
+      return normExtText_(h).replace(/[^a-z0-9]/g, '');
+    });
+    var findCol_ = function(aliases) {
+      for (var a = 0; a < aliases.length; a++) {
+        var idx = headerNorms.indexOf(aliases[a]);
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+
+    var sumarioCol = findCol_(['sumario', 'resumen', 'descripcion']);
+    var personCol = findCol_(['nombredelapersona', 'nombrepersona', 'nombre', 'persona', 'ciudadano']);
+    var typeCol = findCol_(['ordinariaextraordinaria', 'tipodegacetaoficial', 'tipo']);
+    var fechaCol = findCol_(['fecha', 'anofecha', 'anodegacetaoficial', 'anodelagacetaoficial', 'fechadelagacetaoficial', 'anogaceta']);
+    var transcriptorCol = findCol_(['transcriptor', 'analista']);
+
+    var targetTextCol = -1;
+    if (schemaType === 'decrees' || (schemaType === '' && sumarioCol !== -1 && personCol === -1)) {
+      targetTextCol = sumarioCol;
+    } else if (schemaType === 'naturalizations' || (schemaType === '' && personCol !== -1)) {
+      targetTextCol = personCol;
+    }
+
+    if ((schemaType === 'naturalizations' || schemaType === 'decrees') && targetTextCol === -1) {
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: false,
+          error: schemaType === 'naturalizations'
+            ? 'No se encontró la columna "Nombre de la Persona" en la pestaña seleccionada.'
+            : 'No se encontró la columna "SUMARIO" en la pestaña seleccionada.'
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     var matched = [];
     for (var r = 0; r < values.length; r++) {
       var rowArr = values[r];
-      var joined = '';
+      var rowHasContent = false;
       for (var c = 0; c < rowArr.length; c++) {
-        if (rowArr[c]) joined += ' ' + rowArr[c];
-      }
-      var hay = normExtText_(joined);
-      if (!hay) continue;
-      if (typeNorm && hay.indexOf(typeNorm) === -1) continue;
-      if (yearNorm && hay.indexOf(yearNorm) === -1) continue;
-      var okTokens = true;
-      for (var t = 0; t < qTokens.length; t++) {
-        if (hay.indexOf(qTokens[t]) === -1) {
-          okTokens = false;
+        if (String(rowArr[c] || '').trim()) {
+          rowHasContent = true;
           break;
         }
       }
-      if (okTokens) {
-        matched.push({ idx: r, arr: rowArr });
+      if (!rowHasContent) continue;
+
+      if (typeNorm) {
+        var typeHay = typeCol !== -1 ? normExtText_(rowArr[typeCol]) : normExtText_(rowArr.join(' '));
+        if (typeHay.indexOf(typeNorm) === -1) continue;
       }
+      if (yearNorm) {
+        var yearHay = fechaCol !== -1 ? normExtText_(rowArr[fechaCol]) : normExtText_(rowArr.join(' '));
+        if (yearHay.indexOf(yearNorm) === -1) continue;
+      }
+
+      if (qTokens.length > 0) {
+        var textHay = '';
+        if (targetTextCol !== -1) {
+          textHay = normExtText_(rowArr[targetTextCol]);
+        } else {
+          var genericParts = [];
+          for (var gc = 0; gc < rowArr.length; gc++) {
+            if (gc === transcriptorCol) continue;
+            if (rowArr[gc]) genericParts.push(rowArr[gc]);
+          }
+          textHay = normExtText_(genericParts.join(' '));
+        }
+        var okTokens = true;
+        for (var t = 0; t < qTokens.length; t++) {
+          if (textHay.indexOf(qTokens[t]) === -1) {
+            okTokens = false;
+            break;
+          }
+        }
+        if (!okTokens) continue;
+      }
+
+      matched.push({ idx: r, arr: rowArr });
     }
 
     var pageItems = matched.slice(offset, offset + limit).map(function(m) {
@@ -601,6 +660,7 @@ function doGet(e) {
       .createTextOutput(JSON.stringify({
         ok: true,
         searchSupported: true,
+        fieldScopedSearch: true,
         sheetName: sheet.getName(),
         totalRows: values.length,
         totalMatched: matched.length,
@@ -3861,7 +3921,7 @@ export function AdminSystemConfigTab({
                 <div className="mt-3 p-4 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-[#4A5568] max-w-3xl">
-                      Si prefiere no compartir la hoja públicamente como <em>Lector</em> o si supera las 50.000 filas (como Nacionalización), pegue este script en <strong>Extensiones → Apps Script</strong> dentro de ese Google Sheet, impleméntelo como <strong>Aplicación web (Cualquier persona)</strong> y pegue su URL <code>/exec</code> arriba.
+                      Si prefiere no compartir la hoja públicamente como <em>Lector</em> o si supera las 50.000 filas (como Nacionalización), pegue este script en <strong>Extensiones → Apps Script</strong> dentro de ese Google Sheet, impleméntelo como <strong>Aplicación web (Cualquier persona)</strong> y pegue su URL <code>/exec</code> arriba. Si ya tenía una versión anterior implementada, al pegar el nuevo código haga clic en <strong>Implementar → Gestionar implementaciones → Editar (lápiz) → Versión: Nueva versión → Implementar</strong>.
                     </p>
                     <button
                       type="button"
