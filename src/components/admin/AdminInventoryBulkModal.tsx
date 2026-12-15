@@ -7,7 +7,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { InventoryRecord } from '../../types/archive';
+import type {
+  InventoryAccessibilityOption,
+  InventoryRecord,
+} from '../../types/archive';
 import {
   downloadGoogleSheetsTemplateXlsx,
   parseGoogleSheetsImportText,
@@ -33,6 +36,8 @@ interface AdminInventoryBulkModalProps {
   institutionSiglas?: Record<string, string>;
   configuredClasses?: string[];
   configuredCollections?: string[];
+  configuredConservationStates?: string[];
+  configuredAccessibilityOptions?: InventoryAccessibilityOption[];
   onClose: () => void;
   onBulkImport: (
     items: InventoryImportRowPayload[],
@@ -50,6 +55,8 @@ export function AdminInventoryBulkModal({
   institutionSiglas,
   configuredClasses = [],
   configuredCollections = [],
+  configuredConservationStates = [],
+  configuredAccessibilityOptions = [],
   onClose,
   onBulkImport,
 }: AdminInventoryBulkModalProps) {
@@ -79,12 +86,18 @@ export function AdminInventoryBulkModal({
       configuredInstitutions,
       configuredClasses,
       configuredCollections,
+      configuredConservationStates,
+      configuredAccessibilityNames: configuredAccessibilityOptions.map(
+        (opt) => opt.name
+      ),
       lockToDefaultInstitution: isInstitutionLocked,
     }),
     [
       configuredInstitutions,
       configuredClasses,
       configuredCollections,
+      configuredConservationStates,
+      configuredAccessibilityOptions,
       isInstitutionLocked,
     ]
   );
@@ -157,6 +170,8 @@ export function AdminInventoryBulkModal({
         institutionSiglas,
         classes: configuredClasses,
         collections: configuredCollections,
+        conservationStates: configuredConservationStates,
+        accessibilityOptions: configuredAccessibilityOptions,
         hasGlobalInstitutionAccess: !isInstitutionLocked,
       });
     } finally {
@@ -243,7 +258,7 @@ export function AdminInventoryBulkModal({
               Paso 1 · Plantilla multi-institución (.XLSX)
             </p>
             <p className="text-xs text-[#4A5568] leading-relaxed">
-              Descargue el libro <strong>.xlsx</strong> con las 24 columnas del inventario (incluyendo <strong>Institución</strong>), la guía de llenado y la hoja <strong>Catalogo_Configuracion</strong> con las instituciones, clases y colecciones activas.
+              Descargue el libro <strong>.xlsx</strong> con las 27 columnas del inventario (incluyendo <strong>Institución</strong>, <strong>Tipo de Registro</strong>, <strong>Sub-Fondo</strong>, <strong>Colección de Libros</strong>, <strong>Estado de conservación</strong> y <strong>Accesibilidad y Consulta</strong>), la guía de llenado y la hoja <strong>Catalogo_Configuracion</strong>.
             </p>
             <button
               type="button"
@@ -319,7 +334,7 @@ export function AdminInventoryBulkModal({
               setFileName('');
               setImportResult(null);
             }}
-            placeholder="ID o Registro	Fecha de registro	Analista	Clase	Institución	Título ..."
+            placeholder="ID o Registro	Fecha de registro	Analista	Tipo de Registro	Institución	Sub-Fondo	Título ..."
             className="w-full px-3 py-2 text-xs font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
           />
           {isInstitutionLocked ? (
@@ -408,7 +423,7 @@ export function AdminInventoryBulkModal({
                     <th className="py-2 px-3">Fila</th>
                     <th className="py-2 px-3">ID / Signatura</th>
                     <th className="py-2 px-3">Título</th>
-                    <th className="py-2 px-3">Institución / Clase / Colección</th>
+                    <th className="py-2 px-3">Institución / Tipo / Sub-Fondo</th>
                     <th className="py-2 px-3">Estado</th>
                   </tr>
                 </thead>
@@ -438,7 +453,9 @@ export function AdminInventoryBulkModal({
                             {row.payload.institution || activeDefaultInstitution}
                           </span>
                           <span>
-                            {row.payload.recordClass} · {row.payload.collection}
+                            {row.payload.recordClass}
+                            {row.payload.subFondo ? ` · ${row.payload.subFondo}` : ''}
+                            {row.payload.collection ? ` · ${row.payload.collection}` : ''}
                           </span>
                         </td>
                         <td className="py-2 px-3 whitespace-nowrap">

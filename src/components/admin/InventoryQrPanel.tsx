@@ -125,7 +125,7 @@ export function InventoryQrCard({
         ctx.font = '13px sans-serif';
         ctx.fillText(`Institución: ${instName.slice(0, 36)} [${instSiglas}]`, 268, 208);
         ctx.fillText(`Autor: ${(record.authors || 'No especificado').slice(0, 44)}`, 268, 232);
-        ctx.fillText(`Colección: ${(record.collection || 'General').slice(0, 40)}`, 268, 256);
+        ctx.fillText(`Sub-Fondo: ${(record.subFondo || record.collection || 'General').slice(0, 40)}`, 268, 256);
         ctx.fillText(`Ubicación: ${(record.location || 'Depósito').slice(0, 40)}`, 268, 280);
 
         const pngUrl = canvas.toDataURL('image/png');
@@ -225,7 +225,8 @@ export function InventoryQrCard({
             <span className="font-semibold text-[#0F2C59]">
               {record.institution || 'Acervo Histórico'} ({getInstitutionSiglas(record.institution, institutionSiglas)})
             </span>{' '}
-            · {record.authors || 'Autor institucional'} · {record.collection}
+            · {record.authors || 'Autor institucional'}
+            {(record.subFondo || record.collection) ? ` · ${record.subFondo || record.collection}` : ''}
           </p>
           <p className="text-[11px] text-[#4A5568]">
             Escanee este código en la modal de <strong>Préstamos en Sala</strong> para
@@ -350,9 +351,15 @@ export function InventoryQrModal({
               {getInstitutionSiglas(record.institution, institutionSiglas)}
             </span>
             ) ·{' '}
-            <span className="font-medium text-[#1A1A1A]">Clase:</span> {record.recordClass} ·{' '}
-            <span className="font-medium text-[#1A1A1A]">Colección:</span>{' '}
-            {record.collection || '—'}
+            <span className="font-medium text-[#1A1A1A]">Tipo de Registro:</span> {record.recordClass} ·{' '}
+            <span className="font-medium text-[#1A1A1A]">Sub-Fondo:</span>{' '}
+            {record.subFondo || '—'}
+            {record.collection ? (
+              <>
+                {' '}· <span className="font-medium text-[#1A1A1A]">Colección de Libros:</span>{' '}
+                {record.collection}
+              </>
+            ) : null}
           </p>
           <p className="text-[#4A5568]">
             <span className="font-medium text-[#1A1A1A]">Autor(es):</span>{' '}

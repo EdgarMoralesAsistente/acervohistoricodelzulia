@@ -467,7 +467,7 @@ export function AdminLoansTab({
       title: parsed.title,
       referenceCode: parsed.topographicSignature,
       category: parsed.recordClass,
-      fundName: parsed.collection,
+      fundName: parsed.subFondo || parsed.collection || 'Inventario General',
       institution: itemInst,
       itemStatus: effectiveDeliver ? 'Entregado en sala' : 'En preparación',
       conservationNote: parsed.observations || undefined,
@@ -663,7 +663,7 @@ export function AdminLoansTab({
       title: parsed.title,
       referenceCode: parsed.topographicSignature,
       category: parsed.recordClass,
-      fundName: parsed.collection,
+      fundName: parsed.subFondo || parsed.collection || 'Inventario General',
       institution: itemInst,
       itemStatus:
         selectedLoan?.status === 'Activo en sala' ? 'Entregado en sala' : 'En preparación',
@@ -1436,6 +1436,7 @@ export function AdminLoansTab({
                           authors: inv.authors,
                           recordClass: inv.recordClass,
                           institution: inv.institution || DEFAULT_FALLBACK_INSTITUTION,
+                          subFondo: inv.subFondo || '',
                           collection: inv.collection,
                           location: inv.location,
                           observations: inv.observations,
@@ -1478,8 +1479,10 @@ export function AdminLoansTab({
                         {lastScannedBook.registroId} · {lastScannedBook.topographicSignature}
                       </span>
                       <span className="text-[11px] font-medium text-[#B48A3E]">
-                        {lastScannedBook.institution} · {lastScannedBook.recordClass} ·{' '}
-                        {lastScannedBook.collection}
+                        {lastScannedBook.institution} · {lastScannedBook.recordClass}
+                        {(lastScannedBook.subFondo || lastScannedBook.collection)
+                          ? ` · ${lastScannedBook.subFondo || lastScannedBook.collection}`
+                          : ''}
                       </span>
                     </div>
                     <p className="font-serif text-sm font-semibold text-[#1A1A1A]">
@@ -2069,6 +2072,7 @@ export function AdminLoansTab({
                           authors: inv.authors,
                           recordClass: inv.recordClass,
                           institution: inv.institution || DEFAULT_FALLBACK_INSTITUTION,
+                          subFondo: inv.subFondo || '',
                           collection: inv.collection,
                           location: inv.location,
                           observations: inv.observations,

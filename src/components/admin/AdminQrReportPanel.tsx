@@ -232,7 +232,7 @@ export function AdminQrReportPanel({
     const unique = new Set<string>(
       systemConfig.inventoryClasses && systemConfig.inventoryClasses.length > 0
         ? systemConfig.inventoryClasses
-        : ['Colección', 'Fondo Documental']
+        : ['Libro', 'Revista', 'Documento', 'Foto', 'Mapa', 'Plano']
     );
     for (const item of inventory) {
       if (item.recordClass.trim()) unique.add(item.recordClass.trim());
@@ -289,6 +289,7 @@ export function AdminQrReportPanel({
           item.title,
           item.authors,
           item.institution,
+          item.subFondo,
           item.collection,
           item.location,
         ]
@@ -497,8 +498,9 @@ export function AdminQrReportPanel({
       'Titulo',
       'Autores',
       'Institucion',
-      'Clase',
-      'Coleccion',
+      'Tipo_de_Registro',
+      'Sub_Fondo',
+      'Coleccion_de_Libros',
       'Ubicacion',
       'Copias',
       'Payload_QR',
@@ -511,7 +513,8 @@ export function AdminQrReportPanel({
         record.authors,
         record.institution || 'Acervo Histórico',
         record.recordClass,
-        record.collection,
+        record.subFondo || '',
+        record.collection || '',
         record.location || 'Por asignar',
         copies,
         getCanonicalInventoryQrString(record, systemConfig.institutionSiglas),
@@ -1044,7 +1047,7 @@ export function AdminQrReportPanel({
                   htmlFor="qr-class-filter"
                   className="block text-xs font-medium text-[#1A1A1A] mb-1.5"
                 >
-                  Clase
+                  Tipo de Registro
                 </label>
                 <select
                   id="qr-class-filter"
@@ -1453,7 +1456,10 @@ export function AdminQrReportPanel({
                       </p>
                       {layoutFormat !== 'grid-3col' && (
                         <p className="text-[11px] text-[#4A5568] truncate">
-                          {record.authors || 'Autor institucional'} · {record.collection}
+                          {record.authors || 'Autor institucional'}
+                          {(record.subFondo || record.collection)
+                            ? ` · ${record.subFondo || record.collection}`
+                            : ''}
                         </p>
                       )}
                       <p className="text-[11px] font-medium text-[#B48A3E] truncate">
@@ -1461,8 +1467,10 @@ export function AdminQrReportPanel({
                       </p>
                       {layoutFormat === 'single-detail' && (
                         <p className="text-[11px] text-[#4A5568]">
-                          Institución: {record.institution || systemConfig.institutionName} · Clase:{' '}
+                          Institución: {record.institution || systemConfig.institutionName} · Tipo:{' '}
                           {record.recordClass}
+                          {record.subFondo ? ` · Sub-Fondo: ${record.subFondo}` : ''}
+                          {record.collection ? ` · Col. Libros: ${record.collection}` : ''}
                           {record.publicationDate ? ` · Año: ${record.publicationDate}` : ''} · Ejemplares:{' '}
                           {record.copiesCount ?? 1}
                         </p>

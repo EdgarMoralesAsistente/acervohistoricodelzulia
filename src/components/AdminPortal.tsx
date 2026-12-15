@@ -13,6 +13,7 @@ import {
   Megaphone,
   Newspaper,
   RefreshCw,
+  ScrollText,
   Settings,
   X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import type { InventoryImportRowPayload } from '../utils/inventorySheetCsv';
 import { notifySyncChange, subscribeSyncChange } from '../utils/syncChannel';
 import { AdminBlogTab } from './admin/AdminBlogTab';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
+import { AdminExternalGazettesTab } from './admin/AdminExternalGazettesTab';
 import type { BulkImportSummary } from './admin/AdminInventoryBulkModal';
 import { AdminInventoryTab } from './admin/AdminInventoryTab';
 import { AdminLoansTab } from './admin/AdminLoansTab';
@@ -66,6 +68,7 @@ type AdminTab =
   | 'reservations'
   | 'loans'
   | 'inventory'
+  | 'gazettes'
   | 'reports'
   | 'blog'
   | 'press'
@@ -76,6 +79,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   reservations: 'CRM de Reservaciones y Agenda',
   loans: 'Préstamos y Circulación en Sala',
   inventory: 'Base de Datos de Inventario',
+  gazettes: 'Gacetas Oficiales y Bases Externas',
   reports: 'Reportes de Gestión Institucional',
   blog: 'Gestión Editorial del Blog',
   press: 'Gestión de Prensa y Eventos',
@@ -108,12 +112,45 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
     'Casa de la Capitulación': 'CC',
     'Museo Histórico Rafael Urdaneta': 'MHRU',
   },
-  inventoryClasses: ['Fondo Documental', 'Colección'],
+  inventoryClasses: ['Libro', 'Revista', 'Documento', 'Foto', 'Mapa', 'Plano'],
   inventoryCollections: [
     'Archivo Histórico',
     'Biblioteca de Temas Zulianos',
     'Hemeroteca y Gacetas Oficiales',
     'Preservación y Digitalización',
+  ],
+  inventoryConservationStates: [
+    'Óptimo',
+    'Estable — Consulta supervisada',
+    'Digitalizado',
+    'Delicado — Requiere estabilización',
+    'En restauración',
+  ],
+  inventoryAccessibilityOptions: [
+    {
+      id: 'acc-libre',
+      name: 'Consulta libre',
+      description:
+        'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    },
+    {
+      id: 'acc-limitada',
+      name: 'Consulta limitada',
+      description:
+        'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    },
+    {
+      id: 'acc-restringida',
+      name: 'Consulta restringida',
+      description:
+        'Acceso reservado por fragilidad física o disposición normativa; requiere autorización previa de la Dirección.',
+    },
+    {
+      id: 'acc-digital',
+      name: 'Solo reproducción digital',
+      description:
+        'Original resguardado en bóveda por preservación; disponible únicamente mediante facsímil o copia digitalizada.',
+    },
   ],
   blogThematicLines: [
     'Paleografía y Diplomática',
@@ -144,6 +181,30 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
     'Red de Archivos del Zulia',
   ],
   archiveNetwork: DEFAULT_ARCHIVE_NETWORK,
+  externalGazetteSources: [
+    {
+      id: 'ext-gacetas-decretos',
+      name: 'Gacetas Oficiales - Decretos',
+      schemaType: 'decrees',
+      sourceUrl: '',
+      sheetName: 'DATA',
+      institution: 'Acervo Histórico',
+      enabledInPublicCatalog: true,
+      description:
+        'Índice documental de Decretos Nacionales publicados en Gacetas Oficiales Ordinarias y Extraordinarias.',
+    },
+    {
+      id: 'ext-gacetas-nacionalizacion',
+      name: 'Gacetas Oficiales - Nacionalización',
+      schemaType: 'naturalizations',
+      sourceUrl: '',
+      sheetName: 'Gacetas Oficiales - Nacionalización',
+      institution: 'Acervo Histórico',
+      enabledInPublicCatalog: true,
+      description:
+        'Base nominal de personas naturalizadas publicadas en Gacetas Oficiales.',
+    },
+  ],
 };
 
 function escapeCsvCell(value: string | number): string {
@@ -421,7 +482,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                     data.currentUser?.permissions?.config?.view ||
                       data.currentUser?.permissions?.users?.view
                   )
-                : Boolean(data.currentUser?.permissions?.[tab]?.view);
+                : tab === 'gazettes'
+                  ? Boolean(data.currentUser?.permissions?.inventory?.view)
+                  : Boolean(data.currentUser?.permissions?.[tab]?.view);
             if (!canViewWithPerms(activeTabRef.current)) {
               const firstAllowed = tabOrder.find(canViewWithPerms);
               if (firstAllowed) {
@@ -463,6 +526,16 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 data.systemConfig.inventoryCollections.length > 0
                   ? data.systemConfig.inventoryCollections
                   : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryCollections,
+              inventoryConservationStates:
+                data.systemConfig.inventoryConservationStates &&
+                data.systemConfig.inventoryConservationStates.length > 0
+                  ? data.systemConfig.inventoryConservationStates
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryConservationStates,
+              inventoryAccessibilityOptions:
+                Array.isArray(data.systemConfig.inventoryAccessibilityOptions) &&
+                data.systemConfig.inventoryAccessibilityOptions.length > 0
+                  ? data.systemConfig.inventoryAccessibilityOptions
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryAccessibilityOptions,
               institutionSiglas: {
                 ...DEFAULT_SYSTEM_CONFIG_FALLBACK.institutionSiglas,
                 ...(data.systemConfig.institutionSiglas ?? {}),
@@ -492,6 +565,11 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 data.systemConfig.archiveNetwork.length > 0
                   ? data.systemConfig.archiveNetwork
                   : DEFAULT_SYSTEM_CONFIG_FALLBACK.archiveNetwork,
+              externalGazetteSources:
+                Array.isArray(data.systemConfig.externalGazetteSources) &&
+                data.systemConfig.externalGazetteSources.length > 0
+                  ? data.systemConfig.externalGazetteSources
+                  : DEFAULT_SYSTEM_CONFIG_FALLBACK.externalGazetteSources,
             });
           }
           if (data.googleSheets) setSheetsConfig(data.googleSheets);
@@ -2625,6 +2703,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     if (mod === 'config') {
       return hasModulePermission('config', 'view') || hasModulePermission('users', 'view');
     }
+    if (mod === 'gazettes') {
+      return hasModulePermission('inventory', 'view');
+    }
     return hasModulePermission(mod, 'view');
   };
 
@@ -2746,6 +2827,40 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                     }`}
                   >
                     {navCounts.inventoryTotal}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {canViewModule('gazettes') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('gazettes')}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'gazettes'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Gacetas Oficiales</span>
+                </span>
+                {(systemConfig.externalGazetteSources ?? []).filter((s) =>
+                  Boolean(s.sourceUrl?.trim())
+                ).length > 0 && (
+                  <span
+                    className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                      activeTab === 'gazettes'
+                        ? 'bg-[#0F2C59] text-white'
+                        : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {
+                      (systemConfig.externalGazetteSources ?? []).filter((s) =>
+                        Boolean(s.sourceUrl?.trim())
+                      ).length
+                    }
                   </span>
                 )}
               </button>
@@ -3071,6 +3186,18 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             />
           )}
 
+          {activeTab === 'gazettes' && canViewModule('gazettes') && (
+            <AdminExternalGazettesTab
+              authToken={authToken}
+              systemConfig={systemConfig}
+              canOpenConfig={hasModulePermission('config', 'view')}
+              onOpenSheetsConfig={() => {
+                setConfigSubTabRequest('sheets');
+                setActiveTab('config');
+              }}
+            />
+          )}
+
           {activeTab === 'reports' && (
             <AdminReportsTab
               reservations={reservations}
@@ -3163,6 +3290,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
           {activeTab === 'config' && availability && (
             <AdminSystemConfigTab
+              authToken={authToken}
               systemConfig={systemConfig}
               availability={availability}
               sheetsConfig={sheetsConfig}

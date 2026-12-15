@@ -1,25 +1,55 @@
 import { useEffect, useRef } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUpRight,
   CalendarCheck,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Loader2,
   Plus,
+  ScrollText,
   Search,
   X,
 } from 'lucide-react';
 import { COLLECTION_FUNDS } from '../data/collections';
-import type { ArchivalDocument, FundId, ReservedItem } from '../types/archive';
+import type {
+  ArchivalDocument,
+  ExternalGazetteRecord,
+  ExternalGazetteSearchResponse,
+  FundId,
+  PublicExternalGazetteSource,
+  ReservedItem,
+} from '../types/archive';
 
 interface CatalogSearchSubpageProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
+  catalogScope: string;
+  onSelectCatalogScope: (scope: string) => void;
+  publicExternalSources: PublicExternalGazetteSource[];
+  gazetteTypeFilter: string;
+  onSelectGazetteType: (gazetteType: string) => void;
+  gazetteYearFilter: string;
+  onSelectGazetteYear: (year: string) => void;
+  gazettePage: number;
+  onChangeGazettePage: (page: number) => void;
+  gazetteSearchResult: ExternalGazetteSearchResponse | null;
+  gazetteLoading: boolean;
+  gazetteError: string;
+  onSelectGazetteRecord: (record: ExternalGazetteRecord) => void;
+  onToggleGazetteBasketItem: (record: ExternalGazetteRecord) => void;
   selectedInstitution: string;
   availableInstitutions: string[];
   onSelectInstitution: (institution: string) => void;
   selectedCategory: string;
   availableCollections: string[];
   onSelectCategory: (category: string) => void;
+  selectedRecordType: string;
+  availableRecordTypes: string[];
+  onSelectRecordType: (recordType: string) => void;
   selectedFundId: FundId | null;
   onClearFundFilter: () => void;
   filteredDocuments: ArchivalDocument[];
@@ -33,15 +63,46 @@ interface CatalogSearchSubpageProps {
   onBackToPortal: () => void;
 }
 
+function getSafeExternalUrl(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return '';
+}
+
 export function CatalogSearchSubpage({
   searchQuery,
   onSearchChange,
+  catalogScope,
+  onSelectCatalogScope,
+  publicExternalSources,
+  gazetteTypeFilter,
+  onSelectGazetteType,
+  gazetteYearFilter,
+  onSelectGazetteYear,
+  gazettePage,
+  onChangeGazettePage,
+  gazetteSearchResult,
+  gazetteLoading,
+  gazetteError,
+  onSelectGazetteRecord,
+  onToggleGazetteBasketItem,
   selectedInstitution,
   availableInstitutions,
   onSelectInstitution,
   selectedCategory,
   availableCollections,
   onSelectCategory,
+  selectedRecordType,
+  availableRecordTypes,
+  onSelectRecordType,
   selectedFundId,
   onClearFundFilter,
   filteredDocuments,
@@ -56,6 +117,7 @@ export function CatalogSearchSubpage({
 }: CatalogSearchSubpageProps) {
   const institutionFilterOptions = ['Todas', ...availableInstitutions];
   const filterOptions = ['Todo', ...availableCollections];
+  const recordTypeFilterOptions = ['Todos', ...availableRecordTypes];
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -69,19 +131,59 @@ export function CatalogSearchSubpage({
     ? COLLECTION_FUNDS.find((f) => f.id === selectedFundId)
     : undefined;
 
+  const selectedExternalSource = publicExternalSources.find(
+    (src) => src.id === catalogScope
+  );
+  const isSpecificExternalScope = Boolean(selectedExternalSource);
+  const includesInventory = catalogScope === 'all' || catalogScope === 'inventory';
+  const includesGazettes =
+    catalogScope !== 'inventory' && publicExternalSources.length > 0;
+  const hasConfiguredGazetteSource = publicExternalSources.some(
+    (src) => src.configured
+  );
+
   const hasSearchText = searchQuery.trim().length > 0;
-  const hasFacetFilter =
+  const hasGazetteFacetFilter =
+    gazetteTypeFilter.trim().length > 0 || gazetteYearFilter.trim().length > 0;
+  const hasInventoryFacetFilter =
     selectedInstitution !== 'Todas' ||
     selectedCategory !== 'Todo' ||
+    selectedRecordType !== 'Todos' ||
     selectedFundId !== null;
-  const hasActiveFilter = hasSearchText || hasFacetFilter;
+  const hasActiveFilter =
+    hasSearchText ||
+    hasInventoryFacetFilter ||
+    hasGazetteFacetFilter ||
+    catalogScope !== 'all';
+
+  const shouldShowResultsPanel =
+    isSpecificExternalScope || hasSearchText || hasGazetteFacetFilter;
+
+  const gazetteRecords = gazetteSearchResult?.records ?? [];
+  const totalGazetteMatched = gazetteSearchResult?.totalMatched ?? 0;
+  const gazettePageSize = gazetteSearchResult?.pageSize ?? 20;
+  const totalGazettePages = Math.max(
+    1,
+    Math.ceil(totalGazetteMatched / Math.max(1, gazettePageSize))
+  );
 
   const handleResetFilters = () => {
     onSearchChange('');
+    onSelectCatalogScope('all');
+    onSelectGazetteType('');
+    onSelectGazetteYear('');
     onSelectInstitution('Todas');
     onSelectCategory('Todo');
+    onSelectRecordType('Todos');
     onClearFundFilter();
   };
+
+  const searchPlaceholder =
+    selectedExternalSource?.schemaType === 'naturalizations'
+      ? 'Busque por nombre completo de la persona, cédula, N° de gaceta, año o expediente...'
+      : selectedExternalSource?.schemaType === 'decrees'
+        ? 'Busque por N° de decreto, N° de gaceta, ente emisor, palabra clave del sumario o año...'
+        : 'Escriba título, autor, persona naturalizada, N° de gaceta, decreto, cédula o signatura...';
 
   return (
     <section
@@ -95,7 +197,7 @@ export function CatalogSearchSubpage({
           <button
             type="button"
             onClick={onBackToPortal}
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#0F2C59] hover:text-[#B48A3E] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#0F2C59] hover:text-[#B48A3E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span>Volver al Portal Público</span>
@@ -104,16 +206,20 @@ export function CatalogSearchSubpage({
           <div className="mt-5 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-3xl">
               <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#B48A3E]">
-                Catálogo Referencial Multi-Institución · Consulta Pública
+                Catálogo Referencial Multi-Base · Consulta Pública
               </p>
               <h1
                 id="busqueda-subpage-heading"
-                className="mt-2 font-serif text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold leading-tight tracking-tight text-[#1A1A1A]"
+                className="mt-2 font-serif text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold leading-tight tracking-tight text-[#1A1A1A] text-balance"
               >
-                Buscador Documental y Bibliográfico
+                Buscador Documental, Bibliográfico y de Gacetas Oficiales
               </h1>
               <p className="mt-3 text-sm sm:text-base text-[#4A5568] leading-relaxed">
-                Explore los inventarios históricos y bibliográficos de nuestras sedes custodias, filtre por institución o colección y seleccione hasta{' '}
+                Consulte en un único punto el inventario general de libros y documentos junto con las bases de datos de{' '}
+                <strong className="font-medium text-[#1A1A1A]">
+                  Gacetas Oficiales (Decretos y Nacionalización)
+                </strong>
+                . Puede seleccionar hasta{' '}
                 <span className="font-mono tabular-nums text-[#1A1A1A] font-medium">
                   {maxBasketItems}
                 </span>{' '}
@@ -160,18 +266,19 @@ export function CatalogSearchSubpage({
               htmlFor="buscador-documental-subpagina"
               className="block text-xs font-semibold uppercase tracking-[0.12em] text-[#4A5568]"
             >
-              Búsqueda por palabras clave, signatura, autor o fecha
+              Búsqueda unificada por palabras clave, persona, decreto, gaceta o signatura
             </label>
-            {!hasSearchText && hasFacetFilter && (
+            {hasActiveFilter && (
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 transition-colors cursor-pointer"
+                className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Restablecer filtros
               </button>
             )}
           </div>
+
           <div className="relative flex items-center">
             <Search
               className="w-4 h-4 text-[#4A5568] absolute left-3.5 pointer-events-none"
@@ -183,7 +290,7 @@ export function CatalogSearchSubpage({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Escriba un título, autor, año o signatura para iniciar la búsqueda (ej. Baralt, 1898, AHEZ-GOZ)..."
+              placeholder={searchPlaceholder}
               className="w-full pl-10 pr-10 py-3 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59] transition-colors"
             />
             {hasSearchText && (
@@ -198,25 +305,141 @@ export function CatalogSearchSubpage({
             )}
           </div>
 
-          <div className="mt-5 grid grid-cols-1 lg:grid-cols-2 gap-5 pt-4 border-t border-[#E2E8F0]">
-            {/* Institution Filter Controls */}
-            {availableInstitutions.length > 0 && (
+          {/* Database / Collection Scope Selector */}
+          <div className="mt-5 pt-4 border-t border-[#E2E8F0]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568]">
+                Alcance de búsqueda / Base de datos
+              </p>
+              {publicExternalSources.length > 0 && (
+                <p className="text-xs text-[#4A5568]">
+                  Incluye{' '}
+                  <span className="font-mono tabular-nums font-medium text-[#0F2C59]">
+                    {publicExternalSources.filter((s) => s.configured).length}
+                  </span>{' '}
+                  de{' '}
+                  <span className="font-mono tabular-nums">
+                    {publicExternalSources.length}
+                  </span>{' '}
+                  hojas externas activas
+                </p>
+              )}
+            </div>
+            <div
+              role="group"
+              aria-label="Seleccionar base de datos a consultar"
+              className="flex flex-wrap gap-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => onSelectCatalogScope('all')}
+                aria-pressed={catalogScope === 'all'}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  catalogScope === 'all'
+                    ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                    : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                }`}
+              >
+                Todos los acervos
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectCatalogScope('inventory')}
+                aria-pressed={catalogScope === 'inventory'}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  catalogScope === 'inventory'
+                    ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                    : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                }`}
+              >
+                Libros, Revistas y Documentos
+              </button>
+
+              {publicExternalSources.map((src) => {
+                const isActive = catalogScope === src.id;
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => onSelectCatalogScope(src.id)}
+                    aria-pressed={isActive}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                      isActive
+                        ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                        : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                    }`}
+                  >
+                    <ScrollText
+                      className={`w-3.5 h-3.5 ${
+                        isActive ? 'text-[#E6C98F]' : 'text-[#B48A3E]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{src.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Inventory Faceted Filters (when Inventario is included) */}
+          {includesInventory && (
+            <div
+              className={`mt-5 grid grid-cols-1 gap-5 pt-4 border-t border-[#E2E8F0] ${
+                availableInstitutions.length > 0 && availableRecordTypes.length > 0
+                  ? 'lg:grid-cols-3'
+                  : 'lg:grid-cols-2'
+              }`}
+            >
+              {availableInstitutions.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-2">
+                    Por institución
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="Filtrar resultados por institución"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {institutionFilterOptions.map((instOption) => {
+                      const isActive = selectedInstitution === instOption;
+                      return (
+                        <button
+                          key={instOption}
+                          type="button"
+                          onClick={() => onSelectInstitution(instOption)}
+                          aria-pressed={isActive}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isActive
+                              ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                              : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                          }`}
+                        >
+                          {instOption}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-2">
-                  Por institución
+                  Por sub-fondo
                 </p>
                 <div
                   role="group"
-                  aria-label="Filtrar resultados por institución"
+                  aria-label="Filtrar resultados por sub-fondo"
                   className="flex flex-wrap gap-1.5"
                 >
-                  {institutionFilterOptions.map((instOption) => {
-                    const isActive = selectedInstitution === instOption;
+                  {filterOptions.map((subFondoOption) => {
+                    const isActive = selectedCategory === subFondoOption;
                     return (
                       <button
-                        key={instOption}
+                        key={subFondoOption}
                         type="button"
-                        onClick={() => onSelectInstitution(instOption)}
+                        onClick={() => onSelectCategory(subFondoOption)}
                         aria-pressed={isActive}
                         className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           isActive
@@ -224,238 +447,684 @@ export function CatalogSearchSubpage({
                             : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
                         }`}
                       >
-                        {instOption}
+                        {subFondoOption}
                       </button>
                     );
                   })}
                 </div>
               </div>
-            )}
 
-            {/* Collection Filter Controls */}
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-2">
-                Por colección
-              </p>
-              <div
-                role="group"
-                aria-label="Filtrar resultados por colección"
-                className="flex flex-wrap gap-1.5"
-              >
-                {filterOptions.map((collectionOption) => {
-                  const isActive = selectedCategory === collectionOption;
-                  return (
-                    <button
-                      key={collectionOption}
-                      type="button"
-                      onClick={() => onSelectCategory(collectionOption)}
-                      aria-pressed={isActive}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isActive
-                          ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
-                          : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
-                      }`}
-                    >
-                      {collectionOption}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Search Results Panel — only shown when search input contains text */}
-        {hasSearchText && (
-          <div
-            aria-live="polite"
-            className="mt-6 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden"
-          >
-            <div className="px-4 sm:px-6 py-3.5 bg-[#F1F0EC]/70 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#1A1A1A]">
-                <span className="font-semibold">Resultados de la búsqueda</span>
-                <span aria-hidden="true" className="text-[#4A5568]">
-                  ·
-                </span>
-                <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
-                  {filteredDocuments.length} de {totalCount} registros encontrados
-                </span>
-                {selectedInstitution !== 'Todas' && (
-                  <>
-                    <span aria-hidden="true" className="text-[#4A5568]">
-                      ·
-                    </span>
-                    <span className="text-[#4A5568]">
-                      Institución:{' '}
-                      <strong className="font-medium text-[#1A1A1A]">
-                        {selectedInstitution}
-                      </strong>
-                    </span>
-                  </>
-                )}
-                {activeFund && (
-                  <>
-                    <span aria-hidden="true" className="text-[#4A5568]">
-                      ·
-                    </span>
-                    <span className="text-[#4A5568]">
-                      Fondo:{' '}
-                      <strong className="font-medium text-[#1A1A1A]">
-                        {activeFund.title}
-                      </strong>
-                    </span>
-                  </>
-                )}
-              </div>
-
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 transition-colors cursor-pointer"
-                >
-                  Restablecer filtros
-                </button>
+              {availableRecordTypes.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-2">
+                    Por tipo de registro
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="Filtrar resultados por tipo de registro"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {recordTypeFilterOptions.map((typeOption) => {
+                      const isActive = selectedRecordType === typeOption;
+                      return (
+                        <button
+                          key={typeOption}
+                          type="button"
+                          onClick={() => onSelectRecordType(typeOption)}
+                          aria-pressed={isActive}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isActive
+                              ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                              : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
+                          }`}
+                        >
+                          {typeOption}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
+          )}
 
-            {basketWarning && (
-              <div
-                role="status"
-                className="px-4 sm:px-6 py-2.5 bg-[#FFFBEB] border-b border-[#FDE68A] text-xs text-[#92400E]"
-              >
-                {basketWarning}
-              </div>
-            )}
-
-            {filteredDocuments.length === 0 ? (
-              <div className="px-6 py-12 text-center">
-                <p className="font-serif text-xl text-[#1A1A1A]">
-                  No se encontraron documentos que coincidan con su consulta
+          {/* Gazette Filters (when external sources are active & configured or selected) */}
+          {includesGazettes && (hasConfiguredGazetteSource || isSpecificExternalScope) && (
+            <div className="mt-5 pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-2">
+                  Filtro para Gacetas Oficiales · Tipo de edición
                 </p>
-                <p className="mt-2 text-sm text-[#4A5568] max-w-lg mx-auto">
-                  Pruebe con otro término histórico (por ejemplo: <em>Maracaibo</em>,{' '}
-                  <em>Baralt</em>, <em>1898</em> o <em>Gaceta</em>) o restablezca los filtros aplicados.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="mt-5 inline-flex items-center px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer"
+                <div
+                  role="group"
+                  aria-label="Filtrar Gacetas Oficiales por tipo"
+                  className="flex flex-wrap gap-1.5"
                 >
-                  Restablecer todos los filtros
-                </button>
-              </div>
-            ) : (
-              <>
-                <ul className="divide-y divide-[#E2E8F0]">
-                  {filteredDocuments.map((doc) => {
-                    const isSelected = basketItems.some((item) => item.id === doc.id);
-                    const limitReached = !isSelected && basketItems.length >= maxBasketItems;
-                    const authorDisplay =
-                      (doc.authors && doc.authors.trim()) ||
-                      doc.authorOrIssuer ||
-                      'No especificado';
-                    const institutionDisplay =
-                      (doc.institution && doc.institution.trim()) || 'Acervo Histórico';
-                    const collectionDisplay =
-                      (doc.collection !== undefined ? doc.collection : doc.fundName).trim() ||
-                      doc.fundName;
-
+                  {[
+                    { value: '', label: 'Todas' },
+                    { value: 'Ordinaria', label: 'Ordinaria' },
+                    { value: 'Extraordinaria', label: 'Extraordinaria' },
+                  ].map((option) => {
+                    const isActive = gazetteTypeFilter === option.value;
                     return (
-                      <li
-                        key={doc.id}
-                        className={`px-4 sm:px-6 py-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                          isSelected ? 'bg-[#F9F9F7]' : 'hover:bg-[#F9F9F7]'
+                      <button
+                        key={option.label}
+                        type="button"
+                        onClick={() => onSelectGazetteType(option.value)}
+                        aria-pressed={isActive}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          isActive
+                            ? 'bg-[#0F2C59] text-white border border-[#0F2C59]'
+                            : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
                         }`}
                       >
-                        <div className="min-w-0 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
-                            <span className="font-medium text-[#0F2C59]">{doc.category}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">{doc.date}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums text-[#1A1A1A]">
-                              {doc.referenceCode}
-                            </span>
-                          </div>
-
-                          <h2 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A] leading-snug">
-                            {doc.title}
-                          </h2>
-
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#1A1A1A]">
-                            <p>
-                              <span className="font-medium text-[#4A5568]">Institución:</span>{' '}
-                              <span className="font-medium text-[#0F2C59]">
-                                {institutionDisplay}
-                              </span>
-                            </p>
-                            <p>
-                              <span className="font-medium text-[#4A5568]">Colección:</span>{' '}
-                              <span className="font-medium text-[#1A1A1A]">
-                                {collectionDisplay}
-                              </span>
-                            </p>
-                          </div>
-
-                          <p className="text-xs sm:text-sm text-[#1A1A1A]">
-                            <span className="font-medium text-[#4A5568]">Autor(es):</span>{' '}
-                            <span className="font-medium text-[#0F2C59]">{authorDisplay}</span>
-                          </p>
-
-                          {doc.summary && (
-                            <p className="text-xs sm:text-sm text-[#4A5568] line-clamp-2 max-w-4xl">
-                              {doc.summary}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="shrink-0 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onToggleBasketItem(doc)}
-                            aria-pressed={isSelected}
-                            title={
-                              limitReached
-                                ? `Máximo ${maxBasketItems} piezas por reservación`
-                                : undefined
-                            }
-                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#0F2C59] text-white border border-[#0F2C59] hover:bg-[#0B2246]'
-                                : limitReached
-                                  ? 'bg-[#F1F0EC] text-[#64748B] border border-[#E2E8F0] hover:border-[#B48A3E]'
-                                  : 'bg-[#F9F9F7] text-[#1A1A1A] border border-[#E2E8F0] hover:border-[#0F2C59] hover:text-[#0F2C59]'
-                            }`}
-                          >
-                            {isSelected ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
-                                <span>En carpeta</span>
-                              </>
-                            ) : (
-                              <>
-                                <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-                                <span>Solicitar en sala</span>
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onSelectDocument(doc)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <span>Ver ficha</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </li>
+                        {option.label}
+                      </button>
                     );
                   })}
-                </ul>
-              </>
+                </div>
+              </div>
+
+              <div className="w-full sm:w-52">
+                <label
+                  htmlFor="filtro-anio-gaceta-publico"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-1.5"
+                >
+                  Año de Gaceta (ej. 1958, 1977)
+                </label>
+                <input
+                  id="filtro-anio-gaceta-publico"
+                  type="text"
+                  inputMode="numeric"
+                  value={gazetteYearFilter}
+                  onChange={(e) => onSelectGazetteYear(e.target.value)}
+                  placeholder="Todos los años"
+                  className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59]"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Basket Warning */}
+        {basketWarning && (
+          <div
+            role="status"
+            className="mt-6 px-4 sm:px-6 py-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg text-xs text-[#92400E]"
+          >
+            {basketWarning}
+          </div>
+        )}
+
+        {/* Search Results */}
+        {shouldShowResultsPanel && (
+          <div aria-live="polite" className="mt-6 space-y-6">
+            {/* Unconfigured Notice when user explicitly selects an external sheet without URL */}
+            {selectedExternalSource && !selectedExternalSource.configured && (
+              <div className="bg-white border border-[#E2E8F0] rounded-lg px-6 py-10 text-center">
+                <ScrollText
+                  className="w-8 h-8 text-[#B48A3E] mx-auto mb-3"
+                  aria-hidden="true"
+                />
+                <h2 className="font-serif text-xl font-medium text-[#1A1A1A]">
+                  {selectedExternalSource.name} aún no ha sido vinculada
+                </h2>
+                <p className="mt-2 text-sm text-[#4A5568] max-w-xl mx-auto leading-relaxed">
+                  {selectedExternalSource.description ||
+                    'Esta base de datos externa está registrada en la estructura de la plataforma, pero su enlace a Google Sheets todavía no ha sido configurado desde el Panel de Administración.'}
+                </p>
+              </div>
             )}
+
+            {/* INVENTORY RESULTS SECTION */}
+            {includesInventory && hasSearchText && (
+              <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                <div className="px-4 sm:px-6 py-3.5 bg-[#F1F0EC]/70 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#1A1A1A]">
+                    <span className="font-semibold">
+                      Inventario General (Libros, Revistas y Documentos)
+                    </span>
+                    <span aria-hidden="true" className="text-[#4A5568]">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
+                      {filteredDocuments.length} de {totalCount} registros encontrados
+                    </span>
+                    {selectedInstitution !== 'Todas' && (
+                      <>
+                        <span aria-hidden="true" className="text-[#4A5568]">
+                          ·
+                        </span>
+                        <span className="text-[#4A5568]">
+                          Institución:{' '}
+                          <strong className="font-medium text-[#1A1A1A]">
+                            {selectedInstitution}
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                    {activeFund && (
+                      <>
+                        <span aria-hidden="true" className="text-[#4A5568]">
+                          ·
+                        </span>
+                        <span className="text-[#4A5568]">
+                          Fondo:{' '}
+                          <strong className="font-medium text-[#1A1A1A]">
+                            {activeFund.title}
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Restablecer filtros
+                    </button>
+                  )}
+                </div>
+
+                {filteredDocuments.length === 0 ? (
+                  <div className="px-6 py-8 text-center">
+                    <p className="font-serif text-lg text-[#1A1A1A]">
+                      No se encontraron libros o documentos en el inventario general para «
+                      {searchQuery.trim()}»
+                    </p>
+                    {includesGazettes && totalGazetteMatched > 0 && (
+                      <p className="mt-1.5 text-xs text-[#4A5568]">
+                        Revise a continuación las coincidencias encontradas en Gacetas Oficiales.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-[#E2E8F0]">
+                    {filteredDocuments.map((doc) => {
+                      const isSelected = basketItems.some((item) => item.id === doc.id);
+                      const limitReached = !isSelected && basketItems.length >= maxBasketItems;
+                      const authorDisplay =
+                        (doc.authors && doc.authors.trim()) ||
+                        doc.authorOrIssuer ||
+                        'No especificado';
+                      const institutionDisplay =
+                        (doc.institution && doc.institution.trim()) || 'Acervo Histórico';
+                      const subFondoDisplay =
+                        (doc.subFondo && doc.subFondo.trim()) || doc.fundName;
+                      const bookCollectionDisplay = (doc.collection || '').trim();
+                      const recordTypeDisplay =
+                        (doc.recordClass && doc.recordClass.trim()) || doc.category;
+
+                      return (
+                        <li
+                          key={doc.id}
+                          className={`px-4 sm:px-6 py-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                            isSelected ? 'bg-[#F9F9F7]' : 'hover:bg-[#F9F9F7]'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
+                              <span className="font-medium text-[#0F2C59]">
+                                {recordTypeDisplay}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">{doc.date}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                {doc.referenceCode}
+                              </span>
+                            </div>
+
+                            <h2 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A] leading-snug">
+                              {doc.title}
+                            </h2>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#1A1A1A]">
+                              <p>
+                                <span className="font-medium text-[#4A5568]">Institución:</span>{' '}
+                                <span className="font-medium text-[#0F2C59]">
+                                  {institutionDisplay}
+                                </span>
+                              </p>
+                              <p>
+                                <span className="font-medium text-[#4A5568]">Sub-Fondo:</span>{' '}
+                                <span className="font-medium text-[#1A1A1A]">
+                                  {subFondoDisplay}
+                                </span>
+                              </p>
+                              {bookCollectionDisplay && (
+                                <p>
+                                  <span className="font-medium text-[#4A5568]">
+                                    Colección de Libros:
+                                  </span>{' '}
+                                  <span className="font-medium text-[#1A1A1A]">
+                                    {bookCollectionDisplay}
+                                  </span>
+                                </p>
+                              )}
+                            </div>
+
+                            <p className="text-xs sm:text-sm text-[#1A1A1A]">
+                              <span className="font-medium text-[#4A5568]">Autor(es):</span>{' '}
+                              <span className="font-medium text-[#0F2C59]">{authorDisplay}</span>
+                            </p>
+
+                            {doc.summary && (
+                              <p className="text-xs sm:text-sm text-[#4A5568] line-clamp-2 max-w-4xl">
+                                {doc.summary}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="shrink-0 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onToggleBasketItem(doc)}
+                              aria-pressed={isSelected}
+                              title={
+                                limitReached
+                                  ? `Máximo ${maxBasketItems} piezas por reservación`
+                                  : undefined
+                              }
+                              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#0F2C59] text-white border border-[#0F2C59] hover:bg-[#0B2246]'
+                                  : limitReached
+                                    ? 'bg-[#F1F0EC] text-[#64748B] border border-[#E2E8F0] hover:border-[#B48A3E]'
+                                    : 'bg-[#F9F9F7] text-[#1A1A1A] border border-[#E2E8F0] hover:border-[#0F2C59] hover:text-[#0F2C59]'
+                              }`}
+                            >
+                              {isSelected ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                                  <span>En carpeta</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                                  <span>Solicitar en sala</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => onSelectDocument(doc)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <span>Ver ficha</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {/* EXTERNAL GAZETTES & BASES RESULTS SECTION */}
+            {includesGazettes &&
+              (!selectedExternalSource || selectedExternalSource.configured) &&
+              (hasConfiguredGazetteSource || gazetteLoading || Boolean(gazetteError)) && (
+                <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                  <div className="px-4 sm:px-6 py-3.5 bg-[#F1F0EC]/70 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#1A1A1A]">
+                      <span className="font-semibold">
+                        {selectedExternalSource
+                          ? selectedExternalSource.name
+                          : 'Gacetas Oficiales y Bases Externas'}
+                      </span>
+                      <span aria-hidden="true" className="text-[#4A5568]">
+                        ·
+                      </span>
+                      {gazetteLoading ? (
+                        <span className="inline-flex items-center gap-1.5 text-[#0F2C59] font-medium">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          <span>Consultando Google Sheets...</span>
+                        </span>
+                      ) : (
+                        <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
+                          {totalGazetteMatched.toLocaleString('es-VE')} coincidencias
+                        </span>
+                      )}
+                      {gazetteSearchResult &&
+                        gazetteSearchResult.sourceStats.length > 0 &&
+                        !gazetteLoading && (
+                          <>
+                            <span aria-hidden="true" className="text-[#4A5568]">
+                              ·
+                            </span>
+                            <span className="text-xs text-[#4A5568]">
+                              {gazetteSearchResult.sourceStats
+                                .map(
+                                  (stat) =>
+                                    `${stat.sourceName}: ${stat.matchedCount.toLocaleString('es-VE')}`
+                                )
+                                .join(' · ')}
+                            </span>
+                          </>
+                        )}
+                    </div>
+
+                    {totalGazetteMatched > 0 && (
+                      <span className="text-xs font-mono tabular-nums text-[#4A5568]">
+                        Página {gazettePage} de {totalGazettePages}
+                      </span>
+                    )}
+                  </div>
+
+                  {gazetteError && (
+                    <div
+                      role="alert"
+                      className="px-4 sm:px-6 py-3 bg-[#FEF2F2] border-b border-[#FECACA] text-xs text-[#991B1B] flex items-center gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{gazetteError}</span>
+                    </div>
+                  )}
+
+                  {gazetteSearchResult?.sourceStats.some((s) => s.error) && (
+                    <div className="px-4 sm:px-6 py-2.5 bg-[#FFFBEB] border-b border-[#FDE68A] text-xs text-[#92400E] space-y-1">
+                      {gazetteSearchResult.sourceStats
+                        .filter((s) => s.error)
+                        .map((s) => (
+                          <p key={s.sourceId}>
+                            <strong>{s.sourceName}:</strong> {s.error}
+                          </p>
+                        ))}
+                    </div>
+                  )}
+
+                  {gazetteLoading && gazetteRecords.length === 0 ? (
+                    <div className="px-6 py-12 text-center text-sm text-[#4A5568]">
+                      <Loader2
+                        className="w-6 h-6 animate-spin text-[#0F2C59] mx-auto mb-2.5"
+                        aria-hidden="true"
+                      />
+                      <p>Buscando en las hojas externas de Gacetas Oficiales...</p>
+                    </div>
+                  ) : gazetteRecords.length === 0 ? (
+                    <div className="px-6 py-10 text-center">
+                      <p className="font-serif text-lg text-[#1A1A1A]">
+                        No se encontraron registros en Gacetas Oficiales con esos criterios
+                      </p>
+                      <p className="mt-1.5 text-xs text-[#4A5568] max-w-lg mx-auto">
+                        Puede buscar por nombre de persona, cédula, N° de gaceta, N° de decreto, ente emisor o año.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <ul className="divide-y divide-[#E2E8F0]">
+                        {gazetteRecords.map((record) => {
+                          const isSelected = basketItems.some(
+                            (item) => item.id === record.id
+                          );
+                          const limitReached =
+                            !isSelected && basketItems.length >= maxBasketItems;
+                          const safeImageUrl = getSafeExternalUrl(record.imageUrl);
+
+                          return (
+                            <li
+                              key={record.id}
+                              className={`px-4 sm:px-6 py-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                                isSelected ? 'bg-[#F9F9F7]' : 'hover:bg-[#F9F9F7]'
+                              }`}
+                            >
+                              {record.schemaType === 'decrees' && (
+                                <div className="min-w-0 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
+                                    <span className="font-medium text-[#0F2C59]">
+                                      {record.sourceName}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{record.gazetteType || 'Gaceta Oficial'}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                      Gaceta N° {record.gazetteNumber || 'S/N'}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums">
+                                      {[record.dia, record.mes, record.fechaYear]
+                                        .filter(Boolean)
+                                        .join(' ') || 'Fecha N/E'}
+                                    </span>
+                                  </div>
+
+                                  <h3 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A] leading-snug">
+                                    Decreto N° {record.decreeNumber || 'S/N'} — Gaceta Oficial N°{' '}
+                                    {record.gazetteNumber || 'S/N'}
+                                  </h3>
+
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#1A1A1A]">
+                                    <p>
+                                      <span className="font-medium text-[#4A5568]">Ente:</span>{' '}
+                                      <span className="font-medium text-[#0F2C59]">
+                                        {record.ente || 'No especificado'}
+                                      </span>
+                                    </p>
+                                    {record.gazetteRomanYear && (
+                                      <p>
+                                        <span className="font-medium text-[#4A5568]">
+                                          Año de la Gaceta:
+                                        </span>{' '}
+                                        <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                          {record.gazetteRomanYear}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  {record.sumario && (
+                                    <p className="text-xs sm:text-sm text-[#4A5568] line-clamp-2 max-w-4xl">
+                                      {record.sumario}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {record.schemaType === 'naturalizations' && (
+                                <div className="min-w-0 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
+                                    <span className="font-medium text-[#0F2C59]">
+                                      {record.sourceName}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{record.gazetteType || 'Gaceta Oficial'}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                      Gaceta N° {record.gazetteNumber || 'S/N'}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums">
+                                      {record.gazetteDate || record.gazetteYear || 'Fecha N/E'}
+                                    </span>
+                                  </div>
+
+                                  <h3 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A] leading-snug">
+                                    {record.personName ||
+                                      `Registro nominal en Gaceta N° ${record.gazetteNumber || 'S/N'}`}
+                                  </h3>
+
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#1A1A1A]">
+                                    <p>
+                                      <span className="font-medium text-[#4A5568]">Cédula:</span>{' '}
+                                      <span className="font-mono tabular-nums font-medium text-[#0F2C59]">
+                                        {record.cedula || 'No especificada'}
+                                      </span>
+                                    </p>
+                                    <p>
+                                      <span className="font-medium text-[#4A5568]">Ubicación:</span>{' '}
+                                      <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                        {[
+                                          record.page ? `Pág. ${record.page}` : '',
+                                          record.column ? `Col. ${record.column}` : '',
+                                          record.line ? `Lín. ${record.line}` : '',
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ') || 'No especificada'}
+                                      </span>
+                                    </p>
+                                    {record.expediente && (
+                                      <p>
+                                        <span className="font-medium text-[#4A5568]">
+                                          Expediente:
+                                        </span>{' '}
+                                        <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                          {record.expediente}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {record.schemaType === 'generic' && (
+                                <div className="min-w-0 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
+                                    <span className="font-medium text-[#0F2C59]">
+                                      {record.sourceName}
+                                    </span>
+                                    {record.date && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono tabular-nums">
+                                          {record.date}
+                                        </span>
+                                      </>
+                                    )}
+                                    {record.referenceCode && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                          {record.referenceCode}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  <h3 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A] leading-snug">
+                                    {record.title}
+                                  </h3>
+
+                                  {record.fields.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#4A5568]">
+                                      {record.fields.slice(0, 3).map((field) => (
+                                        <p key={field.key} className="truncate max-w-xs">
+                                          <span className="font-medium text-[#1A1A1A]">
+                                            {field.key}:
+                                          </span>{' '}
+                                          {field.value}
+                                        </p>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="shrink-0 flex flex-wrap items-center gap-2">
+                                {safeImageUrl && (
+                                  <a
+                                    href={safeImageUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0"
+                                  >
+                                    <span>Imagen</span>
+                                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </a>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleGazetteBasketItem(record)}
+                                  aria-pressed={isSelected}
+                                  title={
+                                    limitReached
+                                      ? `Máximo ${maxBasketItems} piezas por reservación`
+                                      : undefined
+                                  }
+                                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#0F2C59] text-white border border-[#0F2C59] hover:bg-[#0B2246]'
+                                      : limitReached
+                                        ? 'bg-[#F1F0EC] text-[#64748B] border border-[#E2E8F0] hover:border-[#B48A3E]'
+                                        : 'bg-[#F9F9F7] text-[#1A1A1A] border border-[#E2E8F0] hover:border-[#0F2C59] hover:text-[#0F2C59]'
+                                  }`}
+                                >
+                                  {isSelected ? (
+                                    <>
+                                      <Check
+                                        className="w-3.5 h-3.5 text-[#E6C98F]"
+                                        aria-hidden="true"
+                                      />
+                                      <span>En carpeta</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Plus
+                                        className="w-3.5 h-3.5 text-[#B48A3E]"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Solicitar en sala</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectGazetteRecord(record)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  <span>Ver ficha</span>
+                                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      {/* Server-side pagination footer */}
+                      {(gazettePage > 1 || gazetteSearchResult?.hasMore) && (
+                        <div className="px-4 sm:px-6 py-3.5 bg-[#F9F9F7] border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                          <span className="text-xs font-mono tabular-nums text-[#4A5568]">
+                            Mostrando {(gazettePage - 1) * gazettePageSize + 1}–
+                            {(gazettePage - 1) * gazettePageSize + gazetteRecords.length} de{' '}
+                            {totalGazetteMatched.toLocaleString('es-VE')}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={gazettePage <= 1 || gazetteLoading}
+                              onClick={() =>
+                                onChangeGazettePage(Math.max(1, gazettePage - 1))
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-white border border-[#E2E8F0] text-[#1A1A1A] hover:border-[#0F2C59] disabled:opacity-45 rounded-md cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Anterior</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!gazetteSearchResult?.hasMore || gazetteLoading}
+                              onClick={() => onChangeGazettePage(gazettePage + 1)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-white border border-[#E2E8F0] text-[#1A1A1A] hover:border-[#0F2C59] disabled:opacity-45 rounded-md cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                            >
+                              <span>Siguiente</span>
+                              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
           </div>
         )}
       </div>

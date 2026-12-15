@@ -43,8 +43,23 @@ export function DocumentModal({
   const referenceCode = record.data.referenceCode;
   const date = record.data.date;
   const fundName = record.data.fundName;
-  const conservationState = record.data.conservationState;
-  const support = record.data.support;
+  const conservationState =
+    record.data.conservationState || 'Estable — Consulta supervisada';
+  const accessibility = record.data.accessibility || 'Consulta libre';
+  const accessibilityDescription = record.data.accessibilityDescription || '';
+  const locationValue = !isFeatured
+    ? record.data.location?.trim() || 'Por asignar'
+    : record.data.location?.trim() || record.data.provenance;
+  const collectionValue = !isFeatured
+    ? record.data.collection?.trim() || 'No aplica / Sin especificar'
+    : fundName;
+  const subFondoValue =
+    !isFeatured && record.data.subFondo?.trim()
+      ? record.data.subFondo.trim()
+      : fundName;
+  const authorValue = !isFeatured
+    ? record.data.authors?.trim() || record.data.authorOrIssuer
+    : record.data.provenance;
   const imageUrl = record.data.imageUrl;
 
   return (
@@ -103,70 +118,96 @@ export function DocumentModal({
             </div>
           )}
 
-          {/* Structured Metadata */}
-          <dl className="border-t border-b border-[#E2E8F0] divide-y divide-[#E2E8F0]">
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-              <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
+          {/* Structured Metadata in Two Columns */}
+          <dl className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4 py-4 border-t border-b border-[#E2E8F0]">
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
                 Institución custodia
               </dt>
-              <dd className="sm:col-span-2 text-sm font-medium text-[#0F2C59]">
+              <dd className="mt-1 text-sm font-medium text-[#0F2C59]">
                 {isFeatured
                   ? 'Acervo Histórico'
                   : (record.data.institution && record.data.institution.trim()) ||
                     'Acervo Histórico'}
               </dd>
             </div>
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-              <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                Colección / Fondo documental
+
+            {!isFeatured && record.data.recordClass?.trim() ? (
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                  Tipo de Registro
+                </dt>
+                <dd className="mt-1 text-sm text-[#1A1A1A]">
+                  {record.data.recordClass.trim()}
+                </dd>
+              </div>
+            ) : (
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                  Sub-Fondo
+                </dt>
+                <dd className="mt-1 text-sm text-[#1A1A1A]">{subFondoValue}</dd>
+              </div>
+            )}
+
+            {!isFeatured && record.data.recordClass?.trim() && (
+              <div>
+                <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                  Sub-Fondo
+                </dt>
+                <dd className="mt-1 text-sm text-[#1A1A1A]">{subFondoValue}</dd>
+              </div>
+            )}
+
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                Colección
               </dt>
-              <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">
-                {!isFeatured && record.data.collection && record.data.collection !== fundName
-                  ? `${record.data.collection} · ${fundName}`
-                  : fundName}
-              </dd>
+              <dd className="mt-1 text-sm text-[#1A1A1A]">{collectionValue}</dd>
             </div>
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-              <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                Fecha / Cronología
+
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                Fecha
               </dt>
-              <dd className="sm:col-span-2 text-sm font-mono tabular-nums text-[#1A1A1A]">
+              <dd className="mt-1 text-sm font-mono tabular-nums text-[#1A1A1A]">
                 {date}
               </dd>
             </div>
-            {!isFeatured && (
-              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-                <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                  Autor / Entidad emisora
-                </dt>
-                <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">
-                  {record.data.authorOrIssuer}
-                </dd>
-              </div>
-            )}
-            {isFeatured && (
-              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-                <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                  Procedencia
-                </dt>
-                <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">
-                  {record.data.provenance}
-                </dd>
-              </div>
-            )}
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-              <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-                Soporte y extensión
+
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                Autor(es)
               </dt>
-              <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">
-                {support} · {isFeatured ? record.data.dimensions : record.data.extent}
-              </dd>
+              <dd className="mt-1 text-sm text-[#1A1A1A]">{authorValue}</dd>
             </div>
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-              <dt className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
+
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                Ubicación
+              </dt>
+              <dd className="mt-1 text-sm text-[#1A1A1A]">{locationValue}</dd>
+            </div>
+
+            <div>
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
                 Estado de conservación
               </dt>
-              <dd className="sm:col-span-2 text-sm text-[#1A1A1A]">{conservationState}</dd>
+              <dd className="mt-1 text-sm text-[#1A1A1A]">{conservationState}</dd>
+            </div>
+
+            <div className="md:col-span-2 pt-3 border-t border-[#E2E8F0]">
+              <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                Accesibilidad y Consulta
+              </dt>
+              <dd className="mt-1 space-y-1">
+                <p className="text-sm font-medium text-[#0F2C59]">{accessibility}</p>
+                {accessibilityDescription && (
+                  <p className="text-xs text-[#4A5568] leading-relaxed">
+                    {accessibilityDescription}
+                  </p>
+                )}
+              </dd>
             </div>
           </dl>
 

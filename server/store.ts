@@ -37,9 +37,12 @@ import {
   createSeedRoles,
   createSeedStaffAccounts,
   createSuperAdminRole,
+  DEFAULT_ACCESSIBILITY_OPTIONS,
   DEFAULT_ARCHIVE_NETWORK,
   DEFAULT_BLOG_AUTHORS,
   DEFAULT_BLOG_THEMATIC_LINES,
+  DEFAULT_CONSERVATION_STATES,
+  DEFAULT_EXTERNAL_GAZETTE_SOURCES,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
@@ -71,7 +74,7 @@ export function buildInventoryQrPayload(
     | 'recordClass'
     | 'collection'
     | 'location'
-  > & { institution?: string },
+  > & { institution?: string; subFondo?: string },
   customSiglas?: Record<string, string>
 ): string {
   const institution = item.institution || DEFAULT_INSTITUTION;
@@ -85,6 +88,7 @@ export function buildInventoryQrPayload(
     cls: item.recordClass,
     ins: institution.slice(0, 80),
     cod: getInstitutionSiglas(institution, customSiglas),
+    sub: (item.subFondo || '').slice(0, 80),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   });
@@ -427,11 +431,29 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
   store.systemConfig = {
     ...DEFAULT_SYSTEM_CONFIG,
     ...(store.systemConfig ?? {}),
-    inventoryClasses:
-      store.systemConfig?.inventoryClasses &&
-      store.systemConfig.inventoryClasses.length > 0
-        ? store.systemConfig.inventoryClasses
-        : [...(DEFAULT_SYSTEM_CONFIG.inventoryClasses ?? ['Fondo Documental', 'Colección'])],
+    inventoryClasses: (() => {
+      const existingClasses = store.systemConfig?.inventoryClasses;
+      const defaultClasses = [
+        ...(DEFAULT_SYSTEM_CONFIG.inventoryClasses ?? [
+          'Libro',
+          'Revista',
+          'Documento',
+          'Foto',
+          'Mapa',
+          'Plano',
+        ]),
+      ];
+      if (!existingClasses || existingClasses.length === 0) return defaultClasses;
+      const norm = existingClasses.map((c) => c.trim().toLowerCase());
+      if (
+        norm.length === 2 &&
+        norm.includes('fondo documental') &&
+        norm.includes('colección')
+      ) {
+        return defaultClasses;
+      }
+      return existingClasses;
+    })(),
     inventoryCollections:
       store.systemConfig?.inventoryCollections &&
       store.systemConfig.inventoryCollections.length > 0
@@ -444,6 +466,16 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
               'Preservación y Digitalización',
             ]),
           ],
+    inventoryConservationStates:
+      store.systemConfig?.inventoryConservationStates &&
+      store.systemConfig.inventoryConservationStates.length > 0
+        ? store.systemConfig.inventoryConservationStates
+        : [...DEFAULT_CONSERVATION_STATES],
+    inventoryAccessibilityOptions:
+      Array.isArray(store.systemConfig?.inventoryAccessibilityOptions) &&
+      store.systemConfig.inventoryAccessibilityOptions.length > 0
+        ? store.systemConfig.inventoryAccessibilityOptions
+        : DEFAULT_ACCESSIBILITY_OPTIONS.map((item) => ({ ...item })),
     inventoryInstitutions:
       store.systemConfig?.inventoryInstitutions &&
       store.systemConfig.inventoryInstitutions.length > 0
@@ -474,6 +506,11 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
       store.systemConfig.archiveNetwork.length > 0
         ? store.systemConfig.archiveNetwork
         : DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item })),
+    externalGazetteSources:
+      Array.isArray(store.systemConfig?.externalGazetteSources) &&
+      store.systemConfig.externalGazetteSources.length > 0
+        ? store.systemConfig.externalGazetteSources
+        : DEFAULT_EXTERNAL_GAZETTE_SOURCES.map((item) => ({ ...item })),
   };
 
   const customSiglas = resolveInstitutionSiglasMap(
@@ -485,6 +522,7 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
   );
   store.systemConfig.institutionSiglas = customSiglas;
 
+  const configuredSubFondos = store.systemConfig.inventoryCollections ?? [];
   store.inventory = (store.inventory ?? []).map((item) => {
     const inst = item.institution || DEFAULT_INSTITUTION;
     const expectedSiglas = getInstitutionSiglas(inst, customSiglas);
@@ -494,10 +532,32 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
       inst,
       customSiglas
     );
+    let resolvedSubFondo = item.subFondo;
+    let resolvedCollection = item.collection ?? '';
+    if (resolvedSubFondo === undefined) {
+      const matchedSubFondo = configuredSubFondos.find(
+        (sf) => sf.trim().toLowerCase() === resolvedCollection.trim().toLowerCase()
+      );
+      if (matchedSubFondo) {
+        resolvedSubFondo = matchedSubFondo;
+        resolvedCollection = '';
+      } else {
+        resolvedSubFondo = '';
+      }
+    }
+    const defaultConservation =
+      store.systemConfig.inventoryConservationStates?.[0] || DEFAULT_CONSERVATION_STATES[0];
+    const defaultAccessibility =
+      store.systemConfig.inventoryAccessibilityOptions?.[0]?.name ||
+      DEFAULT_ACCESSIBILITY_OPTIONS[0].name;
     const normalizedItem: InventoryRecord = {
       ...item,
       registroId: migratedRegistroId,
       institution: inst,
+      subFondo: resolvedSubFondo,
+      collection: resolvedCollection,
+      conservationState: (item.conservationState || '').trim() || defaultConservation,
+      accessibility: (item.accessibility || '').trim() || defaultAccessibility,
     };
 
     let hasValidQr = false;

@@ -51,6 +51,8 @@ export interface ArchivalDocument {
   category: Exclude<DocumentCategory, 'Todo'>;
   fundId: FundId;
   fundName: string;
+  recordClass?: string;
+  subFondo?: string;
   collection?: string;
   institution?: string;
   date: string;
@@ -58,7 +60,10 @@ export interface ArchivalDocument {
   authors?: string;
   authorOrIssuer: string;
   referenceCode: string;
-  conservationState: 'Óptimo' | 'Estable — Consulta supervisada' | 'Digitalizado';
+  conservationState: string;
+  accessibility?: string;
+  accessibilityDescription?: string;
+  location?: string;
   support: string;
   extent: string;
   summary: string;
@@ -75,6 +80,9 @@ export interface FeaturedPiece {
   fundName: string;
   referenceCode: string;
   conservationState: string;
+  accessibility?: string;
+  accessibilityDescription?: string;
+  location?: string;
   support: string;
   dimensions: string;
   provenance: string;
@@ -405,6 +413,120 @@ export interface ArchiveNetworkMember {
   websiteUrl?: string;
 }
 
+export interface InventoryAccessibilityOption {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export type ExternalSheetSchemaType = 'decrees' | 'naturalizations' | 'generic';
+
+export interface ExternalSheetSourceConfig {
+  id: string;
+  name: string;
+  schemaType: ExternalSheetSchemaType;
+  sourceUrl: string;
+  sheetName: string;
+  institution?: string;
+  enabledInPublicCatalog: boolean;
+  description?: string;
+  lastTestedAt?: string;
+  lastStatus?: string;
+  lastRowCount?: number;
+}
+
+export interface GazetteDecreeRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  schemaType: 'decrees';
+  rowNumber: number;
+  fechaYear: string;
+  dia: string;
+  mes: string;
+  gazetteRomanYear: string;
+  gazetteNumber: string;
+  gazetteType: string;
+  decreeNumber: string;
+  ente: string;
+  sumario: string;
+  imageUrl: string;
+}
+
+export interface GazetteNaturalizationRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  schemaType: 'naturalizations';
+  rowNumber: number;
+  gazetteNumber: string;
+  gazetteType: string;
+  gazetteYear: string;
+  gazetteDate: string;
+  page: string;
+  column: string;
+  line: string;
+  expediente: string;
+  personName: string;
+  cedula: string;
+  transcriptionDate: string;
+  transcriptor: string;
+  imageUrl: string;
+}
+
+export interface GazetteGenericRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  schemaType: 'generic';
+  rowNumber: number;
+  title: string;
+  subtitle?: string;
+  date?: string;
+  referenceCode?: string;
+  imageUrl?: string;
+  fields: Array<{ key: string; value: string }>;
+}
+
+export type ExternalGazetteRecord =
+  | GazetteDecreeRecord
+  | GazetteNaturalizationRecord
+  | GazetteGenericRecord;
+
+export interface PublicExternalGazetteSource {
+  id: string;
+  name: string;
+  schemaType: ExternalSheetSchemaType;
+  sheetName: string;
+  institution?: string;
+  enabledInPublicCatalog: boolean;
+  configured: boolean;
+  description?: string;
+  lastRowCount?: number;
+  lastStatus?: string;
+}
+
+export interface ExternalGazetteSourceStat {
+  sourceId: string;
+  sourceName: string;
+  schemaType: ExternalSheetSchemaType;
+  matchedCount: number;
+  totalSourceRows?: number;
+  error?: string;
+}
+
+export interface ExternalGazetteSearchResponse {
+  ok: boolean;
+  query: string;
+  page: number;
+  pageSize: number;
+  totalMatched: number;
+  hasMore: boolean;
+  records: ExternalGazetteRecord[];
+  sourceStats: ExternalGazetteSourceStat[];
+  configuredSourcesCount: number;
+}
+
 export interface SystemGeneralConfig {
   institutionName: string;
   subtitle: string;
@@ -423,6 +545,8 @@ export interface SystemGeneralConfig {
   publicReservationsEnabled: boolean;
   inventoryClasses?: string[];
   inventoryCollections?: string[];
+  inventoryConservationStates?: string[];
+  inventoryAccessibilityOptions?: InventoryAccessibilityOption[];
   inventoryInstitutions?: string[];
   institutionSiglas?: Record<string, string>;
   blogThematicLines?: string[];
@@ -430,6 +554,7 @@ export interface SystemGeneralConfig {
   pressCategories?: string[];
   pressAuthors?: string[];
   archiveNetwork?: ArchiveNetworkMember[];
+  externalGazetteSources?: ExternalSheetSourceConfig[];
 }
 
 export interface SlotAvailability {
@@ -478,6 +603,7 @@ export interface InventoryRecord {
   analyst: string;
   recordClass: InventoryClassType;
   institution: string;
+  subFondo: string;
   title: string;
   subtitle: string;
   edition: string;
@@ -495,6 +621,8 @@ export interface InventoryRecord {
   isbn: string;
   issn: string;
   location: string;
+  conservationState: string;
+  accessibility: string;
   imageUrl: string;
   observations: string;
   qrPayload?: string;

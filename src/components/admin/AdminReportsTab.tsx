@@ -642,8 +642,9 @@ export function AdminReportsTab({
         'Registro_ID',
         'Signatura',
         'Institucion',
-        'Clase',
-        'Coleccion',
+        'Tipo_de_Registro',
+        'Sub_Fondo',
+        'Coleccion_de_Libros',
         'Titulo',
         'Autores',
         'Ubicacion_Fisica',
@@ -654,7 +655,8 @@ export function AdminReportsTab({
         item.topographicSignature,
         normalizeInst(item.institution),
         item.recordClass,
-        item.collection,
+        item.subFondo || 'Sin sub-fondo',
+        item.collection || '—',
         item.title,
         item.authors || 'No especificado',
         item.location || 'Por asignar',
@@ -681,7 +683,7 @@ export function AdminReportsTab({
 
       const instMap = new Map<string, { titles: number; copies: number }>();
       const classMap = new Map<string, number>();
-      const colMap = new Map<string, number>();
+      const subFondoMap = new Map<string, number>();
 
       for (const item of filteredInventory) {
         const inst = normalizeInst(item.institution);
@@ -690,11 +692,11 @@ export function AdminReportsTab({
         prevI.copies += item.copiesCount || 1;
         instMap.set(inst, prevI);
 
-        const cls = item.recordClass || 'Sin clase';
+        const cls = item.recordClass || 'Sin tipo de registro';
         classMap.set(cls, (classMap.get(cls) ?? 0) + 1);
 
-        const col = item.collection || 'Sin colección';
-        colMap.set(col, (colMap.get(col) ?? 0) + 1);
+        const sub = item.subFondo || 'Sin sub-fondo';
+        subFondoMap.set(sub, (subFondoMap.get(sub) ?? 0) + 1);
       }
 
       const instBars = Array.from(instMap.entries())
@@ -714,10 +716,10 @@ export function AdminReportsTab({
           color: palette[idx % palette.length],
         }));
 
-      const colBars = Array.from(colMap.entries())
+      const subFondoBars = Array.from(subFondoMap.entries())
         .sort((a, b) => b[1] - a[1])
-        .map(([col, count], idx) => ({
-          label: col,
+        .map(([sub, count], idx) => ({
+          label: sub,
           value: count,
           color: palette[idx % palette.length],
         }));
@@ -736,25 +738,25 @@ export function AdminReportsTab({
         },
         {
           id: 'inventory-class-donut',
-          title: 'Composición por Clase Documental',
-          subtitle: 'Proporción entre Fondos Documentales, Colecciones y otras clases',
+          title: 'Composición por Tipo de Registro',
+          subtitle: 'Proporción entre Libros, Revistas, Documentos, Fotos, Mapas y Planos',
           kind: 'donut',
           unitLabel: 'registros',
           insight: classDonut[0]
-            ? `Clase predominante: ${classDonut[0].label} (${classDonut[0].value} registros).`
+            ? `Tipo predominante: ${classDonut[0].label} (${classDonut[0].value} registros).`
             : undefined,
           data: classDonut,
         },
         {
           id: 'inventory-collection-vbar',
-          title: 'Registros por Colección / Fondo',
-          subtitle: 'Volumen catalogado en cada colección institucional',
+          title: 'Registros por Sub-Fondo',
+          subtitle: 'Volumen catalogado en cada sub-fondo institucional',
           kind: 'vbar',
           unitLabel: 'registros',
-          insight: colBars[0]
-            ? `Colección más nutrida: ${colBars[0].label} (${colBars[0].value} registros).`
+          insight: subFondoBars[0]
+            ? `Sub-Fondo más nutrido: ${subFondoBars[0].label} (${subFondoBars[0].value} registros).`
             : undefined,
-          data: colBars,
+          data: subFondoBars,
         },
       ];
 

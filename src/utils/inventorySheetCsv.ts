@@ -1,6 +1,10 @@
 import writeXlsxFile, { type Row, type Sheet } from 'write-excel-file/browser';
 import readXlsxFile, { type CellValue } from 'read-excel-file/browser';
-import type { InventoryClassType, InventoryRecord } from '../types/archive';
+import type {
+  InventoryAccessibilityOption,
+  InventoryClassType,
+  InventoryRecord,
+} from '../types/archive';
 import { getInstitutionSiglas } from './institutionIds';
 
 export type InventoryImportRowPayload = Omit<InventoryRecord, 'id' | 'updatedAt' | 'qrPayload'>;
@@ -22,12 +26,13 @@ export const GOOGLE_SHEETS_TEMPLATE_HEADERS = [
   'ID o Registro',
   'Fecha de registro',
   'Analista',
-  'Clase',
+  'Tipo de Registro',
   'Institución',
+  'Sub-Fondo',
   'Título',
   'Sub-Título',
   'Edición',
-  'Colección',
+  'Colección de Libros',
   'Tomo',
   'Volúmen',
   'Cantidad de ejemplares',
@@ -41,6 +46,8 @@ export const GOOGLE_SHEETS_TEMPLATE_HEADERS = [
   'ISBN',
   'ISSN',
   'Ubicación',
+  'Estado de conservación',
+  'Accesibilidad y Consulta',
   'Imagen (URL)',
   'Observaciones',
 ] as const;
@@ -49,12 +56,13 @@ const INVENTORY_COLUMN_WIDTHS: { width: number }[] = [
   { width: 18 }, // ID o Registro
   { width: 17 }, // Fecha de registro
   { width: 22 }, // Analista
-  { width: 20 }, // Clase
+  { width: 20 }, // Tipo de Registro
   { width: 28 }, // Institución
+  { width: 28 }, // Sub-Fondo
   { width: 40 }, // Título
   { width: 32 }, // Sub-Título
   { width: 20 }, // Edición
-  { width: 28 }, // Colección
+  { width: 30 }, // Colección de Libros
   { width: 15 }, // Tomo
   { width: 15 }, // Volúmen
   { width: 16 }, // Cantidad de ejemplares
@@ -68,6 +76,8 @@ const INVENTORY_COLUMN_WIDTHS: { width: number }[] = [
   { width: 19 }, // ISBN
   { width: 16 }, // ISSN
   { width: 34 }, // Ubicación
+  { width: 28 }, // Estado de conservación
+  { width: 26 }, // Accesibilidad y Consulta
   { width: 32 }, // Imagen (URL)
   { width: 34 }, // Observaciones
 ];
@@ -93,7 +103,7 @@ function buildDataRow(
   backgroundColor: string
 ): Row {
   return cells.map((cell, index) => {
-    const isCopiesCol = index === 11;
+    const isCopiesCol = index === 12;
     if (isCopiesCol) {
       const numeric = typeof cell === 'number' ? cell : Number.parseInt(String(cell), 10) || 1;
       return {
@@ -128,6 +138,8 @@ export interface InventoryTemplateOptions {
   institutionSiglas?: Record<string, string>;
   classes?: string[];
   collections?: string[];
+  conservationStates?: string[];
+  accessibilityOptions?: InventoryAccessibilityOption[];
   hasGlobalInstitutionAccess?: boolean;
 }
 
@@ -172,13 +184,17 @@ export async function downloadGoogleSheetsTemplateXlsx(
     : [safeDefaultInstitution];
 
   const activeClasses = dedupeNonEmptyStrings(options.classes, [
-    'Colección',
-    'Fondo Documental',
+    'Libro',
+    'Revista',
+    'Documento',
+    'Foto',
+    'Mapa',
+    'Plano',
   ]);
 
   const activeCollections = dedupeNonEmptyStrings(options.collections, [
-    'Biblioteca de Temas Zulianos',
     'Archivo Histórico',
+    'Biblioteca de Temas Zulianos',
     'Hemeroteca y Gacetas Oficiales',
     'Preservación y Digitalización',
   ]);
@@ -187,19 +203,19 @@ export async function downloadGoogleSheetsTemplateXlsx(
     ? dedupeNonEmptyStrings([safeDefaultInstitution, ...activeInstitutions], activeInstitutions)
     : [safeDefaultInstitution];
 
-  const classPrimary = activeClasses.includes('Colección')
-    ? 'Colección'
-    : activeClasses[0] || 'Colección';
-  const classSecondary = activeClasses.includes('Fondo Documental')
-    ? 'Fondo Documental'
+  const classPrimary = activeClasses.includes('Libro')
+    ? 'Libro'
+    : activeClasses[0] || 'Libro';
+  const classSecondary = activeClasses.includes('Documento')
+    ? 'Documento'
     : activeClasses[1] || classPrimary;
 
-  const colPrimary = activeCollections.includes('Biblioteca de Temas Zulianos')
+  const subFondoPrimary = activeCollections.includes('Biblioteca de Temas Zulianos')
     ? 'Biblioteca de Temas Zulianos'
     : activeCollections[0] || 'Biblioteca de Temas Zulianos';
-  const colSecondary = activeCollections.includes('Archivo Histórico')
+  const subFondoSecondary = activeCollections.includes('Archivo Histórico')
     ? 'Archivo Histórico'
-    : activeCollections[1] || colPrimary;
+    : activeCollections[1] || subFondoPrimary;
 
   const primaryInst = orderedSampleInstitutions[0] || safeDefaultInstitution;
   const secondaryInst =
@@ -214,15 +230,16 @@ export async function downloadGoogleSheetsTemplateXlsx(
     safeAnalyst,
     classPrimary,
     primaryInst,
+    subFondoPrimary,
     'Crónica Histórica del Zulia (Fila de ejemplo — reemplazar o eliminar)',
     'Edición anotada para estudios regionales',
     '1.ª Edición',
-    colPrimary,
+    'Fuentes para la historia regional del Zulia',
     'Tomo I',
     'Vol. 1',
     2,
     'Juan Besson',
-    'Resumen analítico de ejemplo para mostrar cómo cargar obras bibliográficas asociando su Institución custodio.',
+    'Resumen analítico de ejemplo para mostrar cómo cargar obras bibliográficas asociando su Institución, Sub-Fondo y Colección de Libros (si aplica).',
     'Historia Regional | Maracaibo | Zulia',
     'Editorial Hermanos Belloso Rossell',
     '1945',
@@ -231,6 +248,9 @@ export async function downloadGoogleSheetsTemplateXlsx(
     '978-980-232-001-1',
     '',
     'Biblioteca Zuliana · Sala B · Estante 01',
+    (options.conservationStates && options.conservationStates[0]) || 'Óptimo',
+    (options.accessibilityOptions && options.accessibilityOptions[0]?.name) ||
+      'Consulta libre',
     '',
     'Fila de ejemplo incluida como guía de formato multi-institución.',
   ];
@@ -241,15 +261,16 @@ export async function downloadGoogleSheetsTemplateXlsx(
     safeAnalyst,
     classSecondary,
     secondaryInst,
+    subFondoSecondary,
     'Expediente Administrativo de la Casa Consistorial (Fila de ejemplo)',
     'Comunicaciones oficiales y actas institucionales',
     'Manuscrito original',
-    colSecondary,
+    '',
     'Legajo 04',
     '42 folios',
     1,
     'Gobernación del Estado Zulia',
-    'Ejemplo de documento histórico con su institución custodio, signatura topográfica y ubicación física.',
+    'Ejemplo de documento histórico con su institución custodio, sub-fondo, signatura topográfica y ubicación física.',
     'Archivo Histórico | Capitulación | Siglo XIX',
     'Secretaría General de Gobierno',
     '1888-05-14',
@@ -258,6 +279,10 @@ export async function downloadGoogleSheetsTemplateXlsx(
     '',
     '',
     'Bóveda Climatizada A · Estante 02 · Caja 01',
+    (options.conservationStates && options.conservationStates[1]) ||
+      'Estable — Consulta supervisada',
+    (options.accessibilityOptions && options.accessibilityOptions[1]?.name) ||
+      'Consulta limitada',
     '',
     'Consulta supervisada con guantes de algodón.',
   ];
@@ -277,10 +302,11 @@ export async function downloadGoogleSheetsTemplateXlsx(
       safeAnalyst,
       classSecondary,
       thirdInst,
+      subFondoSecondary,
       'Epistolario y Documentos Próceres del Zulia (Fila de ejemplo)',
       'Correspondencia militar y administrativa',
       'Edición facsimilar',
-      colSecondary,
+      '',
       'Carpeta 02',
       '18 folios',
       1,
@@ -294,6 +320,9 @@ export async function downloadGoogleSheetsTemplateXlsx(
       '',
       '',
       'Sala Histórica · Vitrina 03',
+      (options.conservationStates && options.conservationStates[2]) || 'Digitalizado',
+      (options.accessibilityOptions && options.accessibilityOptions[0]?.name) ||
+        'Consulta libre',
       '',
       'Fila de ejemplo para una tercera institución configurada.',
     ];
@@ -320,21 +349,24 @@ export async function downloadGoogleSheetsTemplateXlsx(
     ['1. ID o Registro', `Código único del inventario con siglas institucionales (ej. INV-${getInstitutionSiglas(safeDefaultInstitution, options.institutionSiglas)}-2026-0020; prefijos configurados: ${activeSiglasExamples}). Si lo deja vacío, el sistema generará el ID correlativo con las siglas de la institución y su código QR automáticamente.`],
     ['2. Fecha de registro', 'Formato recomendado AAAA-MM-DD (ej. 2026-12-08). Si se omite, se asigna la fecha del día de carga.'],
     ['3. Analista', 'Nombre del catalogador o analista responsable del registro.'],
-    ['4. Clase', `Opciones configuradas en Configuración General: ${activeClasses.join(' | ')}.`],
+    ['4. Tipo de Registro', `Opciones configuradas en Configuración General: ${activeClasses.join(' | ')}.`],
     ['5. Institución', institutionInstruction],
-    ['6. Título (Obligatorio)', 'Título principal del libro, gaceta, mapa o expediente documental.'],
-    ['7. Sub-Título', 'Subtítulo o descriptor secundario de la obra o documento.'],
-    ['8. Edición', 'Número de edición o indicación archivística (ej. 1.ª Edición, Manuscrito original).'],
-    ['9. Colección', `Opciones configuradas en Configuración General: ${activeCollections.join(' | ')}.`],
-    ['10. Tomo / 11. Volúmen', 'Tomo, legajo, volumen o cantidad de folios según corresponda.'],
-    ['12. Cantidad de ejemplares', 'Número entero mayor o igual a 1.'],
-    ['13. Autor(es)', 'Autor personal o institución emisora (puede separar múltiples autores con punto y coma).'],
-    ['14. Resumen Analítico', 'Síntesis del contenido histórico, temático o administrativo de la pieza.'],
-    ['15. Etiquetas de contenido', 'Separe múltiples descriptores con barra vertical "|" o coma "," (ej. Maracaibo | Siglo XIX).'],
-    ['16. Editorial / 17. Fecha publicación / 18. Idioma', 'Datos de edición o despacho emisor, año o fecha exacta, e idioma principal.'],
-    ['19. Signatura Topográfica (Obligatorio)', 'Código único de localización archivística (ej. AHEZ-BTZ-0014-BAR).'],
-    ['20. ISBN / 21. ISSN / 22. Ubicación', 'Identificadores bibliográficos normalizados y ubicación física exacta (Bóveda, Sala, Estante, Caja).'],
-    ['23. Imagen (URL) / 24. Observaciones', 'URL de portada o digitalización y notas de conservación o consulta.'],
+    ['6. Sub-Fondo', `Sub-Fondo archivístico o sección configurada: ${activeCollections.join(' | ')}.`],
+    ['7. Título (Obligatorio)', 'Título principal del libro, revista, documento, mapa o plano.'],
+    ['8. Sub-Título', 'Subtítulo o descriptor secundario de la obra o documento.'],
+    ['9. Edición', 'Número de edición o indicación archivística (ej. 1.ª Edición, Manuscrito original).'],
+    ['10. Colección de Libros', 'Nombre de la colección editorial o bibliográfica a la que pertenece el libro (opcional, dejar vacío si no aplica).'],
+    ['11. Tomo / 12. Volúmen', 'Tomo, legajo, volumen o cantidad de folios según corresponda.'],
+    ['13. Cantidad de ejemplares', 'Número entero mayor o igual a 1.'],
+    ['14. Autor(es)', 'Autor personal o institución emisora (puede separar múltiples autores con punto y coma).'],
+    ['15. Resumen Analítico', 'Síntesis del contenido histórico, temático o administrativo de la pieza.'],
+    ['16. Etiquetas de contenido', 'Separe múltiples descriptores con barra vertical "|" o coma "," (ej. Maracaibo | Siglo XIX).'],
+    ['17. Editorial / 18. Fecha publicación / 19. Idioma', 'Datos de edición o despacho emisor, año o fecha exacta, e idioma principal.'],
+    ['20. Signatura Topográfica (Obligatorio)', 'Código único de localización archivística (ej. AHEZ-BTZ-0014-BAR).'],
+    ['21. ISBN / 22. ISSN / 23. Ubicación', 'Identificadores bibliográficos normalizados y ubicación física exacta (Bóveda, Sala, Estante, Caja).'],
+    ['24. Estado de conservación', `Opciones configuradas en Configuración General: ${dedupeNonEmptyStrings(options.conservationStates, ['Óptimo', 'Estable — Consulta supervisada', 'Digitalizado', 'Delicado — Requiere estabilización', 'En restauración']).join(' | ')}.`],
+    ['25. Accesibilidad y Consulta', `Tipo de acceso configurado en Configuración General: ${(options.accessibilityOptions && options.accessibilityOptions.length > 0 ? options.accessibilityOptions.map((o) => o.name) : ['Consulta libre', 'Consulta limitada', 'Consulta restringida', 'Solo reproducción digital']).join(' | ')}.`],
+    ['26. Imagen (URL) / 27. Observaciones', 'URL de portada o digitalización y notas adicionales de catalogación o consulta.'],
     ['Encabezados y filas EJEMPLO-*', 'La fila 1 (encabezados) nunca se importa como registro. Las filas EJEMPLO-* pueden eliminarse o ser omitidas automáticamente durante la carga (máximo 500 registros por lote).'],
   ];
 
@@ -390,10 +422,49 @@ export async function downloadGoogleSheetsTemplateXlsx(
     ),
   };
 
+  const activeConservationStates = dedupeNonEmptyStrings(options.conservationStates, [
+    'Óptimo',
+    'Estable — Consulta supervisada',
+    'Digitalizado',
+    'Delicado — Requiere estabilización',
+    'En restauración',
+  ]);
+  const activeAccessibilityOptions: InventoryAccessibilityOption[] =
+    options.accessibilityOptions && options.accessibilityOptions.length > 0
+      ? options.accessibilityOptions
+      : [
+          {
+            id: 'acc-libre',
+            name: 'Consulta libre',
+            description:
+              'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+          },
+          {
+            id: 'acc-limitada',
+            name: 'Consulta limitada',
+            description:
+              'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+          },
+          {
+            id: 'acc-restringida',
+            name: 'Consulta restringida',
+            description:
+              'Acceso reservado por fragilidad física o disposición normativa; requiere autorización previa de la Dirección.',
+          },
+          {
+            id: 'acc-digital',
+            name: 'Solo reproducción digital',
+            description:
+              'Original resguardado en bóveda por preservación; disponible únicamente mediante facsímil o copia digitalizada.',
+          },
+        ];
+
   const maxCatalogRows = Math.max(
     activeInstitutions.length,
     activeClasses.length,
     activeCollections.length,
+    activeConservationStates.length,
+    activeAccessibilityOptions.length,
     1
   );
 
@@ -419,7 +490,7 @@ export async function downloadGoogleSheetsTemplateXlsx(
       },
       {
         type: String,
-        value: 'Clases Configuradas',
+        value: 'Tipos de Registro Configurados',
         fontWeight: 'bold',
         textColor: '#FFFFFF',
         backgroundColor: '#0F2C59',
@@ -428,7 +499,34 @@ export async function downloadGoogleSheetsTemplateXlsx(
       },
       {
         type: String,
-        value: 'Colecciones / Fondos Configurados',
+        value: 'Sub-Fondos Configurados',
+        fontWeight: 'bold',
+        textColor: '#FFFFFF',
+        backgroundColor: '#0F2C59',
+        height: 26,
+        alignVertical: 'center',
+      },
+      {
+        type: String,
+        value: 'Estados de Conservación',
+        fontWeight: 'bold',
+        textColor: '#FFFFFF',
+        backgroundColor: '#0F2C59',
+        height: 26,
+        alignVertical: 'center',
+      },
+      {
+        type: String,
+        value: 'Accesibilidad y Consulta',
+        fontWeight: 'bold',
+        textColor: '#FFFFFF',
+        backgroundColor: '#0F2C59',
+        height: 26,
+        alignVertical: 'center',
+      },
+      {
+        type: String,
+        value: 'Descripción de Accesibilidad',
         fontWeight: 'bold',
         textColor: '#FFFFFF',
         backgroundColor: '#0F2C59',
@@ -444,6 +542,7 @@ export async function downloadGoogleSheetsTemplateXlsx(
     const siglasValue = instValue
       ? getInstitutionSiglas(instValue, options.institutionSiglas)
       : '';
+    const accOpt = activeAccessibilityOptions[i];
     catalogRows.push([
       {
         type: String,
@@ -486,13 +585,51 @@ export async function downloadGoogleSheetsTemplateXlsx(
         borderColor: '#E2E8F0',
         borderStyle: 'thin',
       },
+      {
+        type: String,
+        value: activeConservationStates[i] ?? '',
+        textColor: '#1A1A1A',
+        backgroundColor: bg,
+        wrap: true,
+        alignVertical: 'top',
+        borderColor: '#E2E8F0',
+        borderStyle: 'thin',
+      },
+      {
+        type: String,
+        value: accOpt?.name ?? '',
+        textColor: '#1A1A1A',
+        backgroundColor: bg,
+        wrap: true,
+        alignVertical: 'top',
+        borderColor: '#E2E8F0',
+        borderStyle: 'thin',
+      },
+      {
+        type: String,
+        value: accOpt?.description ?? '',
+        textColor: '#4A5568',
+        backgroundColor: bg,
+        wrap: true,
+        alignVertical: 'top',
+        borderColor: '#E2E8F0',
+        borderStyle: 'thin',
+      },
     ]);
   }
 
   const catalogSheet: Sheet<never> = {
     sheet: 'Catalogo_Configuracion',
     stickyRowsCount: 1,
-    columns: [{ width: 38 }, { width: 18 }, { width: 28 }, { width: 40 }],
+    columns: [
+      { width: 34 },
+      { width: 16 },
+      { width: 26 },
+      { width: 34 },
+      { width: 32 },
+      { width: 26 },
+      { width: 52 },
+    ],
     data: catalogRows,
   };
 
@@ -524,10 +661,11 @@ export async function exportInventoryXlsx(records: InventoryRecord[]): Promise<v
           item.analyst,
           item.recordClass,
           item.institution || 'Acervo Histórico',
+          item.subFondo || '',
           item.title,
           item.subtitle,
           item.edition,
-          item.collection,
+          item.collection || '',
           item.tome,
           item.volume,
           item.copiesCount,
@@ -541,6 +679,8 @@ export async function exportInventoryXlsx(records: InventoryRecord[]): Promise<v
           item.isbn,
           item.issn,
           item.location,
+          item.conservationState || 'Estable — Consulta supervisada',
+          item.accessibility || 'Consulta libre',
           item.imageUrl,
           item.observations,
         ],
@@ -580,6 +720,9 @@ const HEADER_TO_FIELD_MAP: Record<string, keyof InventoryImportRowPayload | 'con
   registrationdate: 'registrationDate',
   analista: 'analyst',
   analyst: 'analyst',
+  tipo_de_registro: 'recordClass',
+  tipo_registro: 'recordClass',
+  tiporegistro: 'recordClass',
   clase: 'recordClass',
   clase_fondo_documental_o_coleccion: 'recordClass',
   recordclass: 'recordClass',
@@ -590,6 +733,8 @@ const HEADER_TO_FIELD_MAP: Record<string, keyof InventoryImportRowPayload | 'con
   sede: 'institution',
   institution: 'institution',
   entidad: 'institution',
+  sub_fondo: 'subFondo',
+  subfondo: 'subFondo',
   titulo: 'title',
   title: 'title',
   sub_titulo: 'subtitle',
@@ -597,6 +742,9 @@ const HEADER_TO_FIELD_MAP: Record<string, keyof InventoryImportRowPayload | 'con
   subtitle: 'subtitle',
   edicion: 'edition',
   edition: 'edition',
+  coleccion_de_libros: 'collection',
+  coleccion_libros: 'collection',
+  coleccion_fondo: 'collection',
   coleccion: 'collection',
   collection: 'collection',
   tomo: 'tome',
@@ -631,7 +779,17 @@ const HEADER_TO_FIELD_MAP: Record<string, keyof InventoryImportRowPayload | 'con
   isbn: 'isbn',
   issn: 'issn',
   ubicacion: 'location',
+  ubicacion_fisica: 'location',
   location: 'location',
+  estado_de_conservacion: 'conservationState',
+  estado_conservacion: 'conservationState',
+  conservacion: 'conservationState',
+  conservationstate: 'conservationState',
+  accesibilidad_y_consulta: 'accessibility',
+  acesesibilidad_y_consulta: 'accessibility',
+  accesibilidad_consulta: 'accessibility',
+  accesibilidad: 'accessibility',
+  accessibility: 'accessibility',
   imagen_url: 'imageUrl',
   imagen: 'imageUrl',
   imageurl: 'imageUrl',
@@ -711,6 +869,8 @@ export interface InventorySheetParseOptions {
   configuredInstitutions?: string[];
   configuredClasses?: string[];
   configuredCollections?: string[];
+  configuredConservationStates?: string[];
+  configuredAccessibilityNames?: string[];
   lockToDefaultInstitution?: boolean;
 }
 
@@ -748,8 +908,13 @@ export function parseSpreadsheetMatrix(
   }
 
   const headerCells = matrix[0];
-  const columnFieldMap = headerCells.map(
-    (h) => HEADER_TO_FIELD_MAP[normalizeHeaderKey(h)] ?? null
+  const normalizedHeaderKeys = headerCells.map((h) => normalizeHeaderKey(h));
+  const columnFieldMap = normalizedHeaderKeys.map(
+    (k) => HEADER_TO_FIELD_MAP[k] ?? null
+  );
+  const hasExplicitSubFondoCol = columnFieldMap.includes('subFondo');
+  const hasBookCollectionHeader = normalizedHeaderKeys.some((k) =>
+    ['coleccion_de_libros', 'coleccion_libros', 'coleccion_fondo'].includes(k)
   );
 
   const hasTitleCol = columnFieldMap.includes('title');
@@ -778,17 +943,8 @@ export function parseSpreadsheetMatrix(
     });
 
     const rawClassText = (rowValues.recordClass || '').trim();
-    const rawClass = rawClassText
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
-    const baseClass: InventoryClassType = !rawClassText
-      ? options.configuredClasses?.[0] || 'Colección'
-      : rawClass === 'fondo documental'
-        ? 'Fondo Documental'
-        : rawClass === 'coleccion'
-          ? 'Colección'
-          : rawClassText;
+    const baseClass: InventoryClassType =
+      rawClassText || options.configuredClasses?.[0] || 'Libro';
     const recordClass = canonicalizeOption(baseClass, options.configuredClasses);
 
     const rawInstitution = (rowValues.institution || '').trim();
@@ -812,18 +968,29 @@ export function parseSpreadsheetMatrix(
     const title = rowValues.title || '';
     const topographicSignature = rowValues.topographicSignature || '';
 
+    const rawSubFondo = (rowValues.subFondo || '').trim();
     const rawCollection = (rowValues.collection || '').trim();
-    const defaultColForClass =
-      recordClass === 'Fondo Documental'
-        ? options.configuredCollections?.find((c) =>
-            normalizeTextForCompare(c).includes('archivo')
-          ) ||
-          options.configuredCollections?.[0] ||
-          'Archivo Histórico'
-        : options.configuredCollections?.[0] || 'Biblioteca de Temas Zulianos';
-    const resolvedCollection =
-      canonicalizeOption(rawCollection, options.configuredCollections) ||
-      defaultColForClass;
+
+    let resolvedSubFondo = canonicalizeOption(
+      rawSubFondo,
+      options.configuredCollections
+    );
+    let resolvedCollection = rawCollection;
+
+    if (
+      !hasExplicitSubFondoCol &&
+      !hasBookCollectionHeader &&
+      rawCollection &&
+      options.configuredCollections?.some(
+        (c) => normalizeTextForCompare(c) === normalizeTextForCompare(rawCollection)
+      )
+    ) {
+      resolvedSubFondo = canonicalizeOption(
+        rawCollection,
+        options.configuredCollections
+      );
+      resolvedCollection = '';
+    }
 
     const payload: InventoryImportRowPayload = {
       registroId,
@@ -838,6 +1005,7 @@ export function parseSpreadsheetMatrix(
       title,
       subtitle: rowValues.subtitle || '',
       edition: rowValues.edition || '',
+      subFondo: resolvedSubFondo,
       collection: resolvedCollection,
       tome: rowValues.tome || '',
       volume: rowValues.volume || '',
@@ -852,6 +1020,20 @@ export function parseSpreadsheetMatrix(
       isbn: rowValues.isbn || '',
       issn: rowValues.issn || '',
       location: rowValues.location || '',
+      conservationState:
+        canonicalizeOption(
+          rowValues.conservationState ||
+            options.configuredConservationStates?.[1] ||
+            'Estable — Consulta supervisada',
+          options.configuredConservationStates
+        ) || 'Estable — Consulta supervisada',
+      accessibility:
+        canonicalizeOption(
+          rowValues.accessibility ||
+            options.configuredAccessibilityNames?.[0] ||
+            'Consulta libre',
+          options.configuredAccessibilityNames
+        ) || 'Consulta libre',
       imageUrl: rowValues.imageUrl || '',
       observations: rowValues.observations || '',
     };

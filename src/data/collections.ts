@@ -10,6 +10,10 @@ import heroArchiveImg from '../assets/images/hero_zulia_archive_1796148182074.jp
 import instAcervoImg from '../assets/images/inst_acervo_historico_1796330263798.jpg';
 import instCapitulacionImg from '../assets/images/inst_casa_capitulacion_1796330264539.jpg';
 import instUrdanetaImg from '../assets/images/inst_museo_urdaneta_1796330264348.jpg';
+import logoAgnImg from '../assets/images/logo_archivo_agn_1796929931695.jpg';
+import logoAhezImg from '../assets/images/logo_archivo_ahez_1796929931253.jpg';
+import logoLuzImg from '../assets/images/logo_archivo_luz_1796929932471.jpg';
+import logoUrdanetaImg from '../assets/images/logo_archivo_urdaneta_1796929932106.jpg';
 import type {
   ArchivalDocument,
   ArchiveNetworkMember,
@@ -17,11 +21,10 @@ import type {
   BulletinItemType,
   CollectionFund,
   ConsultationStep,
-  DocumentCategory,
   FeaturedPiece,
-  InstitutionInfo,
   InstitutionalBranch,
   InstitutionalMetric,
+  InstitutionInfo,
 } from '../types/archive';
 
 export const DEFAULT_INSTITUTIONS: string[] = [
@@ -29,6 +32,25 @@ export const DEFAULT_INSTITUTIONS: string[] = [
   'Casa de la Capitulación',
   'Museo Histórico Rafael Urdaneta',
 ];
+
+export const HERO_MEDIA = {
+  imageUrl: heroArchiveImg,
+  imageAlt:
+    'Sala de lectura e investigación del Acervo Histórico del Estado Zulia con volúmenes encuadernados y mesa de consulta documental',
+  caption:
+    'Sala de Investigadores del Acervo Histórico del Estado Zulia · Maracaibo.',
+};
+
+export const INSTITUTION_INFO: InstitutionInfo = {
+  name: 'Acervo Histórico del Estado Zulia',
+  subtitle: 'Patrimonio y Memoria Documental',
+  city: 'Maracaibo, Estado Zulia, Venezuela',
+  address: 'Casco Histórico de Maracaibo, Av. 4 (Obispo Lazo) con Calle 95 (Venezuela)',
+  hours: 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.',
+  email: 'investigacion@acervohistoricozulia.gob.ve',
+  phone: '+58 (261) 722-0418',
+  readingRoomCapacity: 'Atención presencial previa solicitud de turno y consulta de inventario',
+};
 
 export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
   {
@@ -39,7 +61,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Ente Rector Archivístico Regional',
     description:
       'Custodia los fondos documentales provinciales y republicanos del Zulia, las Gacetas Oficiales desde el siglo XIX, prensa histórica y la Biblioteca de Temas Zulianos.',
-    logoUrl: '/src/assets/images/logo_archivo_ahez_1796929931253.jpg',
+    logoUrl: logoAhezImg,
   },
   {
     id: 'red-agn',
@@ -49,7 +71,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Sistema Nacional de Archivos',
     description:
       'Organismo rector de la preservación documental nacional y enlace cooperativo de repositorios históricos regionales para normalización e intercambio archivístico.',
-    logoUrl: '/src/assets/images/logo_archivo_agn_1796929931695.jpg',
+    logoUrl: logoAgnImg,
   },
   {
     id: 'red-ccmh',
@@ -69,7 +91,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Colección Bolivariana y Militar',
     description:
       'Repositorio documental y museístico consagrado al epistolario, diarios de campaña y memoria histórica del General en Jefe Rafael Urdaneta.',
-    logoUrl: '/src/assets/images/logo_archivo_urdaneta_1796929932106.jpg',
+    logoUrl: logoUrdanetaImg,
   },
   {
     id: 'red-ahluz',
@@ -79,127 +101,91 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Memoria Académica y Universitaria',
     description:
       'Preserva actas rectorales, expedientes académicos, tesis fundacionales y publicaciones científicas que documentan la historia educativa zuliana.',
-    logoUrl: '/src/assets/images/logo_archivo_luz_1796929932471.jpg',
-  },
-];
-
-export const INSTITUTION_INFO: InstitutionInfo = {
-  name: 'Acervo Histórico del Estado Zulia',
-  subtitle: 'Ente Rector de la Política Archivística Regional',
-  city: 'Maracaibo, Estado Zulia, Venezuela',
-  address: 'Av. El Milagro con Calle 93 (Padilla), Edificio Palacio de Cóndores, PB',
-  hours: 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.',
-  email: 'consultas@acervohistoricozulia.gob.ve',
-  phone: '+58 (261) 722-4810',
-  readingRoomCapacity: '16 puestos de lectura con mesas para consulta de gran formato',
-};
-
-export const HERO_MEDIA = {
-  imageUrl: heroArchiveImg,
-  imageAlt:
-    'Sala de consulta e investigadores examinando volúmenes históricos en el Acervo Histórico del Estado Zulia',
-  caption:
-    'Sala de lectura y estantería patrimonial de los fondos documentales y bibliográficos del Estado Zulia, Maracaibo.',
-};
-
-export const ARCHIVE_CATEGORIES: DocumentCategory[] = [
-  'Todo',
-  'Gacetas Oficiales',
-  'Prensa Histórica',
-  'Libros Zulianos',
-  'Manuscritos',
-];
-
-export const BULLETIN_CATEGORIES: BulletinItemType[] = [
-  'Todo',
-  'Paleografía y Diplomática',
-  'Cartografía y Economía',
-  'Hemerografía',
-  'Conservación Científica',
-  'Historia Urbana',
-];
-
-export const INSTITUTIONAL_METRICS: InstitutionalMetric[] = [
-  {
-    id: 'metric-folios',
-    value: '284.000+',
-    label: 'Folios y expedientes históricos',
-    detail: 'Actas provinciales, protocolos y legajos coloniales y republicanos desde 1775.',
-  },
-  {
-    id: 'metric-gacetas',
-    value: '1878–2026',
-    label: 'Serie hemerográfica oficial',
-    detail: 'Colección continua de Gacetas Oficiales del Estado Zulia y prensa marabina.',
-  },
-  {
-    id: 'metric-biblioteca',
-    value: '18.400',
-    label: 'Volúmenes zulianos catalogados',
-    detail: 'Ediciones de historia regional, literatura, geografía y cronistas del Lago.',
-  },
-  {
-    id: 'metric-instituciones',
-    value: '3 sedes',
-    label: 'Red patrimonial articulada',
-    detail: 'Acervo Histórico, Casa de la Capitulación y Museo Histórico Rafael Urdaneta.',
+    logoUrl: logoLuzImg,
   },
 ];
 
 export const INSTITUTIONAL_BRANCHES: InstitutionalBranch[] = [
   {
     id: 'acervo-historico',
-    indexLabel: '01 · Ente Rector',
-    roleLabel: 'Política Archivística y Fondo Documental',
+    indexLabel: '01',
+    roleLabel: 'Sede Central y Ente Rector',
     name: 'Acervo Histórico',
     description:
-      'Sede rectora de la política archivística del Estado Zulia. Custodia los fondos manuscritos provinciales, las Gacetas Oficiales desde el siglo XIX, la prensa histórica y la Biblioteca de Temas Zulianos.',
-    servicesHeading: 'Fondos bajo custodia',
+      'Resguarda los fondos administrativos, actas de la Diputación Provincial, la colección seriada de Gacetas Oficiales y la prensa histórica regional bajo control microclimático.',
+    servicesHeading: 'Fondos y servicios en sede',
     services: [
-      'Archivo Histórico de la Provincia de Maracaibo (ss. XVIII–XX)',
-      'Hemeroteca Oficial del Estado Zulia y prensa marabina',
-      'Biblioteca de Temas Zulianos y Laboratorio de Conservación',
+      'Archivo Histórico y Actas Capitulares (siglos XVIII–XX)',
+      'Hemeroteca Oficial y Prensa Histórica de Maracaibo',
+      'Laboratorio Técnico de Preservación y Digitalización',
     ],
     imageUrl: instAcervoImg,
-    imageAlt: 'Sala de archivo y consulta documental del Acervo Histórico del Estado Zulia',
-    actionLabel: 'Explorar colección en catálogo',
+    imageAlt: 'Fachada patrimonial y sala de lectura del Acervo Histórico del Estado Zulia',
+    actionLabel: 'Consultar catálogo AHEZ',
     targetSectionId: 'catalogo',
   },
   {
     id: 'casa-capitulacion',
-    indexLabel: '02 · Monumento Histórico Nacional',
-    roleLabel: 'Memoria Colonial y Tratado de 1823',
+    indexLabel: '02',
+    roleLabel: 'Patrimonio Capitular e Independencia',
     name: 'Casa de la Capitulación',
     description:
-      'Residencia colonial emblemática frente a la Plaza Bolívar donde en 1823 se firmó el Tratado de Capitulación tras la Batalla Naval del Lago de Maracaibo. Conserva colección documental, cartográfica y bibliográfica sobre el período colonial e independentista.',
-    servicesHeading: 'Fondos bajo custodia',
+      'Monumento histórico donde se suscribió la Capitulación de Maracaibo (1823). Conserva bibliografía historiográfica zuliana, cartas hidrográficas y copiadores republicanos.',
+    servicesHeading: 'Custodia y atención en sala',
     services: [
-      'Documentación de la Intendencia y Capitanía de Maracaibo (1775–1823)',
-      'Fondo de la Batalla Naval del Lago y Tratado de Capitulación',
-      'Cartografía histórica y mobiliario documental del siglo XIX',
+      'Colección historiográfica y tratados de emancipación',
+      'Cartografía lacustre y planos portuarios del siglo XIX–XX',
+      'Consulta programada y visitas académicas guiadas',
     ],
     imageUrl: instCapitulacionImg,
-    imageAlt: 'Fachada patrimonial e interior documental de la Casa de la Capitulación en Maracaibo',
-    actionLabel: 'Explorar colección en catálogo',
+    imageAlt: 'Patio colonial y galería de la Casa de la Capitulación en Maracaibo',
+    actionLabel: 'Explorar sede Capitulación',
     targetSectionId: 'catalogo',
   },
   {
     id: 'museo-urdaneta',
-    indexLabel: '03 · Museo Histórico',
-    roleLabel: 'Legado Urdanetiano y Bolivariano',
+    indexLabel: '03',
+    roleLabel: 'Archivo Bolivariano y Regional',
     name: 'Museo Histórico Rafael Urdaneta',
     description:
-      'Institución consagrada al estudio y difusión de la vida, correspondencia, campañas militares y obra civil del General en Jefe Rafael Urdaneta. Resguarda piezas bibliográficas, impresos oficiales y fondos iconográficos de la época emancipadora.',
-    servicesHeading: 'Fondos bajo custodia',
+      'Espacio consagrado a la memoria del prócer zuliano Rafael Urdaneta y la historia institucional de la región; custodia ediciones conmemorativas, expedientes cívicos y obras de referencia.',
+    servicesHeading: 'Colecciones destacadas',
     services: [
-      'Epistolario y documentos militares del General Rafael Urdaneta',
-      'Biblioteca Bolivariana y de Historia de la Independencia',
-      'Fondo iconográfico, medallero y prensa conmemorativa zuliana',
+      'Biblioteca de Temas Zulianos y ediciones universitarias',
+      'Expedientes civiles, beneficencia y memorias oficiales',
+      'Salas expositivas y consulta documental acreditada',
     ],
     imageUrl: instUrdanetaImg,
-    imageAlt: 'Salas de exhibición y biblioteca histórica del Museo Histórico Rafael Urdaneta',
-    actionLabel: 'Explorar colección en catálogo',
+    imageAlt: 'Sala museográfica del Museo Histórico Rafael Urdaneta en Maracaibo',
+    actionLabel: 'Explorar sede Urdaneta',
     targetSectionId: 'catalogo',
+  },
+];
+
+export const INSTITUTIONAL_METRICS: InstitutionalMetric[] = [
+  {
+    id: 'metric-folios',
+    value: '180.000+',
+    label: 'Folios y piezas documentales',
+    detail: 'Series manuscritas, actas capitulares, expedientes administrativos y legajos históricos.',
+  },
+  {
+    id: 'metric-periodicos',
+    value: '1856–1985',
+    label: 'Arco hemerográfico regional',
+    detail: 'Gacetas Oficiales, El Posta del Comercio, El Fonógrafo y prensa histórica del Zulia.',
+  },
+  {
+    id: 'metric-biblioteca',
+    value: '14.200+',
+    label: 'Volúmenes en biblioteca zuliana',
+    detail: 'Obras historiográficas, ensayos cívicos, anales universitarios y bibliografía de referencia.',
+  },
+  {
+    id: 'metric-digital',
+    value: '92.000',
+    label: 'Capturas digitales máster',
+    detail: 'Imágenes cenitales calibradas bajo normativa ISO 18916 para preservación preventiva.',
   },
 ];
 
@@ -207,53 +193,53 @@ export const COLLECTION_FUNDS: CollectionFund[] = [
   {
     id: 'archivo-historico',
     title: 'Archivo Histórico',
-    fundLabel: 'Fondo Documental Primario',
-    chronology: '1775 – 1958',
-    volumeEstimate: '1.420 cajas y legajos',
+    fundLabel: 'Sub-Fondo Documental Primario',
+    chronology: '1790 – 1950',
+    volumeEstimate: '48.500 folios catalogados',
     description:
-      'Documentación original de la Provincia de Maracaibo, la Diputación Provincial, actas de cabildo, correspondencia gubernamental, causas civiles y registros portuarios.',
+      'Reúne actas de la Diputación Provincial, copiadores de correspondencia oficial del Ejecutivo Regional, ordenanzas cantonales y expedientes de juntas de beneficencia.',
     highlights: [
-      'Actas de la Diputación Provincial y Concejo Municipal (1830–1899)',
-      'Correspondencia de Gobernadores y Jefaturas Civiles',
-      'Expedientes de navegación lacustre, aduanas y comercio del café',
+      'Libros capitulares y deliberaciones provinciales del siglo XIX',
+      'Correspondencia administrativa con cantones de Perijá, Colón y Bolívar',
+      'Documentación hospitalaria, instrucción pública y hacienda regional',
     ],
     defaultCategory: 'Manuscritos',
     imageUrl: collectionManuscriptsImg,
-    imageAlt: 'Manuscritos históricos encuadernados del Archivo Histórico del Zulia',
+    imageAlt: 'Manuscritos originales en tinta ferrogálica sobre papel verjurado del Archivo Histórico',
   },
   {
     id: 'biblioteca-zuliana',
     title: 'Biblioteca de Temas Zulianos',
-    fundLabel: 'Colección Bibliográfica Especializada',
-    chronology: '1841 – 2026',
-    volumeEstimate: '18.400 títulos',
+    fundLabel: 'Fondo Bibliográfico Especializado',
+    chronology: '1841 – Actualidad',
+    volumeEstimate: '14.200 volúmenes impresos',
     description:
-      'Repertorio bibliográfico fundamental sobre historia, literatura, etnografía, derecho, arquitectura y geografía del Estado Zulia y la cuenca del Lago de Maracaibo.',
+      'Colección consagrada a la producción intelectual, historiográfica y literaria sobre la cuenca del Lago de Maracaibo, incluyendo ediciones príncipe y obras de consulta.',
     highlights: [
-      'Primeras ediciones de Rafael María Baralt, Udón Pérez y Jesús Enrique Lossada',
-      'Obras completas de cronistas zulianos e historia petrolera del Zulia',
-      'Tesis universitarias históricas, folletos conmemorativos y anuarios',
+      'Clásicos de la historiografía venezolana y zuliana (Baralt, Besson)',
+      'Anales de la instalación de la Universidad del Zulia y crónicas urbanas',
+      'Colecciones editoriales conmemorativas de imprentas marabinas',
     ],
     defaultCategory: 'Libros Zulianos',
     imageUrl: collectionBibliotecaImg,
-    imageAlt: 'Estantería de ediciones históricas en la Biblioteca de Temas Zulianos',
+    imageAlt: 'Estantería patrimonial de la Biblioteca de Temas Zulianos con tomos empastados',
   },
   {
     id: 'hemeroteca-gacetas',
     title: 'Hemeroteca y Gacetas Oficiales',
-    fundLabel: 'Publicaciones Oficiales y Prensa',
-    chronology: '1878 – 2026',
-    volumeEstimate: '4.600 tomos encuadernados',
+    fundLabel: 'Serie Legislativa y Prensa Diaria',
+    chronology: '1856 – 1980',
+    volumeEstimate: '6.800 ejemplares seriados',
     description:
-      'Colección hemerográfica seriada de las Gacetas Oficiales del Estado Zulia junto a ejemplares fundacionales de El Fonógrafo, Panorama, La Universidad del Zulia y diarios regionales.',
+      'Compila la colección de Gacetas Oficiales del Estado Zulia junto con títulos fundacionales de la prensa comercial, portuaria y literaria de Maracaibo.',
     highlights: [
-      'Colección oficial de Gacetas del Estado Zulia desde finales del siglo XIX',
-      'Ejemplares del diario El Fonógrafo y El Avisador Maracaibero',
-      'Suplementos culturales, boletines estadísticos y decretos ejecutivos',
+      'Gacetas Oficiales ordinarias y extraordinarias desde el siglo XIX',
+      'Colecciones de El Posta del Comercio, El Fonógrafo y Diario Panorama',
+      'Registros portuarios de cabotaje, decretos y legislación regional',
     ],
     defaultCategory: 'Gacetas Oficiales',
-    imageUrl: featuredGacetaImg,
-    imageAlt: 'Ejemplar original de la Gaceta Oficial del Estado Zulia en mesa de archivo',
+    imageUrl: blogPrensaImg,
+    imageAlt: 'Tipos móviles tipográficos y prensa histórica en la Hemeroteca del Estado Zulia',
   },
   {
     id: 'preservacion-digitalizacion',
@@ -283,7 +269,11 @@ export const FEATURED_PIECE: FeaturedPiece = {
   date: '14 de mayo de 1898',
   fundName: 'Hemeroteca y Gacetas Oficiales',
   referenceCode: 'AHEZ-GOZ-1898-0514',
-  conservationState: 'Estabilizado en guarda neutra · Digitalizado',
+  conservationState: 'Digitalizado',
+  accessibility: 'Consulta libre',
+  accessibilityDescription:
+    'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+  location: 'Hemeroteca Central · Estante 04 · Caja Neutro 12',
   support: 'Papel impreso tipográfico de época, 16 páginas foliadas',
   dimensions: '31,5 × 22,0 cm (formato cuarto mayor)',
   provenance: 'Imprenta del Estado Zulia · Colección Hemerográfica Oficial (ingreso 1974)',
@@ -324,9 +314,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-dpm-1835',
     title: 'Libro de Actas de la Diputación Provincial de Maracaibo (1831–1845)',
     category: 'Manuscritos',
+    recordClass: 'Documento',
     fundId: 'archivo-historico',
     fundName: 'Archivo Histórico',
-    collection: 'Archivo Histórico',
+    subFondo: 'Archivo Histórico',
+    collection: '',
     institution: 'Acervo Histórico',
     date: '1831–1845',
     year: 1835,
@@ -334,6 +326,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Diputación Provincial de Maracaibo',
     referenceCode: 'AHEZ-AH-DPM-1835-003',
     conservationState: 'Estable — Consulta supervisada',
+    accessibility: 'Consulta limitada',
+    accessibilityDescription:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    location: 'Bóveda Climatizada A · Estante 01 · Anaquel 02',
     support: 'Papel verjurado europeo, tinta ferrogálica, 214 folios útiles',
     extent: '214 ff. · Bóveda Climatizada A',
     summary:
@@ -345,9 +341,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-goz-1898',
     title: 'Gaceta Oficial del Estado Zulia — Año XXVI, N° 514',
     category: 'Gacetas Oficiales',
+    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
-    collection: 'Hemeroteca y Gacetas Oficiales',
+    subFondo: 'Hemeroteca y Gacetas Oficiales',
+    collection: '',
     institution: 'Acervo Histórico',
     date: '1898-05-14',
     year: 1898,
@@ -355,6 +353,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Secretaría General de Gobierno del Estado Zulia',
     referenceCode: 'AHEZ-GOZ-1898-0514',
     conservationState: 'Digitalizado',
+    accessibility: 'Consulta libre',
+    accessibilityDescription:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    location: 'Hemeroteca Central · Estante 04 · Caja Neutro 12',
     support: 'Impreso oficial tipográfico, 16 páginas foliadas',
     extent: '16 pp. · Hemeroteca Central',
     summary:
@@ -366,9 +368,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-goz-1904',
     title: 'Gaceta Oficial del Estado Zulia — Año XXXI, N° 842',
     category: 'Gacetas Oficiales',
+    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
-    collection: 'Hemeroteca y Gacetas Oficiales',
+    subFondo: 'Hemeroteca y Gacetas Oficiales',
+    collection: '',
     institution: 'Acervo Histórico',
     date: '1904-03-18',
     year: 1904,
@@ -376,6 +380,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Ejecutivo del Estado Zulia',
     referenceCode: 'AHEZ-GOZ-1904-0842',
     conservationState: 'Digitalizado',
+    accessibility: 'Consulta libre',
+    accessibilityDescription:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    location: 'Hemeroteca Central · Estante 05 · Tomo Anual 1904',
     support: 'Tomo anual encuadernado en media piel',
     extent: 'Año XXXI · Hemeroteca Central',
     summary:
@@ -387,9 +395,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-baralt-1887',
     title: 'Resumen de la Historia de Venezuela',
     category: 'Libros Zulianos',
+    recordClass: 'Libro',
     fundId: 'biblioteca-zuliana',
     fundName: 'Biblioteca de Temas Zulianos',
-    collection: 'Biblioteca de Temas Zulianos',
+    subFondo: 'Biblioteca de Temas Zulianos',
+    collection: 'Clásicos de la Historiografía Zuliana',
     institution: 'Casa de la Capitulación',
     date: '1887',
     year: 1887,
@@ -397,6 +407,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Rafael María Baralt; Ramón Díaz',
     referenceCode: 'AHEZ-BTZ-0014-BAR',
     conservationState: 'Óptimo',
+    accessibility: 'Consulta libre',
+    accessibilityDescription:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    location: 'Biblioteca Zuliana · Sala B · Estante 02 · Anaquel 01',
     support: 'Edición impresa empastada, Tomos I–III',
     extent: '3 tomos · Biblioteca Zuliana',
     summary:
@@ -408,9 +422,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-besson-1943',
     title: 'Historia del Estado Zulia',
     category: 'Libros Zulianos',
+    recordClass: 'Libro',
     fundId: 'biblioteca-zuliana',
     fundName: 'Biblioteca de Temas Zulianos',
-    collection: 'Biblioteca de Temas Zulianos',
+    subFondo: 'Biblioteca de Temas Zulianos',
+    collection: 'Clásicos de la Historiografía Zuliana',
     institution: 'Museo Histórico Rafael Urdaneta',
     date: '1943–1951',
     year: 1943,
@@ -418,6 +434,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Juan Besson',
     referenceCode: 'AHEZ-BTZ-0108-BES',
     conservationState: 'Óptimo',
+    accessibility: 'Consulta libre',
+    accessibilityDescription:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    location: 'Biblioteca Zuliana · Sala B · Estante 03 · Anaquel 04',
     support: 'Encuadernación holandesa, Tomos I–IV',
     extent: 'Serie completa · Biblioteca Zuliana',
     summary:
@@ -429,16 +449,22 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-fonografo-1898',
     title: 'Diario El Fonógrafo — Edición Matutina de Maracaibo',
     category: 'Prensa Histórica',
+    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
-    collection: 'Hemeroteca y Gacetas Oficiales',
+    subFondo: 'Hemeroteca y Gacetas Oficiales',
+    collection: '',
     institution: 'Acervo Histórico',
     date: '1898-10-24',
     year: 1898,
     authors: 'Eduardo López Rivas (Director)',
     authorOrIssuer: 'Imprenta Americana',
     referenceCode: 'AHEZ-HEM-FON-1898-1024',
-    conservationState: 'Estable — Consulta supervisada',
+    conservationState: 'Delicado — Requiere estabilización',
+    accessibility: 'Solo reproducción digital',
+    accessibilityDescription:
+      'Original resguardado en bóveda por preservación; disponible únicamente mediante facsímil o copia digitalizada.',
+    location: 'Hemeroteca Histórica · Estante Horizontal 02 · Bandeja 05',
     support: 'Papel prensa de gran formato encuadernado',
     extent: 'Año XX · N.º 1024',
     summary:
@@ -450,9 +476,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-panorama-1914',
     title: 'Diario Panorama — Edición Inaugural',
     category: 'Prensa Histórica',
+    recordClass: 'Revista',
     fundId: 'preservacion-digitalizacion',
     fundName: 'Preservación y Digitalización',
-    collection: 'Preservación y Digitalización',
+    subFondo: 'Preservación y Digitalización',
+    collection: '',
     institution: 'Acervo Histórico',
     date: '1914-12-01',
     year: 1914,
@@ -460,6 +488,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Talleres Gráficos Panorama',
     referenceCode: 'AHEZ-HEM-PAN-1914-0001',
     conservationState: 'Digitalizado',
+    accessibility: 'Consulta libre',
+    accessibilityDescription:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    location: 'Unidad de Preservación Digital · Estante 01 · Caja 02',
     support: 'Edición facsimilar y captura digital 600 DPI',
     extent: 'Año I · N.º 1',
     summary:
@@ -471,16 +503,22 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-cartografia-1922',
     title: 'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo',
     category: 'Manuscritos',
+    recordClass: 'Mapa',
     fundId: 'preservacion-digitalizacion',
     fundName: 'Preservación y Digitalización',
-    collection: 'Preservación y Digitalización',
+    subFondo: 'Preservación y Digitalización',
+    collection: '',
     institution: 'Casa de la Capitulación',
     date: '1922',
     year: 1922,
     authors: 'Comisión Técnica de Ingenieros del Zulia',
     authorOrIssuer: 'Tipografía Panorama · Maracaibo',
     referenceCode: 'AHEZ-PD-CAR-1922-007',
-    conservationState: 'Digitalizado',
+    conservationState: 'Estable — Consulta supervisada',
+    accessibility: 'Consulta limitada',
+    accessibilityDescription:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    location: 'Mapoteca Climatizada · Planera 03 · Gaveta 02',
     support: 'Impreso técnico con 4 láminas cartográficas plegables',
     extent: '78 pp. + 4 láminas · Mapoteca',
     summary:
@@ -492,9 +530,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-sec-1869',
     title: 'Copiador de Correspondencia Oficial del Ejecutivo Regional',
     category: 'Manuscritos',
+    recordClass: 'Documento',
     fundId: 'archivo-historico',
     fundName: 'Archivo Histórico',
-    collection: 'Archivo Histórico',
+    subFondo: 'Archivo Histórico',
+    collection: '',
     institution: 'Casa de la Capitulación',
     date: '1869',
     year: 1869,
@@ -502,6 +542,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Secretaría General del Estado Soberano del Zulia',
     referenceCode: 'AHEZ-AH-SEC-1869-019',
     conservationState: 'Estable — Consulta supervisada',
+    accessibility: 'Consulta limitada',
+    accessibilityDescription:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    location: 'Bóveda Climatizada A · Estante 02 · Anaquel 01',
     support: 'Libro copiador manuscrito encuadernado en pergamino',
     extent: '180 folios · Bóveda Climatizada A',
     summary:
@@ -513,9 +557,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-ben-1884',
     title: 'Expediente sobre el Hospital de Chiquinquirá y Juntas de Beneficencia',
     category: 'Manuscritos',
+    recordClass: 'Documento',
     fundId: 'archivo-historico',
     fundName: 'Archivo Histórico',
-    collection: 'Archivo Histórico',
+    subFondo: 'Archivo Histórico',
+    collection: '',
     institution: 'Museo Histórico Rafael Urdaneta',
     date: '1884',
     year: 1884,
@@ -523,6 +569,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Junta Administradora de Beneficencia de Maracaibo',
     referenceCode: 'AHEZ-AH-BEN-1884-042',
     conservationState: 'Digitalizado',
+    accessibility: 'Consulta limitada',
+    accessibilityDescription:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    location: 'Bóveda Climatizada A · Estante 03 · Caja ISO 18916-08',
     support: 'Legajo manuscrito en guarda libre de ácido ISO 18916',
     extent: '64 folios · Legajo 42',
     summary:
@@ -534,9 +584,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-luz-1891',
     title: 'Anales de la Instalación de la Universidad del Zulia',
     category: 'Libros Zulianos',
+    recordClass: 'Libro',
     fundId: 'biblioteca-zuliana',
     fundName: 'Biblioteca de Temas Zulianos',
-    collection: 'Biblioteca de Temas Zulianos',
+    subFondo: 'Biblioteca de Temas Zulianos',
+    collection: 'Ediciones Conmemorativas Universitarias',
     institution: 'Museo Histórico Rafael Urdaneta',
     date: '1891-09-11',
     year: 1891,
@@ -544,6 +596,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Imprenta Americana',
     referenceCode: 'AHEZ-BTZ-0049-LUZ',
     conservationState: 'Digitalizado',
+    accessibility: 'Consulta limitada',
+    accessibilityDescription:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    location: 'Biblioteca Zuliana · Sala B · Estante 01 · Vitrina Especial',
     support: 'Edición impresa conmemorativa en papel de algodón',
     extent: '94 páginas · Vitrina Especial',
     summary:
@@ -555,9 +611,11 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     id: 'doc-posta-1856',
     title: 'El Posta del Comercio — Periódico Mercantil y Literario de Maracaibo',
     category: 'Prensa Histórica',
+    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
-    collection: 'Hemeroteca y Gacetas Oficiales',
+    subFondo: 'Hemeroteca y Gacetas Oficiales',
+    collection: '',
     institution: 'Acervo Histórico',
     date: '1856-07-12',
     year: 1856,
@@ -565,6 +623,10 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     authorOrIssuer: 'Imprenta de Maracaibo',
     referenceCode: 'AHEZ-HEM-POS-1856-0047',
     conservationState: 'Estable — Consulta supervisada',
+    accessibility: 'Consulta limitada',
+    accessibilityDescription:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+    location: 'Hemeroteca Histórica · Estante 01 · Carpeta Neutra 04',
     support: 'Papel verjurado en carpeta neutra',
     extent: '4 páginas · N.º 47',
     summary:
@@ -572,6 +634,15 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     transcriptExcerpt: 'Prensa Mercantil, Aduana, Café y Cacao, 1856',
     imageUrl: blogPrensaImg,
   },
+];
+
+export const BULLETIN_CATEGORIES: BulletinItemType[] = [
+  'Todo',
+  'Paleografía y Diplomática',
+  'Cartografía y Economía',
+  'Hemerografía',
+  'Conservación Científica',
+  'Historia Urbana',
 ];
 
 export const BULLETIN_ENTRIES: BulletinEntry[] = [
@@ -1160,4 +1231,3 @@ export const PRESS_ENTRIES: BulletinEntry[] = [
     sources: [],
   },
 ];
-

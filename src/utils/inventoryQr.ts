@@ -11,6 +11,7 @@ export interface ParsedInventoryQrPayload {
   cls: string;
   ins?: string;
   cod?: string;
+  sub?: string;
   col: string;
   ubi: string;
 }
@@ -24,6 +25,7 @@ export interface ScannedInventoryBookResult {
   authors: string;
   recordClass: string;
   institution: string;
+  subFondo?: string;
   collection: string;
   location: string;
   observations: string;
@@ -41,7 +43,7 @@ export function buildInventoryQrPayload(
     | 'recordClass'
     | 'collection'
     | 'location'
-  > & { institution?: string },
+  > & { institution?: string; subFondo?: string },
   customSiglas?: Record<string, string>
 ): string {
   const institution = item.institution || 'Acervo Histórico';
@@ -55,7 +57,8 @@ export function buildInventoryQrPayload(
     cls: item.recordClass,
     ins: institution.slice(0, 80),
     cod: getInstitutionSiglas(institution, customSiglas),
-    col: item.collection.slice(0, 80),
+    sub: (item.subFondo || '').slice(0, 80),
+    col: (item.collection || '').slice(0, 80),
     ubi: item.location.slice(0, 80),
   };
   return JSON.stringify(payload);
@@ -128,6 +131,7 @@ export function parseInventoryQrScan(
           authors: matched.authors,
           recordClass: matched.recordClass,
           institution: matched.institution || 'Acervo Histórico',
+          subFondo: matched.subFondo || '',
           collection: matched.collection,
           location: matched.location,
           observations: matched.observations,
@@ -143,9 +147,10 @@ export function parseInventoryQrScan(
           topographicSignature: String(parsed.sig || parsed.reg || ''),
           title: String(parsed.tit),
           authors: String(parsed.aut || ''),
-          recordClass: String(parsed.cls || 'Colección'),
+          recordClass: String(parsed.cls || 'Libro'),
           institution: String(parsed.ins || 'Acervo Histórico'),
-          collection: String(parsed.col || 'Inventario General'),
+          subFondo: String(parsed.sub || ''),
+          collection: String(parsed.col || ''),
           location: String(parsed.ubi || ''),
           observations: '',
         };
@@ -175,6 +180,7 @@ export function parseInventoryQrScan(
     authors: matched.authors,
     recordClass: matched.recordClass,
     institution: matched.institution || 'Acervo Histórico',
+    subFondo: matched.subFondo || '',
     collection: matched.collection,
     location: matched.location,
     observations: matched.observations,

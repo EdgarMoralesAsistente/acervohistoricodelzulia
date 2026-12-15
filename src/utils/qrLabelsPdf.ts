@@ -224,7 +224,11 @@ export async function generateQrLabelsPdf(
         y + 44.0
       );
       doc.text(
-        truncateToWidth(doc, `Colección: ${record.collection || 'General'}`, textW),
+        truncateToWidth(
+          doc,
+          `Sub-Fondo: ${record.subFondo || record.collection || 'General'}`,
+          textW
+        ),
         textX,
         y + 49.0
       );
@@ -242,7 +246,7 @@ export async function generateQrLabelsPdf(
       doc.text(
         truncateToWidth(
           doc,
-          `Clase: ${record.recordClass || 'Documento'} · Ejemplares: ${record.copiesCount ?? 1} · Escaneable en Sala y Auditoría`,
+          `Tipo: ${record.recordClass || 'Documento'} · Ejemplares: ${record.copiesCount ?? 1} · Escaneable en Sala y Auditoría`,
           textW
         ),
         textX,
@@ -283,7 +287,11 @@ export async function generateQrLabelsPdf(
         y + 27.5
       );
       doc.text(
-        truncateToWidth(doc, `${instLabel} · ${record.collection || 'Fondo'}`, textW),
+        truncateToWidth(
+          doc,
+          `${instLabel} · ${record.subFondo || record.collection || 'General'}`,
+          textW
+        ),
         textX,
         y + 31.8
       );
@@ -327,7 +335,11 @@ export async function generateQrLabelsPdf(
       doc.setFontSize(6);
       doc.setTextColor(74, 85, 104);
       doc.text(
-        truncateToWidth(doc, record.collection || record.recordClass, textW),
+        truncateToWidth(
+          doc,
+          record.subFondo || record.collection || record.recordClass,
+          textW
+        ),
         textX,
         y + 24.8
       );

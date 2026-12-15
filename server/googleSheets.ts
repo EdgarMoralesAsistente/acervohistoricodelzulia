@@ -6,9 +6,12 @@ import {
 import {
   ALL_INSTITUTIONS_VALUE,
   createSaltedPasswordHash,
+  DEFAULT_ACCESSIBILITY_OPTIONS,
   DEFAULT_ARCHIVE_NETWORK,
   DEFAULT_BLOG_AUTHORS,
   DEFAULT_BLOG_THEMATIC_LINES,
+  DEFAULT_CONSERVATION_STATES,
+  DEFAULT_EXTERNAL_GAZETTE_SOURCES,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
@@ -22,6 +25,8 @@ import type {
   BlogArticleRecord,
   EmailCampaignBlock,
   EmailCampaignBlockType,
+  ExternalSheetSourceConfig,
+  InventoryAccessibilityOption,
   InventoryRecord,
   NewsletterCampaignRecord,
   NewsletterInterestArea,
@@ -259,12 +264,12 @@ export const INVENTORY_HEADERS: string[] = [
   'ID_Registro',
   'Fecha_Registro',
   'Analista',
-  'Clase',
+  'Tipo de Registro',
   'Institucion',
   'Titulo',
   'Subtitulo',
   'Edicion',
-  'Coleccion_Fondo',
+  'Colección de Libros',
   'Tomo',
   'Volumen',
   'Numero_Ejemplares',
@@ -282,6 +287,9 @@ export const INVENTORY_HEADERS: string[] = [
   'Observaciones',
   'QR_Payload',
   'Actualizado_En',
+  'Sub-Fondo',
+  'Estado_Conservacion',
+  'Accesibilidad_Consulta',
 ];
 
 export function mapInventoryToSheetRow(
@@ -299,6 +307,7 @@ export function mapInventoryToSheetRow(
     cls: item.recordClass,
     ins: institution.slice(0, 80),
     cod: getInstitutionSiglas(institution, customSiglas),
+    sub: (item.subFondo || '').slice(0, 80),
     col: item.collection.slice(0, 80),
     ubi: item.location.slice(0, 80),
   });
@@ -308,12 +317,12 @@ export function mapInventoryToSheetRow(
     ID_Registro: sanitizeSheetCell(item.registroId),
     Fecha_Registro: sanitizeSheetCell(item.registrationDate),
     Analista: sanitizeSheetCell(item.analyst),
-    Clase: sanitizeSheetCell(item.recordClass),
+    'Tipo de Registro': sanitizeSheetCell(item.recordClass),
     Institucion: sanitizeSheetCell(institution),
     Titulo: sanitizeSheetCell(item.title),
     Subtitulo: sanitizeSheetCell(item.subtitle),
     Edicion: sanitizeSheetCell(item.edition),
-    Coleccion_Fondo: sanitizeSheetCell(item.collection),
+    'Colección de Libros': sanitizeSheetCell(item.collection),
     Tomo: sanitizeSheetCell(item.tome),
     Volumen: sanitizeSheetCell(item.volume),
     Numero_Ejemplares: Number(item.copiesCount || 1),
@@ -333,6 +342,13 @@ export function mapInventoryToSheetRow(
     Observaciones: sanitizeSheetCell(item.observations),
     QR_Payload: sanitizeSheetCell(item.qrPayload || fallbackQr),
     Actualizado_En: sanitizeSheetCell(item.updatedAt),
+    'Sub-Fondo': sanitizeSheetCell(item.subFondo || ''),
+    Estado_Conservacion: sanitizeSheetCell(
+      item.conservationState || DEFAULT_CONSERVATION_STATES[0]
+    ),
+    Accesibilidad_Consulta: sanitizeSheetCell(
+      item.accessibility || DEFAULT_ACCESSIBILITY_OPTIONS[0].name
+    ),
   };
 }
 
@@ -753,14 +769,14 @@ export function buildConfigSheet(
     ],
     ['Agenda_JSON', sanitizeSheetCell(JSON.stringify(availability))],
     [
-      'Clases_Inventario',
+      'Tipos_Registro_Inventario',
       (systemConfig.inventoryClasses && systemConfig.inventoryClasses.length > 0
         ? systemConfig.inventoryClasses
-        : ['Fondo Documental', 'Colección']
+        : ['Libro', 'Revista', 'Documento', 'Foto', 'Mapa', 'Plano']
       ).join(' | '),
     ],
     [
-      'Colecciones_Inventario',
+      'SubFondos_Inventario',
       (systemConfig.inventoryCollections && systemConfig.inventoryCollections.length > 0
         ? systemConfig.inventoryCollections
         : [
@@ -770,6 +786,23 @@ export function buildConfigSheet(
             'Preservación y Digitalización',
           ]
       ).join(' | '),
+    ],
+    [
+      'Estados_Conservacion_Inventario',
+      (systemConfig.inventoryConservationStates &&
+      systemConfig.inventoryConservationStates.length > 0
+        ? systemConfig.inventoryConservationStates
+        : DEFAULT_CONSERVATION_STATES
+      ).join(' | '),
+    ],
+    [
+      'Accesibilidad_Consulta_JSON',
+      JSON.stringify(
+        systemConfig.inventoryAccessibilityOptions &&
+          systemConfig.inventoryAccessibilityOptions.length > 0
+          ? systemConfig.inventoryAccessibilityOptions
+          : DEFAULT_ACCESSIBILITY_OPTIONS
+      ),
     ],
     [
       'Instituciones_Inventario',
@@ -826,6 +859,14 @@ export function buildConfigSheet(
         systemConfig.archiveNetwork && systemConfig.archiveNetwork.length > 0
           ? systemConfig.archiveNetwork
           : DEFAULT_ARCHIVE_NETWORK
+      ),
+    ],
+    [
+      'Fuentes_Externas_Google_Sheets_JSON',
+      JSON.stringify(
+        Array.isArray(systemConfig.externalGazetteSources)
+          ? systemConfig.externalGazetteSources
+          : DEFAULT_EXTERNAL_GAZETTE_SOURCES
       ),
     ],
   ];
@@ -1560,18 +1601,15 @@ export function parseInventorySheetRows(
     if (seenRegIds.has(regKey)) continue;
     seenRegIds.add(regKey);
 
-    const rawClassText = getRowCell(row, 'Clase', 'recordClass').trim();
-    const rawClassNorm = rawClassText
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
-    const recordClass = !rawClassText
-      ? 'Colección'
-      : rawClassNorm === 'fondo documental'
-        ? 'Fondo Documental'
-        : rawClassNorm === 'coleccion'
-          ? 'Colección'
-          : rawClassText;
+    const rawClassText = getRowCell(
+      row,
+      'Tipo de Registro',
+      'Tipo_de_Registro',
+      'Tipo_Registro',
+      'Clase',
+      'recordClass'
+    ).trim();
+    const recordClass = rawClassText || 'Libro';
 
     const rawDate = getRowCell(row, 'Fecha_Registro', 'Fecha de registro');
     const registrationDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
@@ -1602,14 +1640,27 @@ export function parseInventorySheetRows(
       analyst: getRowCell(row, 'Analista') || 'Analista de Catalogación',
       recordClass,
       institution: parsedInst,
+      subFondo: getRowCell(
+        row,
+        'Sub-Fondo',
+        'Sub_Fondo',
+        'SubFondo',
+        'subFondo',
+        'Colección',
+        'Coleccion'
+      ).trim(),
       title,
       subtitle: getRowCell(row, 'Subtitulo', 'Sub-Título'),
       edition: getRowCell(row, 'Edicion', 'Edición'),
-      collection:
-        getRowCell(row, 'Coleccion_Fondo', 'Colección') ||
-        (recordClass === 'Fondo Documental'
-          ? 'Archivo Histórico'
-          : 'Biblioteca de Temas Zulianos'),
+      collection: getRowCell(
+        row,
+        'Colección de Libros',
+        'Coleccion de Libros',
+        'Coleccion_de_Libros',
+        'Coleccion_Libros',
+        'Coleccion_Fondo',
+        'bookCollection'
+      ).trim(),
       tome: getRowCell(row, 'Tomo'),
       volume: getRowCell(row, 'Volumen', 'Volúmen'),
       copiesCount,
@@ -1632,6 +1683,25 @@ export function parseInventorySheetRows(
         'Estantería',
         'Estante'
       ),
+      conservationState:
+        getRowCell(
+          row,
+          'Estado_Conservacion',
+          'Estado de conservación',
+          'Estado de conservacion',
+          'Estado_de_Conservacion',
+          'conservationState'
+        ).trim() || DEFAULT_CONSERVATION_STATES[1],
+      accessibility:
+        getRowCell(
+          row,
+          'Accesibilidad_Consulta',
+          'Accesibilidad y Consulta',
+          'Accesibilidad_y_Consulta',
+          'Acesesibilidad y Consulta',
+          'Accesibilidad',
+          'accessibility'
+        ).trim() || DEFAULT_ACCESSIBILITY_OPTIONS[0].name,
       imageUrl: getRowCell(row, 'URL_Imagen', 'Imagen (URL)'),
       observations: getRowCell(row, 'Observaciones'),
       qrPayload: getRowCell(row, 'QR_Payload'),
@@ -1837,7 +1907,10 @@ export function parseReservationsSheetRows(
         title: titles[idx] || matched?.title || refCode,
         referenceCode: refCode,
         category: matched?.recordClass || 'Documento',
-        fundName: matched?.collection || 'Acervo Histórico del Estado Zulia',
+        fundName:
+          matched?.subFondo ||
+          matched?.collection ||
+          'Acervo Histórico del Estado Zulia',
         institution: matched?.institution || DEFAULT_INSTITUTION,
       });
     }
@@ -1949,8 +2022,9 @@ export function parseLoansSheetRows(
           id: invMatch?.id || `loan-item-gs-${loanCode}-${idx}`,
           title,
           referenceCode: refCode,
-          category: invMatch?.recordClass || 'Colección',
-          fundName: invMatch?.collection || 'Inventario General',
+          category: invMatch?.recordClass || 'Libro',
+          fundName:
+            invMatch?.subFondo || invMatch?.collection || 'Inventario General',
           institution: invMatch?.institution || DEFAULT_INSTITUTION,
           itemStatus: (itemStatusRaw as ReadingRoomLoan['items'][number]['itemStatus']),
         };
@@ -2173,18 +2247,34 @@ export function parseSystemConfigFromConfigRows(
       current.publicReservationsEnabled
     ),
     inventoryClasses: (() => {
-      const raw = byKey.get('Clases_Inventario');
-      if (!raw) return current.inventoryClasses ?? ['Fondo Documental', 'Colección'];
-      const list = raw
+      const defaultTypes = ['Libro', 'Revista', 'Documento', 'Foto', 'Mapa', 'Plano'];
+      const rawNew = byKey.get('Tipos_Registro_Inventario');
+      if (rawNew) {
+        const list = rawNew
+          .split('|')
+          .map((item) => item.trim())
+          .filter(Boolean);
+        return list.length > 0 ? list : defaultTypes;
+      }
+      const rawLegacy = byKey.get('Clases_Inventario');
+      if (!rawLegacy) return current.inventoryClasses ?? defaultTypes;
+      const list = rawLegacy
         .split('|')
         .map((item) => item.trim())
         .filter(Boolean);
-      return list.length > 0
-        ? list
-        : current.inventoryClasses ?? ['Fondo Documental', 'Colección'];
+      const norm = list.map((item) => item.toLowerCase());
+      if (
+        norm.length === 2 &&
+        norm.includes('fondo documental') &&
+        norm.includes('colección')
+      ) {
+        return defaultTypes;
+      }
+      return list.length > 0 ? list : current.inventoryClasses ?? defaultTypes;
     })(),
     inventoryCollections: (() => {
-      const raw = byKey.get('Colecciones_Inventario');
+      const raw =
+        byKey.get('SubFondos_Inventario') || byKey.get('Colecciones_Inventario');
       if (!raw) {
         return (
           current.inventoryCollections ?? [
@@ -2207,6 +2297,57 @@ export function parseSystemConfigFromConfigRows(
             'Hemeroteca y Gacetas Oficiales',
             'Preservación y Digitalización',
           ];
+    })(),
+    inventoryConservationStates: (() => {
+      const raw = byKey.get('Estados_Conservacion_Inventario');
+      const fallback =
+        current.inventoryConservationStates &&
+        current.inventoryConservationStates.length > 0
+          ? current.inventoryConservationStates
+          : [...DEFAULT_CONSERVATION_STATES];
+      if (!raw) return fallback;
+      const list = raw
+        .split('|')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      return list.length > 0 ? list : fallback;
+    })(),
+    inventoryAccessibilityOptions: (() => {
+      const rawJson = byKey.get('Accesibilidad_Consulta_JSON');
+      const fallback =
+        Array.isArray(current.inventoryAccessibilityOptions) &&
+        current.inventoryAccessibilityOptions.length > 0
+          ? current.inventoryAccessibilityOptions
+          : DEFAULT_ACCESSIBILITY_OPTIONS.map((item) => ({ ...item }));
+      if (!rawJson) return fallback;
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (!Array.isArray(parsed)) return fallback;
+        const cleanList: InventoryAccessibilityOption[] = [];
+        const seenNames = new Set<string>();
+        for (let i = 0; i < parsed.length; i += 1) {
+          const rec = (parsed[i] ?? {}) as Record<string, unknown>;
+          const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
+          if (!name) continue;
+          const key = name.toLowerCase();
+          if (seenNames.has(key)) continue;
+          seenNames.add(key);
+          cleanList.push({
+            id:
+              typeof rec.id === 'string' && rec.id.trim()
+                ? rec.id.trim().slice(0, 80)
+                : `acc-${i + 1}`,
+            name,
+            description:
+              typeof rec.description === 'string'
+                ? rec.description.trim().slice(0, 320)
+                : '',
+          });
+        }
+        return cleanList.length > 0 ? cleanList : fallback;
+      } catch {
+        return fallback;
+      }
     })(),
     ...(() => {
       const rawInsts = byKey.get('Instituciones_Inventario');
@@ -2358,6 +2499,63 @@ export function parseSystemConfigFromConfigRows(
             logoUrl: typeof rec.logoUrl === 'string' ? rec.logoUrl.trim().slice(0, 600) : '',
             ...(typeof rec.websiteUrl === 'string' && rec.websiteUrl.trim()
               ? { websiteUrl: rec.websiteUrl.trim().slice(0, 300) }
+              : {}),
+          });
+        }
+        return cleanList.length > 0 ? cleanList : fallback;
+      } catch {
+        return fallback;
+      }
+    })(),
+    externalGazetteSources: (() => {
+      const rawJson = byKey.get('Fuentes_Externas_Google_Sheets_JSON');
+      const fallback =
+        Array.isArray(current.externalGazetteSources) &&
+        current.externalGazetteSources.length > 0
+          ? current.externalGazetteSources
+          : DEFAULT_EXTERNAL_GAZETTE_SOURCES.map((item) => ({ ...item }));
+      if (!rawJson) return fallback;
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (!Array.isArray(parsed)) return fallback;
+        const cleanList: ExternalSheetSourceConfig[] = [];
+        for (let i = 0; i < parsed.length; i += 1) {
+          const rec = (parsed[i] ?? {}) as Record<string, unknown>;
+          const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 120) : '';
+          if (!name) continue;
+          const schemaType =
+            rec.schemaType === 'decrees' ||
+            rec.schemaType === 'naturalizations' ||
+            rec.schemaType === 'generic'
+              ? rec.schemaType
+              : 'generic';
+          cleanList.push({
+            id:
+              typeof rec.id === 'string' && rec.id.trim()
+                ? rec.id.trim().slice(0, 80)
+                : `ext-${i + 1}`,
+            name,
+            schemaType,
+            sourceUrl:
+              typeof rec.sourceUrl === 'string' ? rec.sourceUrl.trim().slice(0, 600) : '',
+            sheetName:
+              typeof rec.sheetName === 'string' ? rec.sheetName.trim().slice(0, 120) : '',
+            institution:
+              typeof rec.institution === 'string' && rec.institution.trim()
+                ? rec.institution.trim().slice(0, 120)
+                : DEFAULT_INSTITUTION,
+            enabledInPublicCatalog: rec.enabledInPublicCatalog !== false,
+            ...(typeof rec.description === 'string' && rec.description.trim()
+              ? { description: rec.description.trim().slice(0, 320) }
+              : {}),
+            ...(typeof rec.lastTestedAt === 'string' && rec.lastTestedAt.trim()
+              ? { lastTestedAt: rec.lastTestedAt.trim().slice(0, 60) }
+              : {}),
+            ...(typeof rec.lastStatus === 'string' && rec.lastStatus.trim()
+              ? { lastStatus: rec.lastStatus.trim().slice(0, 200) }
+              : {}),
+            ...(typeof rec.lastRowCount === 'number' && Number.isFinite(rec.lastRowCount)
+              ? { lastRowCount: rec.lastRowCount }
               : {}),
           });
         }

@@ -3,6 +3,7 @@ import {
   Building2,
   Check,
   Copy,
+  Database,
   Edit3,
   ExternalLink,
   Lock,
@@ -17,7 +18,10 @@ import type {
   ArchiveNetworkMember,
   AuthenticatedStaffProfile,
   AvailabilityConfig,
+  ExternalSheetSchemaType,
+  ExternalSheetSourceConfig,
   GoogleSheetsConfig,
+  InventoryAccessibilityOption,
   RegisteredUser,
   StaffAccount,
   SystemGeneralConfig,
@@ -33,6 +37,7 @@ import { AdminUsersTab } from './AdminUsersTab';
 export type ConfigSection = 'general' | 'calendar' | 'sheets' | 'users';
 
 interface AdminSystemConfigTabProps {
+  authToken?: string;
   systemConfig: SystemGeneralConfig;
   availability: AvailabilityConfig;
   sheetsConfig: GoogleSheetsConfig;
@@ -488,6 +493,127 @@ function doPost(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }`;
 
+const EXTERNAL_GAZETTES_APPS_SCRIPT_TEMPLATE = `// Google Apps Script para Bases Externas (60.000+ filas: Decretos o Nacionalización)
+function normExtText_(v) {
+  return String(v || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .trim();
+}
+
+function doGet(e) {
+  var p = e && e.parameter ? e.parameter : {};
+  var action = String(p.action || 'info');
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetName = String(p.sheetName || '').trim();
+  var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
+
+  if (!sheet) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow <= 1 || lastCol === 0) {
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        infoSupported: true,
+        searchSupported: true,
+        sheetName: sheet.getName(),
+        headers: [],
+        totalRows: 0,
+        totalMatched: 0,
+        sampleRows: [],
+        rows: []
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
+    .map(function(h) { return String(h || '').trim(); });
+
+  if (action === 'info') {
+    var sampleCount = Math.min(3, lastRow - 1);
+    var sampleMatrix = sampleCount > 0 ? sheet.getRange(2, 1, sampleCount, lastCol).getDisplayValues() : [];
+    var sampleRows = sampleMatrix.map(function(arr, idx) {
+      var obj = { _rowNumber: idx + 2 };
+      for (var c = 0; c < headers.length; c++) {
+        if (headers[c]) obj[headers[c]] = String(arr[c] || '');
+      }
+      return obj;
+    });
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        infoSupported: true,
+        sheetName: sheet.getName(),
+        headers: headers.filter(Boolean),
+        totalRows: lastRow - 1,
+        sampleRows: sampleRows
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (action === 'search') {
+    var qTokens = normExtText_(p.q || '').split(/\\s+/).filter(Boolean);
+    var typeNorm = normExtText_(p.gazetteType || '');
+    var yearNorm = normExtText_(p.year || '');
+    var limit = Math.max(1, Math.min(50, Number(p.limit || 25)));
+    var offset = Math.max(0, Number(p.offset || 0));
+
+    var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
+    var matched = [];
+    for (var r = 0; r < values.length; r++) {
+      var rowArr = values[r];
+      var joined = '';
+      for (var c = 0; c < rowArr.length; c++) {
+        if (rowArr[c]) joined += ' ' + rowArr[c];
+      }
+      var hay = normExtText_(joined);
+      if (!hay) continue;
+      if (typeNorm && hay.indexOf(typeNorm) === -1) continue;
+      if (yearNorm && hay.indexOf(yearNorm) === -1) continue;
+      var okTokens = true;
+      for (var t = 0; t < qTokens.length; t++) {
+        if (hay.indexOf(qTokens[t]) === -1) {
+          okTokens = false;
+          break;
+        }
+      }
+      if (okTokens) {
+        matched.push({ idx: r, arr: rowArr });
+      }
+    }
+
+    var pageItems = matched.slice(offset, offset + limit).map(function(m) {
+      var obj = { _rowNumber: m.idx + 2 };
+      for (var c = 0; c < headers.length; c++) {
+        if (headers[c]) obj[headers[c]] = String(m.arr[c] || '');
+      }
+      return obj;
+    });
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        searchSupported: true,
+        sheetName: sheet.getName(),
+        totalRows: values.length,
+        totalMatched: matched.length,
+        rows: pageItems
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return ContentService
+    .createTextOutput(JSON.stringify({ ok: true, service: 'Conector Externo de Gacetas AHEZ activo' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
 function formatTime12h(hhmm: string): string {
   if (!/^\d{2}:\d{2}$/.test(hhmm)) return hhmm;
   const [hStr, mStr] = hhmm.split(':');
@@ -522,12 +648,52 @@ const DEFAULT_INSTITUTION_SIGLAS: Record<string, string> = {
   'Casa de la Capitulación': 'CC',
   'Museo Histórico Rafael Urdaneta': 'MHRU',
 };
-const DEFAULT_CLASS_OPTIONS = ['Fondo Documental', 'Colección'];
+const DEFAULT_CLASS_OPTIONS = [
+  'Libro',
+  'Revista',
+  'Documento',
+  'Foto',
+  'Mapa',
+  'Plano',
+];
 const DEFAULT_COLLECTION_OPTIONS = [
   'Archivo Histórico',
   'Biblioteca de Temas Zulianos',
   'Hemeroteca y Gacetas Oficiales',
   'Preservación y Digitalización',
+];
+const DEFAULT_CONSERVATION_STATES = [
+  'Óptimo',
+  'Estable — Consulta supervisada',
+  'Digitalizado',
+  'Delicado — Requiere estabilización',
+  'En restauración',
+];
+const DEFAULT_ACCESSIBILITY_OPTIONS: InventoryAccessibilityOption[] = [
+  {
+    id: 'acc-libre',
+    name: 'Consulta libre',
+    description:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+  },
+  {
+    id: 'acc-limitada',
+    name: 'Consulta limitada',
+    description:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+  },
+  {
+    id: 'acc-restringida',
+    name: 'Consulta restringida',
+    description:
+      'Acceso reservado por fragilidad física o disposición normativa; requiere autorización previa de la Dirección.',
+  },
+  {
+    id: 'acc-digital',
+    name: 'Solo reproducción digital',
+    description:
+      'Original resguardado en bóveda por preservación; disponible únicamente mediante facsímil o copia digitalizada.',
+  },
 ];
 const DEFAULT_BLOG_THEMATIC_LINES = [
   'Paleografía y Diplomática',
@@ -1179,6 +1345,327 @@ function CatalogOptionsPanel({
   );
 }
 
+interface AccessibilityOptionsPanelProps {
+  title: string;
+  description: string;
+  options: InventoryAccessibilityOption[];
+  readOnly?: boolean;
+  onUpdateOptions: (nextOptions: InventoryAccessibilityOption[]) => void;
+}
+
+function AccessibilityOptionsPanel({
+  title,
+  description,
+  options,
+  readOnly = false,
+  onUpdateOptions,
+}: AccessibilityOptionsPanelProps) {
+  const [newName, setNewName] = useState<string>('');
+  const [newDescription, setNewDescription] = useState<string>('');
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingName, setEditingName] = useState<string>('');
+  const [editingDescription, setEditingDescription] = useState<string>('');
+  const [error, setError] = useState<string>('');
+
+  const handleAdd = () => {
+    if (readOnly) return;
+    const cleanName = newName.trim().slice(0, 80);
+    const cleanDesc = newDescription.trim().slice(0, 320);
+    if (!cleanName) {
+      setError('Escriba el nombre del tipo de consulta antes de agregar.');
+      return;
+    }
+    if (!cleanDesc) {
+      setError('Escriba una descripción breve sobre lo que implica esta opción.');
+      return;
+    }
+    if (options.some((item) => item.name.toLowerCase() === cleanName.toLowerCase())) {
+      setError('Ya existe una opción de accesibilidad con ese mismo nombre.');
+      return;
+    }
+
+    const nextItem: InventoryAccessibilityOption = {
+      id: `acc-${Date.now()}`,
+      name: cleanName,
+      description: cleanDesc,
+    };
+    setError('');
+    setNewName('');
+    setNewDescription('');
+    onUpdateOptions([...options, nextItem]);
+  };
+
+  const handleStartEdit = (idx: number) => {
+    const target = options[idx];
+    if (!target) return;
+    setError('');
+    setEditingIndex(idx);
+    setEditingName(target.name);
+    setEditingDescription(target.description);
+  };
+
+  const handleSaveEdit = () => {
+    if (editingIndex === null) return;
+    const cleanName = editingName.trim().slice(0, 80);
+    const cleanDesc = editingDescription.trim().slice(0, 320);
+    if (!cleanName) {
+      setError('El nombre del tipo de consulta no puede quedar vacío.');
+      return;
+    }
+    if (!cleanDesc) {
+      setError('La descripción breve no puede quedar vacía.');
+      return;
+    }
+    const duplicate = options.some(
+      (item, idx) =>
+        idx !== editingIndex && item.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      setError('Ya existe otra opción con ese mismo nombre.');
+      return;
+    }
+
+    const next = options.map((item, idx) =>
+      idx === editingIndex
+        ? { ...item, name: cleanName, description: cleanDesc }
+        : item
+    );
+    setError('');
+    setEditingIndex(null);
+    setEditingName('');
+    setEditingDescription('');
+    onUpdateOptions(next);
+  };
+
+  const handleDelete = (idx: number) => {
+    if (options.length <= 1) {
+      setError('Debe conservar al menos una opción activa de accesibilidad y consulta.');
+      return;
+    }
+    setError('');
+    if (editingIndex === idx) {
+      setEditingIndex(null);
+      setEditingName('');
+      setEditingDescription('');
+    } else if (editingIndex !== null && idx < editingIndex) {
+      setEditingIndex(editingIndex - 1);
+    }
+    onUpdateOptions(options.filter((_, i) => i !== idx));
+  };
+
+  return (
+    <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h4 className="text-sm font-semibold text-[#1A1A1A]">{title}</h4>
+          <p className="mt-0.5 text-xs text-[#4A5568]">{description}</p>
+        </div>
+        <span className="font-mono text-[11px] font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] px-2 py-0.5 rounded shrink-0 tabular-nums">
+          {options.length} {options.length === 1 ? 'opción' : 'opciones'}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
+        <div className="md:col-span-4">
+          <label
+            htmlFor="cfg-new-accessibility-name"
+            className="block text-[11px] font-medium text-[#4A5568] mb-1"
+          >
+            Nombre / Tipo de consulta
+          </label>
+          <input
+            id="cfg-new-accessibility-name"
+            type="text"
+            maxLength={80}
+            disabled={readOnly}
+            value={newName}
+            onChange={(e) => {
+              setNewName(e.target.value);
+              if (error) setError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAdd();
+              }
+            }}
+            placeholder="Ej. Consulta libre, Limitada..."
+            className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:border-[#0F2C59] disabled:opacity-60"
+          />
+        </div>
+
+        <div className="md:col-span-6">
+          <label
+            htmlFor="cfg-new-accessibility-desc"
+            className="block text-[11px] font-medium text-[#4A5568] mb-1"
+          >
+            Descripción breve (qué implica esta opción)
+          </label>
+          <input
+            id="cfg-new-accessibility-desc"
+            type="text"
+            maxLength={320}
+            disabled={readOnly}
+            value={newDescription}
+            onChange={(e) => {
+              setNewDescription(e.target.value);
+              if (error) setError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAdd();
+              }
+            }}
+            placeholder="Ej. Requiere guantes de nitrilo, atril y supervisión en sala."
+            className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:border-[#0F2C59] disabled:opacity-60"
+          />
+        </div>
+
+        <div className="md:col-span-2 md:pt-5">
+          <button
+            type="button"
+            disabled={readOnly}
+            onClick={handleAdd}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Agregar</span>
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded px-3 py-1.5">
+          {error}
+        </p>
+      )}
+
+      <ul className="divide-y divide-[#E2E8F0] bg-white border border-[#E2E8F0] rounded-md max-h-72 overflow-y-auto">
+        {options.map((opt, idx) => {
+          const isEditing = editingIndex === idx;
+          return (
+            <li
+              key={`${opt.id}-${idx}`}
+              className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs sm:text-sm"
+            >
+              {isEditing ? (
+                <>
+                  <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      autoFocus
+                      value={editingName}
+                      onChange={(e) => setEditingName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveEdit();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingIndex(null);
+                          setEditingName('');
+                          setEditingDescription('');
+                          setError('');
+                        }
+                      }}
+                      aria-label={`Editar nombre de ${opt.name}`}
+                      placeholder="Nombre / Tipo de consulta"
+                      className="w-full px-2.5 py-1 text-xs sm:text-sm bg-[#F9F9F7] border border-[#0F2C59] rounded text-[#1A1A1A]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={320}
+                      value={editingDescription}
+                      onChange={(e) => setEditingDescription(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveEdit();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingIndex(null);
+                          setEditingName('');
+                          setEditingDescription('');
+                          setError('');
+                        }
+                      }}
+                      aria-label={`Editar descripción de ${opt.name}`}
+                      placeholder="Descripción breve"
+                      className="w-full px-2.5 py-1 text-xs sm:text-sm bg-[#F9F9F7] border border-[#0F2C59] rounded text-[#1A1A1A]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSaveEdit}
+                      aria-label="Guardar cambio"
+                      title="Guardar"
+                      className="p-1.5 text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingIndex(null);
+                        setEditingName('');
+                        setEditingDescription('');
+                        setError('');
+                      }}
+                      aria-label="Cancelar edición"
+                      title="Cancelar"
+                      className="p-1.5 text-[#4A5568] hover:text-[#1A1A1A] border border-[#E2E8F0] rounded cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-[#0F2C59]">{opt.name}</p>
+                    <p className="mt-0.5 text-xs text-[#4A5568] leading-snug">
+                      {opt.description || 'Sin descripción registrada.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => handleStartEdit(idx)}
+                      aria-label={`Editar ${opt.name}`}
+                      title="Editar opción y descripción"
+                      className="p-1.5 text-[#4A5568] hover:text-[#0F2C59] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(idx)}
+                      disabled={readOnly || options.length <= 1}
+                      aria-label={`Eliminar ${opt.name}`}
+                      title={
+                        options.length <= 1
+                          ? 'Debe permanecer al menos una opción'
+                          : 'Eliminar opción'
+                      }
+                      className="p-1.5 text-[#4A5568] hover:text-[#991B1B] disabled:opacity-40 disabled:cursor-not-allowed rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 interface ArchiveNetworkLogoThumbProps {
   logoUrl: string;
   siglas: string;
@@ -1642,6 +2129,7 @@ function ArchiveNetworkConfigPanel({
 }
 
 export function AdminSystemConfigTab({
+  authToken = '',
   systemConfig,
   availability,
   sheetsConfig,
@@ -1701,6 +2189,19 @@ export function AdminSystemConfigTab({
   const [newBlockedDate, setNewBlockedDate] = useState<string>('');
   const [newBlockedReason, setNewBlockedReason] = useState<string>('');
   const [copiedScript, setCopiedScript] = useState<boolean>(false);
+  const [copiedExternalScript, setCopiedExternalScript] = useState<boolean>(false);
+  const [showExternalScript, setShowExternalScript] = useState<boolean>(false);
+  const [testingExternalId, setTestingExternalId] = useState<string | null>(null);
+  const [externalTestFeedback, setExternalTestFeedback] = useState<
+    Record<
+      string,
+      {
+        ok: boolean;
+        message: string;
+        headers?: string[];
+      }
+    >
+  >({});
 
   useEffect(() => {
     if (!requestedSubTab) return;
@@ -2058,18 +2559,18 @@ export function AdminSystemConfigTab({
           </div>
           </form>
 
-          {/* Configurable Inventory Dropdowns: Institución, Clase & Colección */}
+          {/* Configurable Inventory Dropdowns */}
           <div className="pt-5 border-t border-[#E2E8F0] space-y-4">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
-                Catálogos Desplegables de Inventario (Institución, Clase y Colección)
+                Catálogos Desplegables de Inventario
               </h3>
               <p className="mt-1 text-xs text-[#4A5568]">
-                Agregue, edite o elimine las opciones disponibles en los campos desplegables «Institución», «Clase» y «Colección» del módulo de Inventario y para la incorporación de nuevos archivos e instituciones al sistema.
+                Agregue, edite o elimine las opciones disponibles en «Institución», «Tipo de Registro», «Sub-Fondo», «Estado de conservación» y «Accesibilidad y Consulta» del módulo de Inventario y las fichas públicas.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <InstitutionsSiglasPanel
                 title="Opciones y Siglas de «Institución»"
                 description="Entidades y archivos adscritos junto con sus siglas institucionales para ID de inventario y QR."
@@ -2094,10 +2595,10 @@ export function AdminSystemConfigTab({
               />
 
               <CatalogOptionsPanel
-                title="Opciones del campo «Clase»"
-                description="Clasificación principal de cada pieza o unidad documental."
+                title="Opciones del campo «Tipo de Registro»"
+                description="Formato o tipología del registro (Libro, Revista, Documento, Foto, Mapa, Plano...)."
                 inputId="cfg-new-inventory-class"
-                placeholder="Ej. Hemeroteca, Archivo Fotográfico..."
+                placeholder="Ej. Folleto, Partitura, Microfilm..."
                 readOnly={!canCreateEditSystem}
                 options={
                   systemConfig.inventoryClasses &&
@@ -2114,8 +2615,8 @@ export function AdminSystemConfigTab({
               />
 
               <CatalogOptionsPanel
-                title="Opciones del campo «Colección»"
-                description="Colecciones bibliográficas, fondos o series disponibles al catalogar."
+                title="Opciones del campo «Sub-Fondo»"
+                description="Sub-Fondos, secciones patrimoniales o fondos disponibles al catalogar."
                 inputId="cfg-new-inventory-collection"
                 placeholder="Ej. Cartografía Histórica, Folletos Zulianos..."
                 readOnly={!canCreateEditSystem}
@@ -2132,7 +2633,48 @@ export function AdminSystemConfigTab({
                   )
                 }
               />
+
+              <CatalogOptionsPanel
+                title="Opciones del campo «Estado de conservación»"
+                description="Condición física o de preservación registrada en el inventario y la ficha técnica."
+                inputId="cfg-new-conservation-state"
+                placeholder="Ej. Óptimo, Delicado, En restauración..."
+                readOnly={!canCreateEditSystem}
+                options={
+                  systemConfig.inventoryConservationStates &&
+                  systemConfig.inventoryConservationStates.length > 0
+                    ? systemConfig.inventoryConservationStates
+                    : DEFAULT_CONSERVATION_STATES
+                }
+                onUpdateOptions={(nextStates) =>
+                  onChangeSystemConfig(
+                    { ...systemConfig, inventoryConservationStates: nextStates },
+                    true
+                  )
+                }
+              />
             </div>
+
+            <AccessibilityOptionsPanel
+              title="Opciones del campo «Accesibilidad y Consulta»"
+              description="Defina cada nivel de acceso (Consulta libre, Limitada, Restringida, etc.) junto con una descripción breve sobre sus condiciones."
+              readOnly={!canCreateEditSystem}
+              options={
+                systemConfig.inventoryAccessibilityOptions &&
+                systemConfig.inventoryAccessibilityOptions.length > 0
+                  ? systemConfig.inventoryAccessibilityOptions
+                  : DEFAULT_ACCESSIBILITY_OPTIONS
+              }
+              onUpdateOptions={(nextAccessOptions) =>
+                onChangeSystemConfig(
+                  {
+                    ...systemConfig,
+                    inventoryAccessibilityOptions: nextAccessOptions,
+                  },
+                  true
+                )
+              }
+            />
           </div>
 
           {/* Configurable Blog Dropdown: Línea Temática */}
@@ -3013,6 +3555,348 @@ export function AdminSystemConfigTab({
             <pre className="p-3.5 text-[11px] leading-relaxed font-mono bg-[#0F172A] text-[#E2E8F0] rounded-md overflow-x-auto max-h-80">
               {APPS_SCRIPT_TEMPLATE}
             </pre>
+          </div>
+
+          {/* EXTERNAL GOOGLE SHEETS DATABASES (GACETAS OFICIALES Y FUTURAS HOJAS) */}
+          <div className="lg:col-span-12 bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+              <div className="max-w-3xl">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
+                  <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Bases de Datos Externas Conectadas (Solo Lectura y Búsqueda)</span>
+                </div>
+                <h3 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
+                  Google Sheets Adicionales: Gacetas Oficiales y Futuras Colecciones
+                </h3>
+                <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
+                  Conecte hojas de cálculo independientes (como <strong>Gacetas Oficiales - Decretos</strong> y{' '}
+                  <strong>Gacetas Oficiales - Nacionalización</strong> con más de 60.000 filas) para que el{' '}
+                  <strong>Catálogo Digital público</strong> y el módulo administrativo consulten sus datos directamente en el servidor sin duplicar la plataforma. Puede pegar el enlace de Google Sheets (compartido en modo <em>Cualquier persona con el enlace: Lector</em>) o el enlace de un Web App de Apps Script.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {canCreateEditSystem && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const currentSources = systemConfig.externalGazetteSources ?? [];
+                        const newSource: ExternalSheetSourceConfig = {
+                          id: `ext-sheet-${Date.now()}`,
+                          name: `Nueva Base Externa ${currentSources.length + 1}`,
+                          schemaType: 'generic',
+                          sourceUrl: '',
+                          sheetName: '',
+                          institution:
+                            systemConfig.inventoryInstitutions?.[0] || 'Acervo Histórico',
+                          enabledInPublicCatalog: true,
+                          description: '',
+                        };
+                        onChangeSystemConfig({
+                          ...systemConfig,
+                          externalGazetteSources: [...currentSources, newSource],
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                      <span>Agregar otro Google Sheet</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={savingSystem}
+                      onClick={() => void onSaveSystemConfig()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                      <span>{savingSystem ? 'Guardando...' : 'Guardar fuentes externas'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {(systemConfig.externalGazetteSources ?? []).map((src, index) => {
+                const testState = externalTestFeedback[src.id];
+                const isTesting = testingExternalId === src.id;
+                const updateSourceField = (patch: Partial<ExternalSheetSourceConfig>) => {
+                  const list = [...(systemConfig.externalGazetteSources ?? [])];
+                  list[index] = { ...src, ...patch };
+                  onChangeSystemConfig({
+                    ...systemConfig,
+                    externalGazetteSources: list,
+                  });
+                };
+
+                const handleTestSource = async () => {
+                  if (!authToken) return;
+                  setTestingExternalId(src.id);
+                  try {
+                    const res = await fetch('/api/admin/external-sheets/test', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${authToken}`,
+                      },
+                      body: JSON.stringify(src),
+                    });
+                    const data = (await res.json()) as {
+                      ok?: boolean;
+                      totalRows?: number;
+                      headers?: string[];
+                      message?: string;
+                      error?: string;
+                    };
+                    setExternalTestFeedback((prev) => ({
+                      ...prev,
+                      [src.id]: {
+                        ok: Boolean(data.ok),
+                        message:
+                          data.message ||
+                          data.error ||
+                          'No se pudo verificar la conexión.',
+                        headers: data.headers,
+                      },
+                    }));
+                    if (data.ok) {
+                      updateSourceField({
+                        lastRowCount: data.totalRows ?? src.lastRowCount,
+                        lastStatus: (data.message || '').slice(0, 200),
+                        lastTestedAt: new Date().toISOString(),
+                      });
+                    }
+                  } catch {
+                    setExternalTestFeedback((prev) => ({
+                      ...prev,
+                      [src.id]: {
+                        ok: false,
+                        message: 'Error de red al probar la conexión con Google Sheets.',
+                      },
+                    }));
+                  } finally {
+                    setTestingExternalId(null);
+                  }
+                };
+
+                return (
+                  <div
+                    key={src.id}
+                    className="p-4 sm:p-5 bg-[#F9F9F7] border border-[#E2E8F0] rounded-lg space-y-4"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-xs text-[#4A5568]">
+                          #{index + 1}
+                        </span>
+                        <h4 className="font-serif text-base font-semibold text-[#0F2C59]">
+                          {src.name}
+                        </h4>
+                        <span
+                          className={`text-[11px] font-medium ${
+                            src.sourceUrl.trim() ? 'text-[#166534]' : 'text-[#92400E]'
+                          }`}
+                        >
+                          {src.sourceUrl.trim() ? '· Enlace cargado' : '· Sin enlace todavía'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isTesting || !src.sourceUrl.trim()}
+                          onClick={() => void handleTestSource()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <span>{isTesting ? 'Probando...' : 'Probar conexión'}</span>
+                        </button>
+
+                        {canCreateEditSystem && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextList = (
+                                systemConfig.externalGazetteSources ?? []
+                              ).filter((item) => item.id !== src.id);
+                              onChangeSystemConfig({
+                                ...systemConfig,
+                                externalGazetteSources: nextList,
+                              });
+                            }}
+                            aria-label={`Eliminar fuente ${src.name}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#991B1B] bg-white border border-[#E2E8F0] hover:border-[#991B1B] rounded-md cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Quitar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                      <div className="md:col-span-4">
+                        <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                          Nombre de la base en el portal
+                        </label>
+                        <input
+                          type="text"
+                          value={src.name}
+                          disabled={!canCreateEditSystem}
+                          onChange={(e) => updateSourceField({ name: e.target.value })}
+                          placeholder="Ej. Gacetas Oficiales - Decretos"
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                        />
+                      </div>
+
+                      <div className="md:col-span-4">
+                        <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                          Estructura de columnas
+                        </label>
+                        <select
+                          value={src.schemaType}
+                          disabled={!canCreateEditSystem}
+                          onChange={(e) =>
+                            updateSourceField({
+                              schemaType: e.target.value as ExternalSheetSchemaType,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                        >
+                          <option value="decrees">
+                            Gacetas Oficiales - Decretos (10 col.: FECHA, DIA, MES, AÑO, N° GACETA, DECRETO N°, ENTE, SUMARIO, Imagen)
+                          </option>
+                          <option value="naturalizations">
+                            Gacetas Oficiales - Nacionalización (13 col.: N° Gaceta, Tipo, Año, Fecha, Pág/Col/Lín, Expediente, Persona, Cédula, Imagen)
+                          </option>
+                          <option value="generic">
+                            Tabla Genérica (lee automáticamente cualquier columna futura)
+                          </option>
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-4">
+                        <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                          Nombre exacto de la pestaña (hoja)
+                        </label>
+                        <input
+                          type="text"
+                          value={src.sheetName}
+                          disabled={!canCreateEditSystem}
+                          onChange={(e) => updateSourceField({ sheetName: e.target.value })}
+                          placeholder="Ej. DATA o Gacetas Oficiales - Nacionalización"
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] font-mono"
+                        />
+                      </div>
+
+                      <div className="md:col-span-8">
+                        <label className="block text-[11px] font-medium text-[#4A5568] mb-1">
+                          Enlace del Google Sheet (URL del navegador) o Web App de Google Apps Script
+                        </label>
+                        <input
+                          type="url"
+                          value={src.sourceUrl}
+                          disabled={!canCreateEditSystem}
+                          onChange={(e) => updateSourceField({ sourceUrl: e.target.value })}
+                          placeholder="https://docs.google.com/spreadsheets/d/.../edit o https://script.google.com/macros/s/.../exec"
+                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
+                        />
+                      </div>
+
+                      <div className="md:col-span-4 flex items-end pb-1.5">
+                        <label className="inline-flex items-center gap-2 text-xs text-[#1A1A1A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={src.enabledInPublicCatalog}
+                            disabled={!canCreateEditSystem}
+                            onChange={(e) =>
+                              updateSourceField({ enabledInPublicCatalog: e.target.checked })
+                            }
+                            className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                          />
+                          <span>Incluir en búsquedas del Catálogo Público</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {(testState || src.lastStatus) && (
+                      <div
+                        className={`px-3.5 py-2.5 rounded-md border text-xs space-y-1 ${
+                          testState
+                            ? testState.ok
+                              ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                              : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                            : 'bg-white border-[#E2E8F0] text-[#4A5568]'
+                        }`}
+                      >
+                        <p className="font-medium">
+                          {testState ? testState.message : src.lastStatus}
+                        </p>
+                        {testState?.headers && testState.headers.length > 0 && (
+                          <p className="text-[11px] font-mono opacity-90">
+                            Columnas detectadas: {testState.headers.join(' | ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Optional Scalable Apps Script Helper for 60k+ row spreadsheets */}
+            <div className="pt-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => setShowExternalScript((v) => !v)}
+                className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 cursor-pointer"
+              >
+                {showExternalScript
+                  ? 'Ocultar código Apps Script opcional para hojas de 60.000+ filas'
+                  : 'Ver código Google Apps Script opcional para bases masivas (60.000+ filas o hojas privadas)'}
+              </button>
+
+              {showExternalScript && (
+                <div className="mt-3 p-4 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-[#4A5568] max-w-3xl">
+                      Si prefiere no compartir la hoja públicamente como <em>Lector</em> o si supera las 50.000 filas (como Nacionalización), pegue este script en <strong>Extensiones → Apps Script</strong> dentro de ese Google Sheet, impleméntelo como <strong>Aplicación web (Cualquier persona)</strong> y pegue su URL <code>/exec</code> arriba.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(
+                            EXTERNAL_GAZETTES_APPS_SCRIPT_TEMPLATE
+                          );
+                          setCopiedExternalScript(true);
+                          window.setTimeout(() => setCopiedExternalScript(false), 2000);
+                        } catch {
+                          setCopiedExternalScript(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] rounded hover:border-[#0F2C59] cursor-pointer"
+                    >
+                      {copiedExternalScript ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#166534]" aria-hidden="true" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Copiar script de Gacetas</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="p-3 text-[11px] leading-relaxed font-mono bg-[#0F172A] text-[#E2E8F0] rounded-md overflow-x-auto max-h-64">
+                    {EXTERNAL_GAZETTES_APPS_SCRIPT_TEMPLATE}
+                  </pre>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

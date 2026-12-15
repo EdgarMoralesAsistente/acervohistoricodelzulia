@@ -41,13 +41,22 @@ import {
   resolveInstitutionSiglasMap,
 } from './institutionIds.ts';
 import {
+  invalidateExternalSheetCache,
+  searchExternalGazettes,
+  testExternalSheetSource,
+  validateExternalSheetSourceUrl,
+} from './externalSheets.ts';
+import {
   ALL_INSTITUTIONS_VALUE,
   createFullAccessPermissions,
   createSaltedPasswordHash,
   createSuperAdminRole,
+  DEFAULT_ACCESSIBILITY_OPTIONS,
   DEFAULT_ARCHIVE_NETWORK,
   DEFAULT_BLOG_AUTHORS,
   DEFAULT_BLOG_THEMATIC_LINES,
+  DEFAULT_CONSERVATION_STATES,
+  DEFAULT_EXTERNAL_GAZETTE_SOURCES,
   DEFAULT_INSTITUTION,
   DEFAULT_INSTITUTION_OPTIONS,
   DEFAULT_INSTITUTION_SIGLAS,
@@ -79,6 +88,9 @@ import type {
   BulletinCategoryType,
   EmailCampaignBlock,
   EmailCampaignBlockType,
+  ExternalSheetSchemaType,
+  ExternalSheetSourceConfig,
+  InventoryAccessibilityOption,
   InventoryClassType,
   InventoryRecord,
   LoanItemConditionStatus,
@@ -91,6 +103,7 @@ import type {
   NewsletterSubscriberSource,
   NewsletterSubscriberStatus,
   PermissionModuleKey,
+  PublicExternalGazetteSource,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
@@ -143,6 +156,98 @@ function getConfiguredArchiveNetwork(store: ArchiveStoreState): ArchiveNetworkMe
     store.systemConfig.archiveNetwork.length > 0
     ? store.systemConfig.archiveNetwork
     : DEFAULT_ARCHIVE_NETWORK.map((item) => ({ ...item }));
+}
+
+function getConfiguredExternalGazetteSources(
+  store: ArchiveStoreState
+): ExternalSheetSourceConfig[] {
+  return Array.isArray(store.systemConfig.externalGazetteSources) &&
+    store.systemConfig.externalGazetteSources.length > 0
+    ? store.systemConfig.externalGazetteSources
+    : DEFAULT_EXTERNAL_GAZETTE_SOURCES.map((item) => ({ ...item }));
+}
+
+function toPublicExternalGazetteSources(
+  sources: ExternalSheetSourceConfig[]
+): PublicExternalGazetteSource[] {
+  return sources.map((src) => ({
+    id: src.id,
+    name: src.name,
+    schemaType: src.schemaType,
+    sheetName: src.sheetName,
+    institution: src.institution || DEFAULT_INSTITUTION,
+    enabledInPublicCatalog: src.enabledInPublicCatalog !== false,
+    configured: Boolean(src.sourceUrl && src.sourceUrl.trim()),
+    description: src.description,
+    lastRowCount: src.lastRowCount,
+    lastStatus: src.lastStatus,
+  }));
+}
+
+function sanitizeExternalGazetteSourcesList(raw: unknown): {
+  list: ExternalSheetSourceConfig[];
+  error?: string;
+} {
+  if (!Array.isArray(raw)) {
+    return { list: [] };
+  }
+  const list: ExternalSheetSourceConfig[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const rec = (raw[i] ?? {}) as Record<string, unknown>;
+    const name = sanitizeText(rec.name, 120);
+    if (!name) continue;
+    let id = sanitizeText(rec.id, 80) || `ext-sheet-${Date.now()}-${i + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${i + 1}`;
+    }
+    seenIds.add(id);
+
+    const schemaType: ExternalSheetSchemaType =
+      rec.schemaType === 'decrees' ||
+      rec.schemaType === 'naturalizations' ||
+      rec.schemaType === 'generic'
+        ? rec.schemaType
+        : 'generic';
+
+    const rawUrl = sanitizeText(rec.sourceUrl, 600);
+    if (rawUrl) {
+      const checked = validateExternalSheetSourceUrl(rawUrl);
+      if (!checked.valid) {
+        return {
+          list: [],
+          error: `En «${name}»: ${checked.error || 'URL de Google Sheets inválida.'}`,
+        };
+      }
+    }
+
+    const rowCount =
+      typeof rec.lastRowCount === 'number' && Number.isFinite(rec.lastRowCount)
+        ? Math.max(0, Math.floor(rec.lastRowCount))
+        : undefined;
+
+    list.push({
+      id,
+      name,
+      schemaType,
+      sourceUrl: rawUrl,
+      sheetName: sanitizeText(rec.sheetName, 120),
+      institution: sanitizeText(rec.institution, 120) || DEFAULT_INSTITUTION,
+      enabledInPublicCatalog: rec.enabledInPublicCatalog !== false,
+      ...(sanitizeText(rec.description, 320)
+        ? { description: sanitizeText(rec.description, 320) }
+        : {}),
+      ...(sanitizeText(rec.lastTestedAt, 60)
+        ? { lastTestedAt: sanitizeText(rec.lastTestedAt, 60) }
+        : {}),
+      ...(sanitizeText(rec.lastStatus, 200)
+        ? { lastStatus: sanitizeText(rec.lastStatus, 200) }
+        : {}),
+      ...(rowCount !== undefined ? { lastRowCount: rowCount } : {}),
+    });
+    if (list.length >= 30) break;
+  }
+  return { list };
 }
 
 function sanitizeArchiveNetworkList(raw: unknown): ArchiveNetworkMember[] {
@@ -239,6 +344,27 @@ function sanitizeCatalogOptionList(
     if (seen.has(key)) continue;
     seen.add(key);
     cleaned.push(text);
+    if (cleaned.length >= 60) break;
+  }
+  return cleaned;
+}
+
+function sanitizeAccessibilityOptionsList(
+  raw: unknown
+): InventoryAccessibilityOption[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const cleaned: InventoryAccessibilityOption[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const rec = (raw[i] ?? {}) as Record<string, unknown>;
+    const name = sanitizeText(rec.name, 80);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const id = sanitizeText(rec.id, 80) || `acc-${Date.now()}-${i + 1}`;
+    const description = sanitizeText(rec.description, 320);
+    cleaned.push({ id, name, description });
     if (cleaned.length >= 60) break;
   }
   return cleaned;
@@ -866,8 +992,13 @@ type PublicFundId =
   | 'hemeroteca-gacetas'
   | 'preservacion-digitalizacion';
 
-function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
-  const haystack = `${item.collection} ${item.title} ${item.topographicSignature} ${item.recordClass}`
+function mapInventoryRecordToPublicDocument(
+  item: InventoryRecord,
+  accessibilityOptions: InventoryAccessibilityOption[] = DEFAULT_ACCESSIBILITY_OPTIONS
+) {
+  const effectiveSubFondo = (item.subFondo || '').trim();
+  const effectiveBookCollection = (item.collection || '').trim();
+  const haystack = `${effectiveSubFondo} ${effectiveBookCollection} ${item.title} ${item.topographicSignature} ${item.recordClass}`
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
@@ -886,6 +1017,7 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
     category = 'Prensa Histórica';
   } else if (
     item.recordClass === 'Fondo Documental' ||
+    item.recordClass === 'Documento' ||
     haystack.includes('archivo historico') ||
     haystack.includes('manuscrito') ||
     haystack.includes('acta') ||
@@ -907,6 +1039,7 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
     fundId = 'preservacion-digitalizacion';
   } else if (
     item.recordClass === 'Fondo Documental' ||
+    item.recordClass === 'Documento' ||
     haystack.includes('archivo historico')
   ) {
     fundId = 'archivo-historico';
@@ -918,13 +1051,36 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
     ? Number.parseInt(yearMatch[1], 10)
     : new Date().getFullYear();
 
+  const resolvedAccessibilityName =
+    (item.accessibility || '').trim() ||
+    accessibilityOptions[0]?.name ||
+    DEFAULT_ACCESSIBILITY_OPTIONS[0].name;
+  const normalizedAccKey = resolvedAccessibilityName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  const matchedAccessibility = accessibilityOptions.find(
+    (opt) =>
+      opt.name
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim() === normalizedAccKey
+  );
+
   return {
     id: item.id,
     title: item.subtitle ? `${item.title} — ${item.subtitle}` : item.title,
     category,
+    recordClass: item.recordClass || 'Libro',
     fundId,
-    fundName: item.collection || 'Acervo Histórico del Estado Zulia',
-    collection: item.collection.trim(),
+    fundName:
+      effectiveSubFondo ||
+      effectiveBookCollection ||
+      'Acervo Histórico del Estado Zulia',
+    subFondo: effectiveSubFondo,
+    collection: effectiveBookCollection,
     institution: item.institution || DEFAULT_INSTITUTION,
     date: dateText || item.registrationDate,
     year: parsedYear,
@@ -933,7 +1089,10 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
       item.authors || item.publisher || 'Acervo Histórico del Estado Zulia',
     referenceCode: item.topographicSignature || item.registroId,
     conservationState:
-      item.observations || `Disponible para consulta (${item.copiesCount || 1} ej.)`,
+      (item.conservationState || '').trim() || DEFAULT_CONSERVATION_STATES[1],
+    accessibility: resolvedAccessibilityName,
+    accessibilityDescription: matchedAccessibility?.description || '',
+    location: (item.location || '').trim() || 'Por asignar',
     support:
       [item.edition, item.tome, item.volume, item.language]
         .filter(Boolean)
@@ -944,7 +1103,9 @@ function mapInventoryRecordToPublicDocument(item: InventoryRecord) {
     summary:
       item.analyticalSummary ||
       item.subtitle ||
-      `${item.recordClass} perteneciente a ${item.collection || 'la institución'} (Registro ${item.registroId}).`,
+      `${item.recordClass} perteneciente a ${
+        effectiveSubFondo || effectiveBookCollection || 'la institución'
+      } (Registro ${item.registroId}).`,
     transcriptExcerpt:
       item.contentTags.length > 0
         ? `Descriptores: ${item.contentTags.join(', ')}`
@@ -1542,11 +1703,30 @@ export function createApiApp(): express.Express {
       .filter((post) => post.status === 'Publicado')
       .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
 
+    const accessibilityOptions =
+      store.systemConfig.inventoryAccessibilityOptions &&
+      store.systemConfig.inventoryAccessibilityOptions.length > 0
+        ? store.systemConfig.inventoryAccessibilityOptions
+        : DEFAULT_ACCESSIBILITY_OPTIONS;
+
     res.json({
       blogPosts: publishedPosts,
       pressPosts: publishedPressPosts,
-      catalogDocuments: store.inventory.map(mapInventoryRecordToPublicDocument),
+      catalogDocuments: store.inventory.map((item) =>
+        mapInventoryRecordToPublicDocument(item, accessibilityOptions)
+      ),
+      inventoryClasses: store.systemConfig.inventoryClasses ?? [
+        'Libro',
+        'Revista',
+        'Documento',
+        'Foto',
+        'Mapa',
+        'Plano',
+      ],
       inventoryCollections: store.systemConfig.inventoryCollections ?? [],
+      inventoryConservationStates:
+        store.systemConfig.inventoryConservationStates ?? DEFAULT_CONSERVATION_STATES,
+      inventoryAccessibilityOptions: accessibilityOptions,
       inventoryInstitutions:
         store.systemConfig.inventoryInstitutions ?? DEFAULT_INSTITUTION_OPTIONS,
       institutionSiglas:
@@ -1556,6 +1736,9 @@ export function createApiApp(): express.Express {
       pressCategories: getConfiguredPressCategories(store),
       pressAuthors: getConfiguredPressAuthors(store),
       archiveNetwork: getConfiguredArchiveNetwork(store),
+      externalGazetteSources: toPublicExternalGazetteSources(
+        getConfiguredExternalGazetteSources(store)
+      ),
       institution: {
         name: store.systemConfig.institutionName,
         subtitle: store.systemConfig.subtitle,
@@ -1568,6 +1751,48 @@ export function createApiApp(): express.Express {
         publicReservationsEnabled: store.systemConfig.publicReservationsEnabled,
       },
     });
+  });
+
+  // Public: External Google Sheets gazette sources metadata (without raw URLs)
+  app.get('/api/public/gazettes/sources', async (_req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
+    res.json({
+      ok: true,
+      sources: toPublicExternalGazetteSources(getConfiguredExternalGazetteSources(store)),
+    });
+  });
+
+  // Public: Server-side search across configured external Google Sheets (Decretos, Nacionalización, y futuras hojas)
+  app.get('/api/public/gazettes/search', async (req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
+    const sources = getConfiguredExternalGazetteSources(store);
+    const q = sanitizeText(req.query.q, 200);
+    const sourceId = sanitizeText(req.query.sourceId, 80);
+    const rawSchema = sanitizeText(req.query.schemaType, 30);
+    const schemaType: ExternalSheetSchemaType | '' =
+      rawSchema === 'decrees' || rawSchema === 'naturalizations' || rawSchema === 'generic'
+        ? rawSchema
+        : '';
+    const gazetteType = sanitizeText(req.query.gazetteType, 40);
+    const year = sanitizeText(req.query.year, 20);
+    const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+    const pageSize = Math.max(
+      1,
+      Math.min(50, Number.parseInt(String(req.query.pageSize || '25'), 10) || 25)
+    );
+
+    const result = await searchExternalGazettes({
+      sources,
+      query: q,
+      sourceId: sourceId || undefined,
+      schemaType,
+      gazetteType: gazetteType || undefined,
+      year: year || undefined,
+      page,
+      pageSize,
+      includeDisabledInPublic: false,
+    });
+    res.json(result);
   });
 
   // Public: Calendar availability for a specific month or single date
@@ -2660,9 +2885,10 @@ export function createApiApp(): express.Express {
           id: sanitizeText(rec.id, 100) || matchedInv?.id || `loan-item-${Date.now()}-${idx}`,
           title: matchedInv?.title || title,
           referenceCode: matchedInv?.topographicSignature || referenceCode,
-          category: sanitizeText(rec.category, 80) || matchedInv?.recordClass || 'Colección',
+          category: sanitizeText(rec.category, 80) || matchedInv?.recordClass || 'Libro',
           fundName:
             sanitizeText(rec.fundName, 120) ||
+            matchedInv?.subFondo ||
             matchedInv?.collection ||
             'Inventario General',
           institution:
@@ -3174,9 +3400,10 @@ export function createApiApp(): express.Express {
           id: resolvedId,
           title: resolvedTitle,
           referenceCode: resolvedRef,
-          category: sanitizeText(rec.category, 80) || matchedInv?.recordClass || 'Colección',
+          category: sanitizeText(rec.category, 80) || matchedInv?.recordClass || 'Libro',
           fundName:
             sanitizeText(rec.fundName, 120) ||
+            matchedInv?.subFondo ||
             matchedInv?.collection ||
             'Inventario General',
           institution: resolvedInst,
@@ -3616,7 +3843,7 @@ export function createApiApp(): express.Express {
       sanitizeCatalogOptionList(body.inventoryClasses, []).length === 0
     ) {
       res.status(400).json({
-        error: 'Debe mantener al menos una opción en el campo «Clase».',
+        error: 'Debe mantener al menos una opción en el campo «Tipo de Registro».',
       });
       return;
     }
@@ -3626,7 +3853,27 @@ export function createApiApp(): express.Express {
       sanitizeCatalogOptionList(body.inventoryCollections, []).length === 0
     ) {
       res.status(400).json({
-        error: 'Debe mantener al menos una opción en el campo «Colección».',
+        error: 'Debe mantener al menos una opción en el campo «Sub-Fondo».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.inventoryConservationStates) &&
+      sanitizeCatalogOptionList(body.inventoryConservationStates, []).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Estado de conservación».',
+      });
+      return;
+    }
+
+    if (
+      Array.isArray(body.inventoryAccessibilityOptions) &&
+      sanitizeAccessibilityOptionsList(body.inventoryAccessibilityOptions).length === 0
+    ) {
+      res.status(400).json({
+        error: 'Debe mantener al menos una opción en el campo «Accesibilidad y Consulta».',
       });
       return;
     }
@@ -3744,6 +3991,18 @@ export function createApiApp(): express.Express {
         })
       : previousSiglasMap;
 
+    let validatedExternalSources = getConfiguredExternalGazetteSources(store);
+    if (body.externalGazetteSources !== undefined) {
+      const parsedExternal = sanitizeExternalGazetteSourcesList(
+        body.externalGazetteSources
+      );
+      if (parsedExternal.error) {
+        res.status(400).json({ error: parsedExternal.error });
+        return;
+      }
+      validatedExternalSources = parsedExternal.list;
+    }
+
     const nextConfig: SystemGeneralConfig = {
       institutionName:
         sanitizeText(body.institutionName, 120) || store.systemConfig.institutionName,
@@ -3786,8 +4045,12 @@ export function createApiApp(): express.Express {
           : store.systemConfig.publicReservationsEnabled,
       inventoryClasses: (() => {
         const current = store.systemConfig.inventoryClasses ?? [
-          'Fondo Documental',
-          'Colección',
+          'Libro',
+          'Revista',
+          'Documento',
+          'Foto',
+          'Mapa',
+          'Plano',
         ];
         if (body.inventoryClasses === undefined) return current;
         const parsed = sanitizeCatalogOptionList(body.inventoryClasses, current);
@@ -3802,6 +4065,26 @@ export function createApiApp(): express.Express {
         ];
         if (body.inventoryCollections === undefined) return current;
         const parsed = sanitizeCatalogOptionList(body.inventoryCollections, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      inventoryConservationStates: (() => {
+        const current =
+          store.systemConfig.inventoryConservationStates &&
+          store.systemConfig.inventoryConservationStates.length > 0
+            ? store.systemConfig.inventoryConservationStates
+            : [...DEFAULT_CONSERVATION_STATES];
+        if (body.inventoryConservationStates === undefined) return current;
+        const parsed = sanitizeCatalogOptionList(body.inventoryConservationStates, current);
+        return parsed.length > 0 ? parsed : current;
+      })(),
+      inventoryAccessibilityOptions: (() => {
+        const current =
+          Array.isArray(store.systemConfig.inventoryAccessibilityOptions) &&
+          store.systemConfig.inventoryAccessibilityOptions.length > 0
+            ? store.systemConfig.inventoryAccessibilityOptions
+            : DEFAULT_ACCESSIBILITY_OPTIONS.map((item) => ({ ...item }));
+        if (body.inventoryAccessibilityOptions === undefined) return current;
+        const parsed = sanitizeAccessibilityOptionsList(body.inventoryAccessibilityOptions);
         return parsed.length > 0 ? parsed : current;
       })(),
       inventoryInstitutions: nextInstitutions,
@@ -3836,6 +4119,7 @@ export function createApiApp(): express.Express {
         const parsed = sanitizeArchiveNetworkList(body.archiveNetwork);
         return parsed.length > 0 ? parsed : current;
       })(),
+      externalGazetteSources: validatedExternalSources,
     };
 
     // Propagate changed institution siglas to inventory IDs & QR payloads
@@ -3894,6 +4178,7 @@ export function createApiApp(): express.Express {
     store.systemConfig = nextConfig;
     writeStore(store);
     markStoreHydratedNow();
+    invalidateExternalSheetCache();
 
     if (oldRegistroIdsToDelete.length > 0) {
       await deleteSheetRowsIfAutoEnabled(
@@ -3919,6 +4204,113 @@ export function createApiApp(): express.Express {
       sheetsSync,
     });
   });
+
+  // Admin: Test connectivity & column mapping of an external Google Sheet (Decretos / Nacionalización / Generic)
+  app.post(
+    '/api/admin/external-sheets/test',
+    requireAdminAuth,
+    requirePermission('config', 'view'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = req.body as Record<string, unknown>;
+      const sourceId = sanitizeText(body.id, 80) || 'ext-test';
+      const existing = getConfiguredExternalGazetteSources(store).find(
+        (s) => s.id === sourceId
+      );
+
+      const schemaType: ExternalSheetSchemaType =
+        body.schemaType === 'decrees' ||
+        body.schemaType === 'naturalizations' ||
+        body.schemaType === 'generic'
+          ? body.schemaType
+          : existing?.schemaType || 'generic';
+
+      const sourceToTest: ExternalSheetSourceConfig = {
+        id: sourceId,
+        name: sanitizeText(body.name, 120) || existing?.name || 'Hoja externa',
+        schemaType,
+        sourceUrl:
+          sanitizeText(body.sourceUrl, 600) || existing?.sourceUrl || '',
+        sheetName:
+          body.sheetName !== undefined
+            ? sanitizeText(body.sheetName, 120)
+            : existing?.sheetName || '',
+        institution:
+          sanitizeText(body.institution, 120) ||
+          existing?.institution ||
+          DEFAULT_INSTITUTION,
+        enabledInPublicCatalog:
+          body.enabledInPublicCatalog !== undefined
+            ? Boolean(body.enabledInPublicCatalog)
+            : existing?.enabledInPublicCatalog !== false,
+      };
+
+      const testResult = await testExternalSheetSource(sourceToTest);
+
+      if (existing && testResult.ok) {
+        const nowIso = new Date().toISOString();
+        const updatedSources = getConfiguredExternalGazetteSources(store).map((src) =>
+          src.id === existing.id
+            ? {
+                ...src,
+                sourceUrl: sourceToTest.sourceUrl || src.sourceUrl,
+                sheetName: sourceToTest.sheetName,
+                schemaType: sourceToTest.schemaType,
+                name: sourceToTest.name,
+                lastTestedAt: nowIso,
+                lastRowCount: testResult.totalRows,
+                lastStatus: testResult.message.slice(0, 200),
+              }
+            : src
+        );
+        store.systemConfig = {
+          ...store.systemConfig,
+          externalGazetteSources: updatedSources,
+        };
+        writeStore(store);
+      }
+
+      res.json(testResult);
+    }
+  );
+
+  // Admin: Search across all configured external Google Sheets (including drafts/disabled)
+  app.get(
+    '/api/admin/external-sheets/search',
+    requireAdminAuth,
+    requirePermission('inventory', 'view'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const sources = getConfiguredExternalGazetteSources(store);
+      const q = sanitizeText(req.query.q, 200);
+      const sourceId = sanitizeText(req.query.sourceId, 80);
+      const rawSchema = sanitizeText(req.query.schemaType, 30);
+      const schemaType: ExternalSheetSchemaType | '' =
+        rawSchema === 'decrees' || rawSchema === 'naturalizations' || rawSchema === 'generic'
+          ? rawSchema
+          : '';
+      const gazetteType = sanitizeText(req.query.gazetteType, 40);
+      const year = sanitizeText(req.query.year, 20);
+      const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+      const pageSize = Math.max(
+        1,
+        Math.min(50, Number.parseInt(String(req.query.pageSize || '25'), 10) || 25)
+      );
+
+      const result = await searchExternalGazettes({
+        sources,
+        query: q,
+        sourceId: sourceId || undefined,
+        schemaType,
+        gazetteType: gazetteType || undefined,
+        year: year || undefined,
+        page,
+        pageSize,
+        includeDisabledInPublic: true,
+      });
+      res.json(result);
+    }
+  );
 
   // Shared editorial CRUD handler for Blog and Prensa y Eventos
   const handleCreateEditorialPost = async (
@@ -5636,6 +6028,25 @@ export function createApiApp(): express.Express {
     });
   });
 
+  const canonicalizeConfigOption = (
+    value: string,
+    configuredList?: string[]
+  ): string => {
+    const trimmed = value.trim();
+    if (!trimmed || !configuredList || configuredList.length === 0) {
+      return trimmed;
+    }
+    const norm = (v: string) =>
+      v
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+    const target = norm(trimmed);
+    return configuredList.find((opt) => norm(opt) === target) || trimmed;
+  };
+
   // Admin: Inventory Database Bulk Import (Google Sheets / CSV / XLSX)
   app.post(
     '/api/admin/inventory/bulk',
@@ -5679,25 +6090,6 @@ export function createApiApp(): express.Express {
       let skippedCount = 0;
       const rowErrors: string[] = [];
 
-      const canonicalizeConfigOption = (
-        value: string,
-        configuredList?: string[]
-      ): string => {
-        const trimmed = value.trim();
-        if (!trimmed || !configuredList || configuredList.length === 0) {
-          return trimmed;
-        }
-        const norm = (v: string) =>
-          v
-            .trim()
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .replace(/\s+/g, ' ');
-        const target = norm(trimmed);
-        return configuredList.find((opt) => norm(opt) === target) || trimmed;
-      };
-
       for (let i = 0; i < rawItems.length; i += 1) {
         const raw = (rawItems[i] ?? {}) as Record<string, unknown>;
         const rowLabel = `Fila ${i + 1}`;
@@ -5736,24 +6128,31 @@ export function createApiApp(): express.Express {
           : profile.institution;
 
         const rawClassText = sanitizeText(raw.recordClass, 80);
-        const rawClassNormalized = rawClassText
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '');
-        const baseClass: InventoryClassType = !rawClassText
-          ? store.systemConfig.inventoryClasses?.[0] || 'Colección'
-          : rawClassNormalized === 'fondo documental'
-            ? 'Fondo Documental'
-            : rawClassNormalized === 'coleccion'
-              ? 'Colección'
-              : rawClassText;
+        const baseClass: InventoryClassType =
+          rawClassText || store.systemConfig.inventoryClasses?.[0] || 'Libro';
         const recordClass = canonicalizeConfigOption(
           baseClass,
           store.systemConfig.inventoryClasses
         );
-        const requestedCollection = canonicalizeConfigOption(
-          sanitizeText(raw.collection, 140),
+        const requestedSubFondo = canonicalizeConfigOption(
+          sanitizeText(raw.subFondo, 140),
           store.systemConfig.inventoryCollections
+        );
+        const requestedCollection = sanitizeText(raw.collection, 140);
+        const configuredAccessibilityNames = (
+          store.systemConfig.inventoryAccessibilityOptions ?? DEFAULT_ACCESSIBILITY_OPTIONS
+        ).map((opt) => opt.name);
+        const requestedConservationState = canonicalizeConfigOption(
+          sanitizeText(raw.conservationState, 120) ||
+            store.systemConfig.inventoryConservationStates?.[1] ||
+            DEFAULT_CONSERVATION_STATES[1],
+          store.systemConfig.inventoryConservationStates ?? DEFAULT_CONSERVATION_STATES
+        );
+        const requestedAccessibility = canonicalizeConfigOption(
+          sanitizeText(raw.accessibility, 120) ||
+            configuredAccessibilityNames[0] ||
+            DEFAULT_ACCESSIBILITY_OPTIONS[0].name,
+          configuredAccessibilityNames
         );
 
         let registroId = sanitizeText(raw.registroId, 60);
@@ -5815,12 +6214,14 @@ export function createApiApp(): express.Express {
             title,
             subtitle: sanitizeText(raw.subtitle, 280),
             edition: sanitizeText(raw.edition, 120),
+            subFondo:
+              raw.subFondo !== undefined
+                ? requestedSubFondo
+                : existing.subFondo || '',
             collection:
-              requestedCollection ||
-              existing.collection ||
-              (recordClass === 'Fondo Documental'
-                ? 'Archivo Histórico'
-                : 'Biblioteca de Temas Zulianos'),
+              raw.collection !== undefined
+                ? requestedCollection
+                : existing.collection || '',
             tome: sanitizeText(raw.tome, 80),
             volume: sanitizeText(raw.volume, 80),
             copiesCount,
@@ -5834,6 +6235,14 @@ export function createApiApp(): express.Express {
             isbn: sanitizeText(raw.isbn, 60),
             issn: sanitizeText(raw.issn, 60),
             location: sanitizeText(raw.location, 220),
+            conservationState:
+              raw.conservationState !== undefined
+                ? requestedConservationState
+                : existing.conservationState || DEFAULT_CONSERVATION_STATES[1],
+            accessibility:
+              raw.accessibility !== undefined
+                ? requestedAccessibility
+                : existing.accessibility || DEFAULT_ACCESSIBILITY_OPTIONS[0].name,
             imageUrl:
               raw.imageUrl !== undefined
                 ? sanitizeOptionalImageUrl(raw.imageUrl)
@@ -5868,11 +6277,8 @@ export function createApiApp(): express.Express {
           title,
           subtitle: sanitizeText(raw.subtitle, 280),
           edition: sanitizeText(raw.edition, 120),
-          collection:
-            requestedCollection ||
-            (recordClass === 'Fondo Documental'
-              ? 'Archivo Histórico'
-              : 'Biblioteca de Temas Zulianos'),
+          subFondo: requestedSubFondo,
+          collection: requestedCollection,
           tome: sanitizeText(raw.tome, 80),
           volume: sanitizeText(raw.volume, 80),
           copiesCount,
@@ -5886,6 +6292,8 @@ export function createApiApp(): express.Express {
           isbn: sanitizeText(raw.isbn, 60),
           issn: sanitizeText(raw.issn, 60),
           location: sanitizeText(raw.location, 220),
+          conservationState: requestedConservationState,
+          accessibility: requestedAccessibility,
           imageUrl: sanitizeOptionalImageUrl(raw.imageUrl),
           observations: sanitizeText(raw.observations, 1200),
           updatedAt: new Date().toISOString(),
@@ -5952,7 +6360,7 @@ export function createApiApp(): express.Express {
 
       if (!recordClass) {
         res.status(400).json({
-          error: 'Seleccione una clase válida para el registro.',
+          error: 'Seleccione un tipo de registro válido.',
         });
         return;
       }
@@ -6018,11 +6426,11 @@ export function createApiApp(): express.Express {
         title,
         subtitle: sanitizeText(body.subtitle, 280),
         edition: sanitizeText(body.edition, 120),
-        collection:
-          sanitizeText(body.collection, 140) ||
-          (recordClass === 'Fondo Documental'
-            ? 'Archivo Histórico'
-            : 'Biblioteca de Temas Zulianos'),
+        subFondo: canonicalizeConfigOption(
+          sanitizeText(body.subFondo, 140),
+          store.systemConfig.inventoryCollections
+        ),
+        collection: sanitizeText(body.collection, 140),
         tome: sanitizeText(body.tome, 80),
         volume: sanitizeText(body.volume, 80),
         copiesCount,
@@ -6036,6 +6444,21 @@ export function createApiApp(): express.Express {
         isbn: sanitizeText(body.isbn, 60),
         issn: sanitizeText(body.issn, 60),
         location: sanitizeText(body.location, 220),
+        conservationState: canonicalizeConfigOption(
+          sanitizeText(body.conservationState, 120) ||
+            store.systemConfig.inventoryConservationStates?.[1] ||
+            DEFAULT_CONSERVATION_STATES[1],
+          store.systemConfig.inventoryConservationStates ?? DEFAULT_CONSERVATION_STATES
+        ),
+        accessibility: canonicalizeConfigOption(
+          sanitizeText(body.accessibility, 120) ||
+            store.systemConfig.inventoryAccessibilityOptions?.[0]?.name ||
+            DEFAULT_ACCESSIBILITY_OPTIONS[0].name,
+          (
+            store.systemConfig.inventoryAccessibilityOptions ??
+            DEFAULT_ACCESSIBILITY_OPTIONS
+          ).map((opt) => opt.name)
+        ),
         imageUrl: sanitizeOptionalImageUrl(body.imageUrl),
         observations: sanitizeText(body.observations, 1200),
         updatedAt: new Date().toISOString(),
@@ -6124,7 +6547,7 @@ export function createApiApp(): express.Express {
 
       if (!recordClass) {
         res.status(400).json({
-          error: 'Seleccione una clase válida para el registro.',
+          error: 'Seleccione un tipo de registro válido.',
         });
         return;
       }
@@ -6175,6 +6598,13 @@ export function createApiApp(): express.Express {
           body.edition !== undefined
             ? sanitizeText(body.edition, 120)
             : existing.edition,
+        subFondo:
+          body.subFondo !== undefined
+            ? canonicalizeConfigOption(
+                sanitizeText(body.subFondo, 140),
+                store.systemConfig.inventoryCollections
+              )
+            : existing.subFondo || '',
         collection:
           body.collection !== undefined
             ? sanitizeText(body.collection, 140)
@@ -6217,6 +6647,28 @@ export function createApiApp(): express.Express {
           body.location !== undefined
             ? sanitizeText(body.location, 220)
             : existing.location,
+        conservationState:
+          body.conservationState !== undefined
+            ? canonicalizeConfigOption(
+                sanitizeText(body.conservationState, 120) ||
+                  existing.conservationState ||
+                  DEFAULT_CONSERVATION_STATES[1],
+                store.systemConfig.inventoryConservationStates ??
+                  DEFAULT_CONSERVATION_STATES
+              )
+            : existing.conservationState || DEFAULT_CONSERVATION_STATES[1],
+        accessibility:
+          body.accessibility !== undefined
+            ? canonicalizeConfigOption(
+                sanitizeText(body.accessibility, 120) ||
+                  existing.accessibility ||
+                  DEFAULT_ACCESSIBILITY_OPTIONS[0].name,
+                (
+                  store.systemConfig.inventoryAccessibilityOptions ??
+                  DEFAULT_ACCESSIBILITY_OPTIONS
+                ).map((opt) => opt.name)
+              )
+            : existing.accessibility || DEFAULT_ACCESSIBILITY_OPTIONS[0].name,
         imageUrl:
           body.imageUrl !== undefined
             ? sanitizeOptionalImageUrl(body.imageUrl)

@@ -9,6 +9,10 @@ import { ConsultationSection } from './components/ConsultationSection';
 import { DocumentModal, type InspectableRecord } from './components/DocumentModal';
 import { FeaturedPieceSection } from './components/FeaturedPieceSection';
 import { Footer } from './components/Footer';
+import {
+  GazetteRecordModal,
+  toReservedItemFromGazette,
+} from './components/GazetteRecordModal';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { HistoricalBulletinSection } from './components/HistoricalBulletinSection';
@@ -29,8 +33,11 @@ import type {
   ArchiveNetworkMember,
   BulletinEntry,
   CollectionFund,
+  ExternalGazetteRecord,
+  ExternalGazetteSearchResponse,
   FundId,
   InstitutionInfo,
+  PublicExternalGazetteSource,
   ReservedItem,
 } from './types/archive';
 import { subscribeSyncChange } from './utils/syncChannel';
@@ -68,6 +75,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedInstitution, setSelectedInstitution] = useState<string>('Todas');
   const [selectedCategory, setSelectedCategory] = useState<string>('Todo');
+  const [selectedRecordType, setSelectedRecordType] = useState<string>('Todos');
   const [selectedFundId, setSelectedFundId] = useState<FundId | null>(null);
   const [inspectableRecord, setInspectableRecord] = useState<InspectableRecord | null>(null);
   const [selectedBulletin, setSelectedBulletin] = useState<BulletinEntry | null>(null);
@@ -81,6 +89,7 @@ export default function App() {
   const [catalogDocuments, setCatalogDocuments] =
     useState<ArchivalDocument[]>(ARCHIVAL_DOCUMENTS);
   const [configuredCollections, setConfiguredCollections] = useState<string[]>([]);
+  const [configuredRecordTypes, setConfiguredRecordTypes] = useState<string[]>([]);
   const [configuredInstitutions, setConfiguredInstitutions] =
     useState<string[]>(DEFAULT_INSTITUTIONS);
   const [configuredBlogThematicLines, setConfiguredBlogThematicLines] = useState<string[]>([]);
@@ -91,6 +100,19 @@ export default function App() {
   const [institutionInfo, setInstitutionInfo] = useState<
     InstitutionInfo & { publicReservationsEnabled?: boolean }
   >(INSTITUTION_INFO);
+  const [externalGazetteSources, setExternalGazetteSources] = useState<
+    PublicExternalGazetteSource[]
+  >([]);
+  const [catalogScope, setCatalogScope] = useState<string>('all');
+  const [gazetteTypeFilter, setGazetteTypeFilter] = useState<string>('');
+  const [gazetteYearFilter, setGazetteYearFilter] = useState<string>('');
+  const [gazettePage, setGazettePage] = useState<number>(1);
+  const [gazetteSearchResult, setGazetteSearchResult] =
+    useState<ExternalGazetteSearchResponse | null>(null);
+  const [gazetteLoading, setGazetteLoading] = useState<boolean>(false);
+  const [gazetteError, setGazetteError] = useState<string>('');
+  const [selectedGazetteRecord, setSelectedGazetteRecord] =
+    useState<ExternalGazetteRecord | null>(null);
 
   const [basketItems, setBasketItems] = useState<ReservedItem[]>([]);
   const [maxBasketItems, setMaxBasketItems] = useState<number>(5);
@@ -261,10 +283,13 @@ export default function App() {
           pressPosts?: BulletinEntry[];
           catalogDocuments?: ArchivalDocument[];
           inventoryCollections?: string[];
+          inventoryClasses?: string[];
           inventoryInstitutions?: string[];
           blogThematicLines?: string[];
           pressCategories?: string[];
+          pressAuthors?: string[];
           archiveNetwork?: ArchiveNetworkMember[];
+          externalGazetteSources?: PublicExternalGazetteSource[];
           institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
         };
         if (Array.isArray(contentData.blogPosts)) {
@@ -278,6 +303,9 @@ export default function App() {
         }
         if (Array.isArray(contentData.inventoryCollections)) {
           setConfiguredCollections(contentData.inventoryCollections);
+        }
+        if (Array.isArray(contentData.inventoryClasses)) {
+          setConfiguredRecordTypes(contentData.inventoryClasses);
         }
         if (
           Array.isArray(contentData.inventoryInstitutions) &&
@@ -302,6 +330,9 @@ export default function App() {
           contentData.archiveNetwork.length > 0
         ) {
           setConfiguredArchiveNetwork(contentData.archiveNetwork);
+        }
+        if (Array.isArray(contentData.externalGazetteSources)) {
+          setExternalGazetteSources(contentData.externalGazetteSources);
         }
         if (contentData.institution) {
           setInstitutionInfo(contentData.institution);
@@ -346,6 +377,121 @@ export default function App() {
     };
   }, [viewMode, reservationOpen, loadPublicState]);
 
+  const publicExternalSources = useMemo(
+    () => externalGazetteSources.filter((src) => src.enabledInPublicCatalog),
+    [externalGazetteSources]
+  );
+
+  useEffect(() => {
+    if (
+      catalogScope !== 'all' &&
+      catalogScope !== 'inventory' &&
+      !publicExternalSources.some((src) => src.id === catalogScope)
+    ) {
+      setCatalogScope('all');
+      setGazettePage(1);
+    }
+  }, [catalogScope, publicExternalSources]);
+
+  useEffect(() => {
+    if (viewMode !== 'search' || catalogScope === 'inventory') {
+      setGazetteLoading(false);
+      return;
+    }
+
+    const selectedSource = publicExternalSources.find(
+      (src) => src.id === catalogScope
+    );
+    const isSpecificSource = Boolean(selectedSource);
+    const hasQueryOrGazetteFilter =
+      searchQuery.trim().length > 0 ||
+      gazetteTypeFilter.trim().length > 0 ||
+      gazetteYearFilter.trim().length > 0;
+
+    if (!isSpecificSource && !hasQueryOrGazetteFilter) {
+      setGazetteSearchResult(null);
+      setGazetteError('');
+      setGazetteLoading(false);
+      return;
+    }
+
+    if (isSpecificSource && !selectedSource?.configured) {
+      setGazetteSearchResult(null);
+      setGazetteError('');
+      setGazetteLoading(false);
+      return;
+    }
+
+    const anyConfigured = publicExternalSources.some((src) => src.configured);
+    if (!anyConfigured) {
+      setGazetteSearchResult(null);
+      setGazetteError('');
+      setGazetteLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setGazetteLoading(true);
+        setGazetteError('');
+        try {
+          const params = new URLSearchParams();
+          if (searchQuery.trim()) params.set('q', searchQuery.trim());
+          if (isSpecificSource && selectedSource) {
+            params.set('sourceId', selectedSource.id);
+          }
+          if (gazetteTypeFilter.trim()) {
+            params.set('gazetteType', gazetteTypeFilter.trim());
+          }
+          if (gazetteYearFilter.trim()) {
+            params.set('year', gazetteYearFilter.trim());
+          }
+          params.set('page', String(gazettePage));
+          params.set('pageSize', '20');
+
+          const res = await fetch(`/api/public/gazettes/search?${params.toString()}`, {
+            signal: controller.signal,
+            cache: 'no-store',
+          });
+          const data = (await res.json()) as ExternalGazetteSearchResponse & {
+            error?: string;
+          };
+          if (!res.ok) {
+            throw new Error(
+              data.error || 'No se pudo consultar la base externa de Gacetas Oficiales.'
+            );
+          }
+          setGazetteSearchResult(data);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setGazetteError(
+            err instanceof Error
+              ? err.message
+              : 'Error de conexión al consultar Gacetas Oficiales.'
+          );
+        } finally {
+          if (!controller.signal.aborted) {
+            setGazetteLoading(false);
+          }
+        }
+      })();
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    viewMode,
+    catalogScope,
+    publicExternalSources,
+    searchQuery,
+    gazetteTypeFilter,
+    gazetteYearFilter,
+    gazettePage,
+  ]);
+
   const availableInstitutions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const doc of catalogDocuments) {
@@ -388,11 +534,13 @@ export default function App() {
   const availableCollections = useMemo(() => {
     const counts = new Map<string, number>();
     for (const doc of catalogDocuments) {
-      const col = (
-        doc.collection !== undefined ? doc.collection : doc.fundName
+      const subFondo = (
+        doc.subFondo !== undefined && doc.subFondo.trim()
+          ? doc.subFondo
+          : doc.fundName
       ).trim();
-      if (!col) continue;
-      counts.set(col, (counts.get(col) ?? 0) + 1);
+      if (!subFondo) continue;
+      counts.set(subFondo, (counts.get(subFondo) ?? 0) + 1);
     }
 
     const ordered: string[] = [];
@@ -410,10 +558,10 @@ export default function App() {
       }
     }
 
-    for (const [col, count] of counts.entries()) {
-      if (count > 0 && !seen.has(col)) {
-        ordered.push(col);
-        seen.add(col);
+    for (const [subFondo, count] of counts.entries()) {
+      if (count > 0 && !seen.has(subFondo)) {
+        ordered.push(subFondo);
+        seen.add(subFondo);
       }
     }
 
@@ -429,19 +577,66 @@ export default function App() {
     }
   }, [availableCollections, selectedCategory]);
 
+  const availableRecordTypes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const doc of catalogDocuments) {
+      const recordType = (doc.recordClass || '').trim();
+      if (!recordType) continue;
+      counts.set(recordType, (counts.get(recordType) ?? 0) + 1);
+    }
+
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+
+    for (const configured of configuredRecordTypes) {
+      const clean = configured.trim();
+      if (!clean) continue;
+      const matchedKey = Array.from(counts.keys()).find(
+        (key) => key.toLowerCase() === clean.toLowerCase()
+      );
+      if (matchedKey && (counts.get(matchedKey) ?? 0) > 0 && !seen.has(matchedKey)) {
+        ordered.push(matchedKey);
+        seen.add(matchedKey);
+      }
+    }
+
+    const extras = Array.from(counts.entries())
+      .filter(([recordType, count]) => count > 0 && !seen.has(recordType))
+      .map(([recordType]) => recordType)
+      .sort((a, b) => a.localeCompare(b, 'es'));
+
+    return [...ordered, ...extras];
+  }, [catalogDocuments, configuredRecordTypes]);
+
+  useEffect(() => {
+    if (
+      selectedRecordType !== 'Todos' &&
+      !availableRecordTypes.includes(selectedRecordType)
+    ) {
+      setSelectedRecordType('Todos');
+    }
+  }, [availableRecordTypes, selectedRecordType]);
+
   const filteredDocuments = useMemo(() => {
     const query = normalizeText(searchQuery.trim());
 
     return catalogDocuments.filter((doc) => {
       const docInstitution =
         (doc.institution || 'Acervo Histórico').trim() || 'Acervo Histórico';
-      const docCollection = (
-        doc.collection !== undefined ? doc.collection : doc.fundName
+      const docSubFondo = (
+        doc.subFondo !== undefined && doc.subFondo.trim()
+          ? doc.subFondo
+          : doc.fundName
       ).trim();
+      const docBookCollection = (doc.collection || '').trim();
+      const docRecordType = (doc.recordClass || '').trim();
       if (selectedInstitution !== 'Todas' && docInstitution !== selectedInstitution) {
         return false;
       }
-      if (selectedCategory !== 'Todo' && docCollection !== selectedCategory) {
+      if (selectedCategory !== 'Todo' && docSubFondo !== selectedCategory) {
+        return false;
+      }
+      if (selectedRecordType !== 'Todos' && docRecordType !== selectedRecordType) {
         return false;
       }
       if (selectedFundId && doc.fundId !== selectedFundId) {
@@ -460,7 +655,9 @@ export default function App() {
           doc.referenceCode,
           docInstitution,
           doc.fundName,
-          docCollection,
+          docSubFondo,
+          docBookCollection,
+          docRecordType,
           doc.category,
           doc.summary,
         ].join(' ')
@@ -472,6 +669,7 @@ export default function App() {
     searchQuery,
     selectedInstitution,
     selectedCategory,
+    selectedRecordType,
     selectedFundId,
   ]);
 
@@ -512,6 +710,11 @@ export default function App() {
     setSelectedFundId(fund.id);
     setSelectedInstitution('Todas');
     setSelectedCategory('Todo');
+    setSelectedRecordType('Todos');
+    setCatalogScope('all');
+    setGazetteTypeFilter('');
+    setGazetteYearFilter('');
+    setGazettePage(1);
     setSearchQuery('');
     handleOpenSearchSubpage();
   };
@@ -523,6 +726,11 @@ export default function App() {
     setSelectedInstitution(matched ?? 'Todas');
     setSelectedFundId(null);
     setSelectedCategory('Todo');
+    setSelectedRecordType('Todos');
+    setCatalogScope('all');
+    setGazetteTypeFilter('');
+    setGazetteYearFilter('');
+    setGazettePage(1);
     setSearchQuery('');
     handleOpenSearchSubpage();
   };
@@ -562,6 +770,17 @@ export default function App() {
       return;
     }
     addItemToBasket(toReservedItem(doc));
+  };
+
+  const handleToggleGazetteBasketItem = (record: ExternalGazetteRecord) => {
+    const item = toReservedItemFromGazette(record);
+    const exists = basketItems.some((existing) => existing.id === item.id);
+    if (exists) {
+      setBasketItems((prev) => prev.filter((existing) => existing.id !== item.id));
+      setBasketWarning('');
+      return;
+    }
+    addItemToBasket(item);
   };
 
   const getInspectableAsReservedItem = (record: InspectableRecord): ReservedItem => {
@@ -644,7 +863,33 @@ export default function App() {
         {viewMode === 'search' ? (
           <CatalogSearchSubpage
             searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
+            onSearchChange={(val) => {
+              setSearchQuery(val);
+              setGazettePage(1);
+            }}
+            catalogScope={catalogScope}
+            onSelectCatalogScope={(scope) => {
+              setCatalogScope(scope);
+              setGazettePage(1);
+            }}
+            publicExternalSources={publicExternalSources}
+            gazetteTypeFilter={gazetteTypeFilter}
+            onSelectGazetteType={(typeVal) => {
+              setGazetteTypeFilter(typeVal);
+              setGazettePage(1);
+            }}
+            gazetteYearFilter={gazetteYearFilter}
+            onSelectGazetteYear={(yearVal) => {
+              setGazetteYearFilter(yearVal);
+              setGazettePage(1);
+            }}
+            gazettePage={gazettePage}
+            onChangeGazettePage={setGazettePage}
+            gazetteSearchResult={gazetteSearchResult}
+            gazetteLoading={gazetteLoading}
+            gazetteError={gazetteError}
+            onSelectGazetteRecord={(record) => setSelectedGazetteRecord(record)}
+            onToggleGazetteBasketItem={handleToggleGazetteBasketItem}
             selectedInstitution={selectedInstitution}
             availableInstitutions={availableInstitutions}
             onSelectInstitution={(inst) => {
@@ -655,6 +900,12 @@ export default function App() {
             availableCollections={availableCollections}
             onSelectCategory={(cat) => {
               setSelectedCategory(cat);
+              setSelectedFundId(null);
+            }}
+            selectedRecordType={selectedRecordType}
+            availableRecordTypes={availableRecordTypes}
+            onSelectRecordType={(recordType) => {
+              setSelectedRecordType(recordType);
               setSelectedFundId(null);
             }}
             selectedFundId={selectedFundId}
@@ -785,6 +1036,35 @@ export default function App() {
           if (inspectableRecord) {
             handleRequestConsultationFromRecord(inspectableRecord);
           }
+        }}
+      />
+
+      <GazetteRecordModal
+        record={selectedGazetteRecord}
+        onClose={() => {
+          setSelectedGazetteRecord(null);
+          setBasketWarning('');
+        }}
+        basketWarning={basketWarning}
+        isInBasket={
+          selectedGazetteRecord
+            ? basketItems.some((item) => item.id === selectedGazetteRecord.id)
+            : false
+        }
+        onToggleInBasket={(item) => {
+          const exists = basketItems.some((b) => b.id === item.id);
+          if (exists) {
+            setBasketItems((prev) => prev.filter((b) => b.id !== item.id));
+            setBasketWarning('');
+          } else {
+            addItemToBasket(item);
+          }
+        }}
+        onRequestConsultation={(item) => {
+          const added = addItemToBasket(item);
+          if (!added) return;
+          setSelectedGazetteRecord(null);
+          setReservationOpen(true);
         }}
       />
 

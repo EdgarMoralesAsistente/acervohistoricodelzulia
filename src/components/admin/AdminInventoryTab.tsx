@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  InventoryAccessibilityOption,
   InventoryClassType,
   InventoryRecord,
   SystemGeneralConfig,
@@ -101,13 +102,55 @@ const DEFAULT_INSTITUTION_OPTIONS = [
   'Museo Histórico Rafael Urdaneta',
 ];
 
-const DEFAULT_CLASS_OPTIONS = ['Fondo Documental', 'Colección'];
+const DEFAULT_CLASS_OPTIONS = [
+  'Libro',
+  'Revista',
+  'Documento',
+  'Foto',
+  'Mapa',
+  'Plano',
+];
 
-const COLLECTION_SUGGESTIONS = [
+const DEFAULT_SUB_FONDO_OPTIONS = [
   'Archivo Histórico',
   'Biblioteca de Temas Zulianos',
   'Hemeroteca y Gacetas Oficiales',
   'Preservación y Digitalización',
+];
+
+const DEFAULT_CONSERVATION_STATES = [
+  'Óptimo',
+  'Estable — Consulta supervisada',
+  'Digitalizado',
+  'Delicado — Requiere estabilización',
+  'En restauración',
+];
+
+const DEFAULT_ACCESSIBILITY_OPTIONS: InventoryAccessibilityOption[] = [
+  {
+    id: 'acc-libre',
+    name: 'Consulta libre',
+    description:
+      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+  },
+  {
+    id: 'acc-limitada',
+    name: 'Consulta limitada',
+    description:
+      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
+  },
+  {
+    id: 'acc-restringida',
+    name: 'Consulta restringida',
+    description:
+      'Acceso reservado por fragilidad física o disposición normativa; requiere autorización previa de la Dirección.',
+  },
+  {
+    id: 'acc-digital',
+    name: 'Solo reproducción digital',
+    description:
+      'Original resguardado en bóveda por preservación; disponible únicamente mediante facsímil o copia digitalizada.',
+  },
 ];
 
 interface InventoryFormState {
@@ -116,6 +159,7 @@ interface InventoryFormState {
   analyst: string;
   recordClass: InventoryClassType;
   institution: string;
+  subFondo: string;
   title: string;
   subtitle: string;
   edition: string;
@@ -135,15 +179,19 @@ interface InventoryFormState {
   location: string;
   imageUrl: string;
   observations: string;
+  conservationState: string;
+  accessibility: string;
 }
 
 function createEmptyFormState(
   staffName: string,
   existingRegistroIds: string[],
-  defaultClass = 'Colección',
+  defaultClass = 'Libro',
   defaultInstitution = 'Acervo Histórico',
-  defaultCollection = 'Biblioteca de Temas Zulianos',
-  customSiglas?: Record<string, string>
+  defaultSubFondo = 'Biblioteca de Temas Zulianos',
+  customSiglas?: Record<string, string>,
+  defaultConservationState = 'Óptimo',
+  defaultAccessibility = 'Consulta libre'
 ): InventoryFormState {
   return {
     registroId: formatNextInventoryRegistroId(
@@ -156,10 +204,11 @@ function createEmptyFormState(
     analyst: staffName || 'Edgar Morales',
     recordClass: defaultClass,
     institution: defaultInstitution,
+    subFondo: defaultSubFondo,
     title: '',
     subtitle: '',
     edition: '',
-    collection: defaultCollection,
+    collection: '',
     tome: '',
     volume: '',
     copiesCount: 1,
@@ -175,20 +224,27 @@ function createEmptyFormState(
     location: '',
     imageUrl: '/src/assets/images/collection_biblioteca_zuliana_1796148183624.jpg',
     observations: '',
+    conservationState: defaultConservationState,
+    accessibility: defaultAccessibility,
   };
 }
 
-function recordToFormState(record: InventoryRecord): InventoryFormState {
+function recordToFormState(
+  record: InventoryRecord,
+  fallbackConservationState = 'Óptimo',
+  fallbackAccessibility = 'Consulta libre'
+): InventoryFormState {
   return {
     registroId: record.registroId,
     registrationDate: record.registrationDate,
     analyst: record.analyst,
     recordClass: record.recordClass,
     institution: record.institution || 'Acervo Histórico',
+    subFondo: record.subFondo || '',
     title: record.title,
     subtitle: record.subtitle,
     edition: record.edition,
-    collection: record.collection,
+    collection: record.collection || '',
     tome: record.tome,
     volume: record.volume,
     copiesCount: record.copiesCount,
@@ -204,6 +260,8 @@ function recordToFormState(record: InventoryRecord): InventoryFormState {
     location: record.location,
     imageUrl: record.imageUrl,
     observations: record.observations,
+    conservationState: record.conservationState || fallbackConservationState,
+    accessibility: record.accessibility || fallbackAccessibility,
   };
 }
 
@@ -224,7 +282,7 @@ export function AdminInventoryTab({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [institutionFilter, setInstitutionFilter] = useState<string>('Todas');
   const [classFilter, setClassFilter] = useState<'Todas' | InventoryClassType>('Todas');
-  const [collectionFilter, setCollectionFilter] = useState<string>('Todas');
+  const [subFondoFilter, setSubFondoFilter] = useState<string>('Todas');
 
   const [selectedId, setSelectedId] = useState<string>(inventory[0]?.id ?? '');
   const [selectedIdsForDelete, setSelectedIdsForDelete] = useState<Set<string>>(
@@ -253,11 +311,23 @@ export function AdminInventoryTab({
     return DEFAULT_CLASS_OPTIONS;
   }, [systemConfig?.inventoryClasses]);
 
-  const configuredCollections = useMemo(() => {
+  const configuredSubFondos = useMemo(() => {
     const raw = systemConfig?.inventoryCollections;
     if (raw && raw.length > 0) return raw;
-    return COLLECTION_SUGGESTIONS;
+    return DEFAULT_SUB_FONDO_OPTIONS;
   }, [systemConfig?.inventoryCollections]);
+
+  const configuredConservationStates = useMemo(() => {
+    const raw = systemConfig?.inventoryConservationStates;
+    if (raw && raw.length > 0) return raw;
+    return DEFAULT_CONSERVATION_STATES;
+  }, [systemConfig?.inventoryConservationStates]);
+
+  const configuredAccessibilityOptions = useMemo(() => {
+    const raw = systemConfig?.inventoryAccessibilityOptions;
+    if (raw && raw.length > 0) return raw;
+    return DEFAULT_ACCESSIBILITY_OPTIONS;
+  }, [systemConfig?.inventoryAccessibilityOptions]);
 
   const defaultInstitutionValue = useMemo(() => {
     if (
@@ -275,18 +345,28 @@ export function AdminInventoryTab({
 
   const defaultClassValue = useMemo(
     () =>
-      configuredClasses.includes('Colección')
-        ? 'Colección'
-        : configuredClasses[0] || 'Colección',
+      configuredClasses.includes('Libro')
+        ? 'Libro'
+        : configuredClasses[0] || 'Libro',
     [configuredClasses]
   );
 
-  const defaultCollectionValue = useMemo(
+  const defaultSubFondoValue = useMemo(
     () =>
-      configuredCollections.includes('Biblioteca de Temas Zulianos')
+      configuredSubFondos.includes('Biblioteca de Temas Zulianos')
         ? 'Biblioteca de Temas Zulianos'
-        : configuredCollections[0] || '',
-    [configuredCollections]
+        : configuredSubFondos[0] || '',
+    [configuredSubFondos]
+  );
+
+  const defaultConservationStateValue = useMemo(
+    () => configuredConservationStates[0] || 'Óptimo',
+    [configuredConservationStates]
+  );
+
+  const defaultAccessibilityValue = useMemo(
+    () => configuredAccessibilityOptions[0]?.name || 'Consulta libre',
+    [configuredAccessibilityOptions]
   );
 
   const [formState, setFormState] = useState<InventoryFormState>(() =>
@@ -295,8 +375,10 @@ export function AdminInventoryTab({
       inventory.map((item) => item.registroId),
       defaultClassValue,
       defaultInstitutionValue,
-      defaultCollectionValue,
-      systemConfig?.institutionSiglas
+      defaultSubFondoValue,
+      systemConfig?.institutionSiglas,
+      defaultConservationStateValue,
+      defaultAccessibilityValue
     )
   );
 
@@ -318,13 +400,13 @@ export function AdminInventoryTab({
     return Array.from(unique);
   }, [configuredClasses, inventory]);
 
-  const collectionOptions = useMemo(() => {
-    const unique = new Set<string>(configuredCollections);
+  const subFondoFilterOptions = useMemo(() => {
+    const unique = new Set<string>(configuredSubFondos);
     for (const item of inventory) {
-      if (item.collection.trim()) unique.add(item.collection.trim());
+      if (item.subFondo?.trim()) unique.add(item.subFondo.trim());
     }
     return Array.from(unique);
-  }, [configuredCollections, inventory]);
+  }, [configuredSubFondos, inventory]);
 
   const formInstitutionOptions = useMemo(() => {
     if (!hasGlobalInstitutionAccess) {
@@ -345,13 +427,44 @@ export function AdminInventoryTab({
     return configuredClasses;
   }, [configuredClasses, formState.recordClass]);
 
-  const formCollectionOptions = useMemo(() => {
-    const current = formState.collection.trim();
-    if (current && !configuredCollections.includes(current)) {
-      return [...configuredCollections, current];
+  const formSubFondoOptions = useMemo(() => {
+    const current = formState.subFondo.trim();
+    if (current && !configuredSubFondos.includes(current)) {
+      return [...configuredSubFondos, current];
     }
-    return configuredCollections;
-  }, [configuredCollections, formState.collection]);
+    return configuredSubFondos;
+  }, [configuredSubFondos, formState.subFondo]);
+
+  const formConservationOptions = useMemo(() => {
+    const current = formState.conservationState.trim();
+    if (current && !configuredConservationStates.includes(current)) {
+      return [...configuredConservationStates, current];
+    }
+    return configuredConservationStates;
+  }, [configuredConservationStates, formState.conservationState]);
+
+  const formAccessibilityOptions = useMemo(() => {
+    const current = formState.accessibility.trim();
+    const exists = configuredAccessibilityOptions.some(
+      (opt) => opt.name.toLowerCase() === current.toLowerCase()
+    );
+    if (current && !exists) {
+      return [
+        ...configuredAccessibilityOptions,
+        { id: 'acc-custom', name: current, description: '' },
+      ];
+    }
+    return configuredAccessibilityOptions;
+  }, [configuredAccessibilityOptions, formState.accessibility]);
+
+  const selectedFormAccessibilityOption = useMemo(() => {
+    const current = formState.accessibility.trim().toLowerCase();
+    return (
+      formAccessibilityOptions.find((opt) => opt.name.toLowerCase() === current) ||
+      formAccessibilityOptions[0] ||
+      null
+    );
+  }, [formAccessibilityOptions, formState.accessibility]);
 
   const filteredInventory = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -363,13 +476,15 @@ export function AdminInventoryTab({
         return false;
       }
       if (classFilter !== 'Todas' && item.recordClass !== classFilter) return false;
-      if (collectionFilter !== 'Todas' && item.collection !== collectionFilter) {
+      if (subFondoFilter !== 'Todas' && (item.subFondo || '') !== subFondoFilter) {
         return false;
       }
       if (!q) return true;
       return [
         item.registroId,
+        item.recordClass,
         item.institution,
+        item.subFondo,
         item.title,
         item.subtitle,
         item.authors,
@@ -379,6 +494,8 @@ export function AdminInventoryTab({
         item.isbn,
         item.issn,
         item.location,
+        item.conservationState,
+        item.accessibility,
         item.analyst,
         item.contentTags.join(' '),
       ]
@@ -386,7 +503,7 @@ export function AdminInventoryTab({
         .toLowerCase()
         .includes(q);
     });
-  }, [inventory, searchQuery, institutionFilter, classFilter, collectionFilter]);
+  }, [inventory, searchQuery, institutionFilter, classFilter, subFondoFilter]);
 
   const selectedRecord = useMemo(() => {
     return (
@@ -396,6 +513,15 @@ export function AdminInventoryTab({
       null
     );
   }, [filteredInventory, inventory, selectedId]);
+
+  const selectedRecordAccessibilityOption = useMemo(() => {
+    if (!selectedRecord?.accessibility?.trim()) return null;
+    const key = selectedRecord.accessibility.trim().toLowerCase();
+    return (
+      configuredAccessibilityOptions.find((opt) => opt.name.toLowerCase() === key) ||
+      null
+    );
+  }, [configuredAccessibilityOptions, selectedRecord]);
 
   useEffect(() => {
     setSelectedIdsForDelete((prev) => {
@@ -494,20 +620,23 @@ export function AdminInventoryTab({
   const metrics = useMemo(() => {
     const totalRecords = inventory.length;
     const totalCopies = inventory.reduce((sum, item) => sum + (item.copiesCount || 0), 0);
-    const fondosCount = inventory.filter(
-      (item) => item.recordClass === 'Fondo Documental'
+    const booksAndJournalsCount = inventory.filter((item) => {
+      const cls = item.recordClass.trim().toLowerCase();
+      return cls === 'libro' || cls === 'revista' || cls === 'colección';
+    }).length;
+    const withBookCollectionCount = inventory.filter((item) =>
+      Boolean((item.collection || '').trim())
     ).length;
-    const coleccionesCount = inventory.filter(
-      (item) => item.recordClass === 'Colección'
-    ).length;
+    const otherTypesCount = totalRecords - booksAndJournalsCount;
     const withIdentifiers = inventory.filter(
       (item) => item.isbn.trim() || item.issn.trim()
     ).length;
     return {
       totalRecords,
       totalCopies,
-      fondosCount,
-      coleccionesCount,
+      booksAndJournalsCount,
+      withBookCollectionCount,
+      otherTypesCount,
       withIdentifiers,
     };
   }, [inventory]);
@@ -520,8 +649,10 @@ export function AdminInventoryTab({
         inventory.map((item) => item.registroId),
         defaultClassValue,
         defaultInstitutionValue,
-        defaultCollectionValue,
-        systemConfig?.institutionSiglas
+        defaultSubFondoValue,
+        systemConfig?.institutionSiglas,
+        defaultConservationStateValue,
+        defaultAccessibilityValue
       )
     );
     setShowForm(true);
@@ -529,7 +660,13 @@ export function AdminInventoryTab({
 
   const openEditForm = (record: InventoryRecord) => {
     setEditingId(record.id);
-    setFormState(recordToFormState(record));
+    setFormState(
+      recordToFormState(
+        record,
+        defaultConservationStateValue,
+        defaultAccessibilityValue
+      )
+    );
     setShowForm(true);
   };
 
@@ -545,6 +682,7 @@ export function AdminInventoryTab({
       institution: hasGlobalInstitutionAccess
         ? formState.institution.trim() || defaultInstitutionValue
         : defaultInstitutionValue,
+      subFondo: formState.subFondo.trim(),
       title: formState.title.trim(),
       subtitle: formState.subtitle.trim(),
       edition: formState.edition.trim(),
@@ -567,6 +705,9 @@ export function AdminInventoryTab({
       location: formState.location.trim(),
       imageUrl: formState.imageUrl.trim(),
       observations: formState.observations.trim(),
+      conservationState:
+        formState.conservationState.trim() || defaultConservationStateValue,
+      accessibility: formState.accessibility.trim() || defaultAccessibilityValue,
     };
 
     try {
@@ -582,7 +723,7 @@ export function AdminInventoryTab({
           setSearchQuery('');
           setInstitutionFilter('Todas');
           setClassFilter('Todas');
-          setCollectionFilter('Todas');
+          setSubFondoFilter('Todas');
           setShowForm(false);
           setEditingId(null);
           setSelectedId(created.id);
@@ -617,30 +758,30 @@ export function AdminInventoryTab({
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-              Fondos Documentales
+              Libros y Revistas
             </span>
-            <Layers className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+            <BookOpen className="w-4 h-4 text-[#0F2C59]" aria-hidden="true" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold text-[#1A1A1A] tabular-nums">
-            {metrics.fondosCount}
+            {metrics.booksAndJournalsCount}
           </p>
           <p className="mt-1 text-xs text-[#4A5568]">
-            Expedientes, actas y gacetas oficiales
+            {metrics.withBookCollectionCount} en colección de libros
           </p>
         </div>
 
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium uppercase tracking-wider text-[#4A5568]">
-              Colecciones Bibliográficas
+              Documentos, Mapas y Fotos
             </span>
-            <BookOpen className="w-4 h-4 text-[#0F2C59]" aria-hidden="true" />
+            <Layers className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
           </div>
           <p className="mt-2 font-mono text-2xl font-semibold text-[#1A1A1A] tabular-nums">
-            {metrics.coleccionesCount}
+            {metrics.otherTypesCount}
           </p>
           <p className="mt-1 text-xs text-[#4A5568]">
-            Obras impresas y publicaciones seriadas
+            Expedientes, planos y archivo visual
           </p>
         </div>
 
@@ -698,10 +839,10 @@ export function AdminInventoryTab({
             onChange={(e) =>
               setClassFilter(e.target.value as 'Todas' | InventoryClassType)
             }
-            aria-label="Filtrar por clase"
+            aria-label="Filtrar por tipo de registro"
             className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
           >
-            <option value="Todas">Todas las clases</option>
+            <option value="Todas">Todos los tipos de registro</option>
             {filterClassOptions.map((cls) => (
               <option key={cls} value={cls}>
                 {cls}
@@ -710,15 +851,15 @@ export function AdminInventoryTab({
           </select>
 
           <select
-            value={collectionFilter}
-            onChange={(e) => setCollectionFilter(e.target.value)}
-            aria-label="Filtrar por colección o fondo"
+            value={subFondoFilter}
+            onChange={(e) => setSubFondoFilter(e.target.value)}
+            aria-label="Filtrar por sub-fondo"
             className="px-3 py-2 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
           >
-            <option value="Todas">Todas las colecciones / fondos</option>
-            {collectionOptions.map((col) => (
-              <option key={col} value={col}>
-                {col}
+            <option value="Todas">Todos los sub-fondos</option>
+            {subFondoFilterOptions.map((sub) => (
+              <option key={sub} value={sub}>
+                {sub}
               </option>
             ))}
           </select>
@@ -739,7 +880,9 @@ export function AdminInventoryTab({
                   : [defaultInstitutionValue],
                 institutionSiglas: systemConfig?.institutionSiglas,
                 classes: configuredClasses,
-                collections: configuredCollections,
+                collections: configuredSubFondos,
+                conservationStates: configuredConservationStates,
+                accessibilityOptions: configuredAccessibilityOptions,
                 hasGlobalInstitutionAccess,
               })
             }
@@ -782,7 +925,7 @@ export function AdminInventoryTab({
         </div>
       </div>
 
-      {/* Create / Edit Complete 24-Field Form */}
+      {/* Create / Edit Complete 27-Field Form */}
       {showForm && (
         <form
           onSubmit={handleSubmit}
@@ -791,7 +934,7 @@ export function AdminInventoryTab({
           <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
-                Ficha Técnica de Inventario (24 Campos)
+                Ficha Técnica de Inventario (27 Campos)
               </p>
               <h2 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
                 {editingId
@@ -967,7 +1110,7 @@ export function AdminInventoryTab({
                   htmlFor="inventory-form-class"
                   className="block text-xs font-medium text-[#1A1A1A] mb-1"
                 >
-                  Clase *
+                  Tipo de Registro *
                 </label>
                 <select
                   id="inventory-form-class"
@@ -1008,7 +1151,7 @@ export function AdminInventoryTab({
                   onChange={(e) =>
                     setFormState({ ...formState, title: e.target.value })
                   }
-                  placeholder="Título completo del libro, periódico o expediente"
+                  placeholder="Título completo del libro, revista, mapa o documento"
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
               </div>
@@ -1028,6 +1171,49 @@ export function AdminInventoryTab({
                 />
               </div>
 
+              <div>
+                <label
+                  htmlFor="inventory-form-subfondo"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                >
+                  Sub-Fondo
+                </label>
+                <select
+                  id="inventory-form-subfondo"
+                  value={formState.subFondo}
+                  onChange={(e) =>
+                    setFormState({ ...formState, subFondo: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                >
+                  <option value="">Sin sub-fondo asignado</option>
+                  {formSubFondoOptions.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inventory-form-book-collection"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                >
+                  Colección de Libros
+                </label>
+                <input
+                  id="inventory-form-book-collection"
+                  type="text"
+                  value={formState.collection}
+                  onChange={(e) =>
+                    setFormState({ ...formState, collection: e.target.value })
+                  }
+                  placeholder="Nombre de colección editorial (si aplica)"
+                  className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                />
+              </div>
+
               <div className="md:col-span-2">
                 <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
                   Autor(es)
@@ -1041,30 +1227,6 @@ export function AdminInventoryTab({
                   placeholder="Autor personal o entidad emisora (separar con punto y coma)"
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="inventory-form-collection"
-                  className="block text-xs font-medium text-[#1A1A1A] mb-1"
-                >
-                  Colección
-                </label>
-                <select
-                  id="inventory-form-collection"
-                  value={formState.collection}
-                  onChange={(e) =>
-                    setFormState({ ...formState, collection: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
-                >
-                  <option value="">Sin colección asignada</option>
-                  {formCollectionOptions.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div>
@@ -1309,10 +1471,10 @@ export function AdminInventoryTab({
             )}
           </fieldset>
 
-          {/* Section 4: Resumen, Etiquetas y Observaciones */}
+          {/* Section 4: Resumen, Etiquetas, Conservación y Accesibilidad */}
           <fieldset className="space-y-3 pt-4 border-t border-[#E2E8F0]">
             <legend className="text-xs font-semibold uppercase tracking-wider text-[#0F2C59]">
-              4. Análisis Documental y Observaciones de Conservación
+              4. Análisis Documental, Conservación y Accesibilidad
             </legend>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="lg:col-span-2">
@@ -1328,6 +1490,59 @@ export function AdminInventoryTab({
                   placeholder="Descripción analítica del contenido histórico, temático o administrativo de la pieza..."
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inventory-form-conservation"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                >
+                  Estado de conservación *
+                </label>
+                <select
+                  id="inventory-form-conservation"
+                  required
+                  value={formState.conservationState}
+                  onChange={(e) =>
+                    setFormState({ ...formState, conservationState: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                >
+                  {formConservationOptions.map((state) => (
+                    <option key={state} value={state}>
+                      {state}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inventory-form-accessibility"
+                  className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                >
+                  Accesibilidad y Consulta *
+                </label>
+                <select
+                  id="inventory-form-accessibility"
+                  required
+                  value={formState.accessibility}
+                  onChange={(e) =>
+                    setFormState({ ...formState, accessibility: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
+                >
+                  {formAccessibilityOptions.map((option) => (
+                    <option key={option.id} value={option.name}>
+                      {option.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedFormAccessibilityOption?.description && (
+                  <p className="mt-1.5 text-[11px] text-[#4A5568] leading-snug">
+                    {selectedFormAccessibilityOption.description}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1355,7 +1570,7 @@ export function AdminInventoryTab({
                   onChange={(e) =>
                     setFormState({ ...formState, observations: e.target.value })
                   }
-                  placeholder="Estado de conservación, digitalización, restricciones de consulta..."
+                  placeholder="Notas técnicas adicionales o particularidades del ejemplar..."
                   className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
               </div>
@@ -1482,7 +1697,7 @@ export function AdminInventoryTab({
                     )}
                     <th className="py-3 px-4">ID / Signatura</th>
                     <th className="py-3 px-4">Título y Autor(es)</th>
-                    <th className="py-3 px-4">Institución · Colección</th>
+                    <th className="py-3 px-4">Institución · Sub-Fondo</th>
                     <th className="py-3 px-4 text-center">Ejemp.</th>
                     <th className="py-3 px-4">Ubicación</th>
                   </tr>
@@ -1544,6 +1759,7 @@ export function AdminInventoryTab({
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             <span
                               className={`inline-block px-1.5 py-0.5 text-[10px] font-medium border rounded ${
+                                item.recordClass === 'Documento' ||
                                 item.recordClass === 'Fondo Documental'
                                   ? 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]'
                                   : 'bg-[#F0F9FF] text-[#0F2C59] border-[#BAE6FD]'
@@ -1551,10 +1767,17 @@ export function AdminInventoryTab({
                             >
                               {item.recordClass}
                             </span>
-                            <span className="text-[11px] text-[#4A5568] truncate max-w-[160px]">
-                              {item.collection}
-                            </span>
+                            {item.subFondo && (
+                              <span className="text-[11px] text-[#4A5568] truncate max-w-[160px]">
+                                {item.subFondo}
+                              </span>
+                            )}
                           </div>
+                          {item.collection && (
+                            <p className="mt-0.5 text-[10px] text-[#64748B] truncate max-w-[175px]">
+                              Col. Libros: {item.collection}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-4 align-top text-center font-mono font-semibold text-[#1A1A1A] tabular-nums">
                           {item.copiesCount}
@@ -1715,14 +1938,14 @@ export function AdminInventoryTab({
                 </div>
                 <div>
                   <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
-                    Clase
+                    Tipo de Registro
                   </dt>
                   <dd className="mt-0.5 font-medium text-[#0F2C59]">
                     {selectedRecord.recordClass}
                   </dd>
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
                     Institución
                   </dt>
@@ -1739,10 +1962,18 @@ export function AdminInventoryTab({
 
                 <div>
                   <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
-                    Colección
+                    Sub-Fondo
                   </dt>
                   <dd className="mt-0.5 text-[#1A1A1A]">
-                    {selectedRecord.collection || '—'}
+                    {selectedRecord.subFondo || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
+                    Colección de Libros
+                  </dt>
+                  <dd className="mt-0.5 text-[#1A1A1A]">
+                    {selectedRecord.collection || 'No aplica / Sin especificar'}
                   </dd>
                 </div>
                 <div>
@@ -1820,11 +2051,35 @@ export function AdminInventoryTab({
 
                 <div className="sm:col-span-2">
                   <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
-                    Ubicación en Depósito
+                    Ubicación
                   </dt>
                   <dd className="mt-0.5 flex items-center gap-1.5 text-[#1A1A1A]">
                     <MapPin className="w-3.5 h-3.5 text-[#B48A3E] shrink-0" aria-hidden="true" />
                     <span>{selectedRecord.location || 'Por asignar'}</span>
+                  </dd>
+                </div>
+
+                <div>
+                  <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
+                    Estado de conservación
+                  </dt>
+                  <dd className="mt-0.5 font-medium text-[#1A1A1A]">
+                    {selectedRecord.conservationState || 'Estable — Consulta supervisada'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] uppercase tracking-wider text-[#4A5568]">
+                    Accesibilidad y Consulta
+                  </dt>
+                  <dd className="mt-0.5 text-[#1A1A1A]">
+                    <span className="font-medium text-[#0F2C59]">
+                      {selectedRecord.accessibility || 'Consulta libre'}
+                    </span>
+                    {selectedRecordAccessibilityOption?.description && (
+                      <p className="mt-0.5 text-[11px] text-[#4A5568] leading-snug">
+                        {selectedRecordAccessibilityOption.description}
+                      </p>
+                    )}
                   </dd>
                 </div>
               </dl>
@@ -1892,7 +2147,9 @@ export function AdminInventoryTab({
         configuredInstitutions={configuredInstitutions}
         institutionSiglas={systemConfig?.institutionSiglas}
         configuredClasses={configuredClasses}
-        configuredCollections={configuredCollections}
+        configuredCollections={configuredSubFondos}
+        configuredConservationStates={configuredConservationStates}
+        configuredAccessibilityOptions={configuredAccessibilityOptions}
         onClose={() => setShowBulkModal(false)}
         onBulkImport={async (items, duplicateMode) => {
           const summary = await onBulkImportItems(items, duplicateMode);
@@ -1900,7 +2157,7 @@ export function AdminInventoryTab({
             setSearchQuery('');
             setInstitutionFilter('Todas');
             setClassFilter('Todas');
-            setCollectionFilter('Todas');
+            setSubFondoFilter('Todas');
             setSelectedId('');
           }
           return summary;
