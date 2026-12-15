@@ -1172,3 +1172,374 @@ export async function searchExternalGazettes(params: {
     configuredSourcesCount: candidateSources.length,
   };
 }
+
+function sanitizeExternalSheetCell(value: unknown): string {
+  const str = String(value ?? '').trim();
+  if (!str) return '';
+  if (/^[=@\t\r]/.test(str) || /^[+-][A-Za-z(]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+function buildSanitizedExternalRows(
+  schemaType: ExternalSheetSchemaType,
+  rawRows: Array<Record<string, unknown>>
+): { ok: true; rows: Array<Record<string, string>> } | { ok: false; error: string } {
+  const cleanRows: Array<Record<string, string>> = [];
+
+  for (let i = 0; i < rawRows.length; i += 1) {
+    const raw = rawRows[i];
+    if (!raw || typeof raw !== 'object') continue;
+
+    if (schemaType === 'decrees') {
+      const fecha = sanitizeExternalSheetCell(raw.fechaYear ?? raw.FECHA ?? '');
+      const dia = sanitizeExternalSheetCell(raw.dia ?? raw.DIA ?? '');
+      const mes = sanitizeExternalSheetCell(raw.mes ?? raw.MES ?? '');
+      const ano = sanitizeExternalSheetCell(raw.gazetteRomanYear ?? raw['AÑO'] ?? '');
+      const gaceta = sanitizeExternalSheetCell(raw.gazetteNumber ?? raw['N° GACETA'] ?? '');
+      const tipo =
+        sanitizeExternalSheetCell(raw.gazetteType ?? raw['ORDINARIA / EXTRAORDINARIA'] ?? '') ||
+        'Ordinaria';
+      const decreto = sanitizeExternalSheetCell(raw.decreeNumber ?? raw['DECRETO N°'] ?? '');
+      const ente = sanitizeExternalSheetCell(raw.ente ?? raw.ENTE ?? '');
+      const sumario = sanitizeExternalSheetCell(raw.sumario ?? raw.SUMARIO ?? '');
+      const imagen = sanitizeExternalSheetCell(raw.imageUrl ?? raw['Imagen de la Gaceta'] ?? '');
+
+      if (!gaceta) {
+        return {
+          ok: false,
+          error: 'Indique el N° de Gaceta Oficial para poder guardar los decretos.',
+        };
+      }
+      if (!decreto && !sumario) {
+        return {
+          ok: false,
+          error: `El decreto #${i + 1} debe incluir al menos el N° de Decreto o el Sumario.`,
+        };
+      }
+
+      cleanRows.push({
+        FECHA: fecha,
+        DIA: dia,
+        MES: mes,
+        'AÑO': ano,
+        'N° GACETA': gaceta,
+        'ORDINARIA / EXTRAORDINARIA': tipo,
+        'DECRETO N°': decreto,
+        ENTE: ente,
+        SUMARIO: sumario,
+        'Imagen de la Gaceta': imagen,
+      });
+      continue;
+    }
+
+    if (schemaType === 'naturalizations') {
+      const gaceta = sanitizeExternalSheetCell(
+        raw.gazetteNumber ?? raw['N° de Gaceta Oficial'] ?? ''
+      );
+      const tipo =
+        sanitizeExternalSheetCell(raw.gazetteType ?? raw['Tipo de Gaceta Oficial'] ?? '') ||
+        'Ordinaria';
+      const ano = sanitizeExternalSheetCell(
+        raw.gazetteYear ?? raw['Año de la Gaceta Oficial'] ?? ''
+      );
+      const fecha = sanitizeExternalSheetCell(
+        raw.gazetteDate ?? raw['Fecha de la Gaceta Oficial'] ?? ''
+      );
+      const pagina = sanitizeExternalSheetCell(raw.page ?? raw['Página'] ?? '');
+      const columna = sanitizeExternalSheetCell(raw.column ?? raw['Columna'] ?? '');
+      const linea = sanitizeExternalSheetCell(raw.line ?? raw['Línea'] ?? '');
+      const expediente = sanitizeExternalSheetCell(raw.expediente ?? raw['Expediente'] ?? '');
+      const nombre = sanitizeExternalSheetCell(
+        raw.personName ?? raw['Nombre de la Persona'] ?? ''
+      );
+      const cedula = sanitizeExternalSheetCell(raw.cedula ?? raw['Cédula'] ?? '');
+      const fechaTrans = sanitizeExternalSheetCell(
+        raw.transcriptionDate ?? raw['Fecha de Transcripción'] ?? ''
+      );
+      const transcriptor = sanitizeExternalSheetCell(
+        raw.transcriptor ?? raw['Transcriptor'] ?? ''
+      );
+      const imagen = sanitizeExternalSheetCell(
+        raw.imageUrl ?? raw['Imagen de la Cageta Oficial'] ?? raw['Imagen de la Gaceta Oficial'] ?? ''
+      );
+
+      if (!gaceta) {
+        return {
+          ok: false,
+          error: 'Indique el N° de Gaceta Oficial para registrar las personas naturalizadas.',
+        };
+      }
+      if (!nombre) {
+        return {
+          ok: false,
+          error: `La persona #${i + 1} debe incluir el «Nombre de la Persona».`,
+        };
+      }
+
+      cleanRows.push({
+        'N° de Gaceta Oficial': gaceta,
+        'Tipo de Gaceta Oficial': tipo,
+        'Año de la Gaceta Oficial': ano,
+        'Fecha de la Gaceta Oficial': fecha,
+        'Página': pagina,
+        Columna: columna,
+        'Línea': linea,
+        Expediente: expediente,
+        'Nombre de la Persona': nombre,
+        'Cédula': cedula,
+        'Fecha de Transcripción': fechaTrans,
+        Transcriptor: transcriptor,
+        'Imagen de la Cageta Oficial': imagen,
+      });
+      continue;
+    }
+
+    // Generic schema
+    const genericRow: Record<string, string> = {};
+    let hasValue = false;
+    for (const [k, v] of Object.entries(raw)) {
+      const cleanKey = String(k || '').trim();
+      if (!cleanKey) continue;
+      const cleanVal = sanitizeExternalSheetCell(v);
+      if (cleanVal) hasValue = true;
+      genericRow[cleanKey] = cleanVal;
+    }
+    if (!hasValue) {
+      return {
+        ok: false,
+        error: `El registro #${i + 1} está vacío. Complete al menos un campo.`,
+      };
+    }
+    cleanRows.push(genericRow);
+  }
+
+  if (cleanRows.length === 0) {
+    return { ok: false, error: 'Agregue al menos un registro válido antes de guardar.' };
+  }
+
+  return { ok: true, rows: cleanRows };
+}
+
+async function postExternalAppsScriptJson(
+  targetUrl: string,
+  payloadBody: Record<string, unknown>
+): Promise<{
+  ok: boolean;
+  json?: Record<string, unknown>;
+  error?: string;
+}> {
+  let currentUrl = targetUrl;
+  let method: 'POST' | 'GET' = 'POST';
+
+  for (let hop = 0; hop < 6; hop += 1) {
+    let parsed: URL;
+    try {
+      parsed = new URL(currentUrl);
+    } catch {
+      return { ok: false, error: 'URL de Google Apps Script inválida.' };
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || !ALLOWED_EXTERNAL_GOOGLE_HOSTS.has(host)) {
+      return {
+        ok: false,
+        error: `Redirección bloqueada hacia dominio no permitido (${host}).`,
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+    let response: globalThis.Response;
+    try {
+      response = await fetch(currentUrl, {
+        method,
+        ...(method === 'POST'
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payloadBody),
+            }
+          : {}),
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      return {
+        ok: false,
+        error:
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Tiempo de espera agotado al guardar en Google Sheets.'
+            : `Error de red al guardar en Google Sheets: ${err instanceof Error ? err.message : 'desconocido'}`,
+      };
+    }
+    clearTimeout(timer);
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) {
+        return { ok: false, error: 'Redirección sin destino desde Google Apps Script.' };
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      method = 'GET';
+      continue;
+    }
+
+    const text = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: `Google Apps Script respondió HTTP ${response.status} al intentar guardar.`,
+      };
+    }
+
+    if (
+      text.trimStart().startsWith('<!DOCTYPE html') ||
+      text.trimStart().startsWith('<html')
+    ) {
+      return {
+        ok: false,
+        error:
+          'Google Apps Script devolvió una pantalla HTML en lugar de confirmar el guardado. Verifique los permisos del Web App («Cualquier persona»).',
+      };
+    }
+
+    try {
+      const parsedJson = JSON.parse(text) as Record<string, unknown>;
+      return { ok: true, json: parsedJson };
+    } catch {
+      return {
+        ok: false,
+        error:
+          'El Apps Script conectado aún no tiene la función de guardado (doPost). Actualice el script desde Configuración General → Google Sheets.',
+      };
+    }
+  }
+
+  return { ok: false, error: 'Demasiadas redirecciones al guardar en Google Apps Script.' };
+}
+
+export async function appendRowsToExternalSheet(params: {
+  source: ExternalSheetSourceConfig;
+  rawRows: Array<Record<string, unknown>>;
+  mainWebhookUrl?: string;
+}): Promise<{
+  ok: boolean;
+  appendedCount: number;
+  totalRows?: number;
+  message: string;
+  error?: string;
+}> {
+  const { source, rawRows, mainWebhookUrl } = params;
+  const validated = validateExternalSheetSourceUrl(source.sourceUrl);
+  if (!validated.valid || !validated.normalizedUrl) {
+    return {
+      ok: false,
+      appendedCount: 0,
+      message: validated.error || 'Esta fuente de Google Sheets aún no tiene un enlace configurado.',
+      error: validated.error || 'Enlace no configurado.',
+    };
+  }
+
+  const sanitized = buildSanitizedExternalRows(source.schemaType, rawRows);
+  if ('error' in sanitized) {
+    return {
+      ok: false,
+      appendedCount: 0,
+      message: sanitized.error,
+      error: sanitized.error,
+    };
+  }
+
+  if (validated.kind === 'apps_script') {
+    const postRes = await postExternalAppsScriptJson(validated.normalizedUrl, {
+      action: 'append_rows',
+      sheetName: source.sheetName.trim(),
+      schemaType: source.schemaType,
+      rows: sanitized.rows,
+    });
+    if (!postRes.ok || !postRes.json) {
+      return {
+        ok: false,
+        appendedCount: 0,
+        message: postRes.error || 'No se pudieron enviar los registros a Google Apps Script.',
+        error: postRes.error,
+      };
+    }
+    if (postRes.json.ok !== true || postRes.json.writeSupported !== true) {
+      const errMsg =
+        typeof postRes.json.error === 'string' && postRes.json.error
+          ? postRes.json.error
+          : 'El Apps Script de esta hoja aún no incluye el guardado de nuevos registros (doPost). Copie el script actualizado en Configuración General → Google Sheets y cree una «Nueva versión» en Apps Script.';
+      return {
+        ok: false,
+        appendedCount: 0,
+        message: errMsg,
+        error: errMsg,
+      };
+    }
+
+    invalidateExternalSheetCache(source.id);
+    const appendedCount =
+      typeof postRes.json.appendedCount === 'number'
+        ? postRes.json.appendedCount
+        : sanitized.rows.length;
+    const totalRows =
+      typeof postRes.json.totalRows === 'number' ? postRes.json.totalRows : undefined;
+
+    return {
+      ok: true,
+      appendedCount,
+      ...(totalRows !== undefined ? { totalRows } : {}),
+      message: `Se guardaron ${appendedCount} registro(s) directamente en «${source.name}» (pestaña ${
+        postRes.json.sheetName || source.sheetName || 'activa'
+      }).`,
+    };
+  }
+
+  // Direct Google Sheets URL: try writing through main platform Apps Script if available & updated
+  if (validated.spreadsheetId && mainWebhookUrl && mainWebhookUrl.trim()) {
+    const mainChecked = validateExternalSheetSourceUrl(mainWebhookUrl);
+    if (mainChecked.valid && mainChecked.kind === 'apps_script' && mainChecked.normalizedUrl) {
+      const postRes = await postExternalAppsScriptJson(mainChecked.normalizedUrl, {
+        action: 'append_external_rows',
+        spreadsheetId: validated.spreadsheetId,
+        sheetName: source.sheetName.trim(),
+        schemaType: source.schemaType,
+        rows: sanitized.rows,
+      });
+      if (postRes.ok && postRes.json?.ok === true && postRes.json?.writeSupported === true) {
+        invalidateExternalSheetCache(source.id);
+        const appendedCount =
+          typeof postRes.json.appendedCount === 'number'
+            ? postRes.json.appendedCount
+            : sanitized.rows.length;
+        const totalRows =
+          typeof postRes.json.totalRows === 'number' ? postRes.json.totalRows : undefined;
+        return {
+          ok: true,
+          appendedCount,
+          ...(totalRows !== undefined ? { totalRows } : {}),
+          message: `Se guardaron ${appendedCount} registro(s) en «${source.name}» (pestaña ${
+            postRes.json.sheetName || source.sheetName || 'activa'
+          }).`,
+        };
+      }
+      if (postRes.ok && postRes.json?.error) {
+        const errMsg = String(postRes.json.error);
+        return { ok: false, appendedCount: 0, message: errMsg, error: errMsg };
+      }
+    }
+  }
+
+  const readOnlyNotice = `«${source.name}» está conectada actualmente solo con el enlace de lectura de Google Sheets. Para poder guardar nuevos registros desde aquí hacia ese archivo, abra ese Google Sheet → Extensiones → Apps Script, pegue el script actualizado de «Configuración General → Google Sheets» (que ya incluye guardado) y pegue aquí su enlace /exec.`;
+  return {
+    ok: false,
+    appendedCount: 0,
+    message: readOnlyNotice,
+    error: readOnlyNotice,
+  };
+}
+

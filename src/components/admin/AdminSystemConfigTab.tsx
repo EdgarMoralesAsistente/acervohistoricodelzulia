@@ -396,6 +396,74 @@ function doPost(e) {
       .setMimeType(ContentService.MimeType.JSON);
   }
 
+  if (action === 'append_external_rows' && payload.spreadsheetId) {
+    try {
+      var extSs = SpreadsheetApp.openById(String(payload.spreadsheetId || '').trim());
+      var extSheetName = String(payload.sheetName || '').trim();
+      var extSheet = extSheetName ? extSs.getSheetByName(extSheetName) : extSs.getSheets()[0];
+      if (!extSheet) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada en el archivo destino: ' + extSheetName }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var extRows = Array.isArray(payload.rows) ? payload.rows : [];
+      var extLastCol = extSheet.getLastColumn();
+      if (extLastCol === 0 || extRows.length === 0) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'Encabezados o filas vacías.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var normExtKey_ = function(v) {
+        return String(v || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+      };
+      var extHeaders = extSheet.getRange(1, 1, 1, extLastCol).getDisplayValues()[0].map(function(h) {
+        return String(h || '').trim();
+      });
+      var extHeaderNorms = extHeaders.map(normExtKey_);
+      var extAliases = {
+        imagendelacagetaoficial: ['imagendelagacetaoficial', 'imagendelagaceta'],
+        imagendelagacetaoficial: ['imagendelacagetaoficial', 'imagendelagaceta'],
+        imagendelagaceta: ['imagendelacagetaoficial', 'imagendelagacetaoficial']
+      };
+      var extMatrix = extRows.map(function(rowObj) {
+        var objNorm = {};
+        Object.keys(rowObj || {}).forEach(function(k) {
+          var nk = normExtKey_(k);
+          if (nk) objNorm[nk] = String(rowObj[k] == null ? '' : rowObj[k]);
+        });
+        return extHeaders.map(function(h, idx) {
+          if (rowObj && Object.prototype.hasOwnProperty.call(rowObj, h)) {
+            return String(rowObj[h] == null ? '' : rowObj[h]);
+          }
+          var hn = extHeaderNorms[idx];
+          if (hn && Object.prototype.hasOwnProperty.call(objNorm, hn)) return objNorm[hn];
+          var alts = extAliases[hn] || [];
+          for (var a = 0; a < alts.length; a++) {
+            if (Object.prototype.hasOwnProperty.call(objNorm, alts[a])) return objNorm[alts[a]];
+          }
+          return '';
+        });
+      });
+      var extStartRow = Math.max(2, extSheet.getLastRow() + 1);
+      extSheet.getRange(extStartRow, 1, extMatrix.length, extHeaders.length).setValues(extMatrix);
+      SpreadsheetApp.flush();
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          writeSupported: true,
+          sheetName: extSheet.getName(),
+          appendedCount: extMatrix.length,
+          startRow: extStartRow,
+          totalRows: Math.max(0, extSheet.getLastRow() - 1)
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    } catch (extErr) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: String(extErr && extErr.message ? extErr.message : extErr) }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+  }
+
   if (action === 'test_email') {
     var testTo = String(payload.testEmail || '').trim();
     var testSender = String(payload.senderName || 'Acervo Histórico del Estado Zulia');
@@ -672,6 +740,97 @@ function doGet(e) {
   return ContentService
     .createTextOutput(JSON.stringify({ ok: true, service: 'Conector Externo de Gacetas AHEZ activo' }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  try {
+    var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var action = String(payload.action || 'append_rows');
+    if (action !== 'append_rows') {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: 'Acción no soportada: ' + action }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetName = String(payload.sheetName || '').trim();
+    var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
+    if (!sheet) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var incomingRows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (incomingRows.length === 0) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: 'No se recibieron registros para guardar.' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var lastCol = sheet.getLastColumn();
+    if (lastCol === 0) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: 'La hoja no tiene encabezados en la fila 1.' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
+      .map(function(h) { return String(h || '').trim(); });
+    var headerNorms = headers.map(function(h) {
+      return normExtText_(h).replace(/[^a-z0-9]/g, '');
+    });
+
+    var aliasMap = {
+      imagendelacagetaoficial: ['imagendelagacetaoficial', 'imagendelagaceta'],
+      imagendelagacetaoficial: ['imagendelacagetaoficial', 'imagendelagaceta'],
+      imagendelagaceta: ['imagendelacagetaoficial', 'imagendelagacetaoficial']
+    };
+
+    var matrix = incomingRows.map(function(rowObj) {
+      var objNorm = {};
+      var keys = Object.keys(rowObj || {});
+      for (var k = 0; k < keys.length; k++) {
+        var nk = normExtText_(keys[k]).replace(/[^a-z0-9]/g, '');
+        if (nk) objNorm[nk] = String(rowObj[keys[k]] == null ? '' : rowObj[keys[k]]);
+      }
+      return headers.map(function(h, idx) {
+        if (rowObj && Object.prototype.hasOwnProperty.call(rowObj, h)) {
+          return String(rowObj[h] == null ? '' : rowObj[h]);
+        }
+        var hn = headerNorms[idx];
+        if (hn && Object.prototype.hasOwnProperty.call(objNorm, hn)) {
+          return objNorm[hn];
+        }
+        var alts = aliasMap[hn] || [];
+        for (var a = 0; a < alts.length; a++) {
+          if (Object.prototype.hasOwnProperty.call(objNorm, alts[a])) {
+            return objNorm[alts[a]];
+          }
+        }
+        return '';
+      });
+    });
+
+    var startRow = Math.max(2, sheet.getLastRow() + 1);
+    sheet.getRange(startRow, 1, matrix.length, headers.length).setValues(matrix);
+    SpreadsheetApp.flush();
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        writeSupported: true,
+        sheetName: sheet.getName(),
+        appendedCount: matrix.length,
+        startRow: startRow,
+        totalRows: Math.max(0, sheet.getLastRow() - 1)
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 }`;
 
 function formatTime12h(hhmm: string): string {

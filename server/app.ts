@@ -41,6 +41,7 @@ import {
   resolveInstitutionSiglasMap,
 } from './institutionIds.ts';
 import {
+  appendRowsToExternalSheet,
   invalidateExternalSheetCache,
   searchExternalGazettes,
   testExternalSheetSource,
@@ -4309,6 +4310,137 @@ export function createApiApp(): express.Express {
         includeDisabledInPublic: true,
       });
       res.json(result);
+    }
+  );
+
+  // Admin: Fetch column headers of an external Google Sheet (used for generic future sheets)
+  app.get(
+    '/api/admin/external-sheets/headers',
+    requireAdminAuth,
+    requirePermission('inventory', 'view'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const sourceId = sanitizeText(req.query.sourceId, 80);
+      if (!sourceId) {
+        res.status(400).json({ ok: false, error: 'Indique el sourceId.' });
+        return;
+      }
+      const source = getConfiguredExternalGazetteSources(store).find(
+        (s) => s.id === sourceId
+      );
+      if (!source || !source.sourceUrl?.trim()) {
+        res.status(404).json({
+          ok: false,
+          error: 'Fuente externa no encontrada o sin enlace configurado.',
+        });
+        return;
+      }
+      const testResult = await testExternalSheetSource(source);
+      res.json({
+        ok: testResult.ok,
+        headers: testResult.headers,
+        totalRows: testResult.totalRows,
+        error: testResult.error,
+      });
+    }
+  );
+
+  // Admin: Append one or multiple gazette records to a configured external Google Sheet
+  app.post(
+    '/api/admin/external-sheets/append',
+    requireAdminAuth,
+    requirePermission('inventory', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = req.body as Record<string, unknown>;
+      const sourceId = sanitizeText(body.sourceId, 80);
+      if (!sourceId) {
+        res.status(400).json({
+          ok: false,
+          error: 'Seleccione a cuál base de Gacetas Oficiales desea enviar los registros.',
+        });
+        return;
+      }
+
+      const source = getConfiguredExternalGazetteSources(store).find(
+        (s) => s.id === sourceId
+      );
+      if (!source) {
+        res.status(404).json({
+          ok: false,
+          error: 'No se encontró la configuración de esa hoja externa.',
+        });
+        return;
+      }
+
+      if (!Array.isArray(body.rows) || body.rows.length === 0) {
+        res.status(400).json({
+          ok: false,
+          error: 'Agregue al menos un registro para guardar en Google Sheets.',
+        });
+        return;
+      }
+      if (body.rows.length > 200) {
+        res.status(400).json({
+          ok: false,
+          error: 'El lote no puede superar los 200 registros por envío.',
+        });
+        return;
+      }
+
+      const rawRows = body.rows.filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item && typeof item === 'object' && !Array.isArray(item))
+      );
+
+      const writeResult = await appendRowsToExternalSheet({
+        source,
+        rawRows,
+        mainWebhookUrl: store.googleSheets.webhookUrl,
+      });
+
+      if (!writeResult.ok) {
+        res.status(400).json(writeResult);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextCount =
+        writeResult.totalRows !== undefined
+          ? writeResult.totalRows
+          : source.lastRowCount !== undefined
+            ? source.lastRowCount + writeResult.appendedCount
+            : undefined;
+
+      const updatedSources = getConfiguredExternalGazetteSources(store).map((src) =>
+        src.id === source.id
+          ? {
+              ...src,
+              ...(nextCount !== undefined ? { lastRowCount: nextCount } : {}),
+              lastTestedAt: nowIso,
+              lastStatus: writeResult.message.slice(0, 200),
+            }
+          : src
+      );
+
+      store.systemConfig = {
+        ...store.systemConfig,
+        externalGazetteSources: updatedSources,
+      };
+      writeStore(store);
+
+      // Best-effort sync updated row count metadata to main Configuracion sheet
+      void syncSheetsIfAutoEnabled(store, [
+        buildConfigSheet(store.systemConfig, store.availability),
+      ]).catch(() => {
+        // Non-blocking metadata update
+      });
+
+      res.json({
+        ...writeResult,
+        totalRows: nextCount,
+        externalGazetteSources: updatedSources,
+      });
     }
   );
 

@@ -3190,11 +3190,19 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             <AdminExternalGazettesTab
               authToken={authToken}
               systemConfig={systemConfig}
+              currentStaffName={currentUser?.fullName || ''}
+              canCreateEdit={hasModulePermission('inventory', 'createEdit')}
               canOpenConfig={hasModulePermission('config', 'view')}
               onOpenSheetsConfig={() => {
                 setConfigSubTabRequest('sheets');
                 setActiveTab('config');
               }}
+              onExternalSourcesUpdated={(nextSources) =>
+                setSystemConfig((prev) => ({
+                  ...prev,
+                  externalGazetteSources: nextSources,
+                }))
+              }
             />
           )}
 
