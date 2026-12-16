@@ -208,6 +208,7 @@ function sanitizeExternalGazetteSourcesList(raw: unknown): {
     const schemaType: ExternalSheetSchemaType =
       rec.schemaType === 'decrees' ||
       rec.schemaType === 'naturalizations' ||
+      rec.schemaType === 'scientific_articles' ||
       rec.schemaType === 'generic'
         ? rec.schemaType
         : 'generic';
@@ -1767,7 +1768,7 @@ export function createApiApp(): express.Express {
     });
   });
 
-  // Public: Server-side search across configured external Google Sheets (Decretos, Nacionalización, y futuras hojas)
+  // Public: Server-side search across configured external Google Sheets (Decretos, Nacionalización, Artículos Científicos y futuras hojas)
   app.get('/api/public/gazettes/search', async (req, res) => {
     const { store } = await ensureStoreHydratedFromSheets();
     const sources = getConfiguredExternalGazetteSources(store);
@@ -1775,10 +1776,15 @@ export function createApiApp(): express.Express {
     const sourceId = sanitizeText(req.query.sourceId, 80);
     const rawSchema = sanitizeText(req.query.schemaType, 30);
     const schemaType: ExternalSheetSchemaType | '' =
-      rawSchema === 'decrees' || rawSchema === 'naturalizations' || rawSchema === 'generic'
+      rawSchema === 'decrees' ||
+      rawSchema === 'naturalizations' ||
+      rawSchema === 'scientific_articles' ||
+      rawSchema === 'generic'
         ? rawSchema
         : '';
     const gazetteType = sanitizeText(req.query.gazetteType, 40);
+    const publicationType = sanitizeText(req.query.publicationType, 80);
+    const publicationName = sanitizeText(req.query.publicationName, 140);
     const year = sanitizeText(req.query.year, 20);
     const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
     const pageSize = Math.max(
@@ -1792,6 +1798,8 @@ export function createApiApp(): express.Express {
       sourceId: sourceId || undefined,
       schemaType,
       gazetteType: gazetteType || undefined,
+      publicationType: publicationType || undefined,
+      publicationName: publicationName || undefined,
       year: year || undefined,
       page,
       pageSize,
@@ -4226,6 +4234,7 @@ export function createApiApp(): express.Express {
       const schemaType: ExternalSheetSchemaType =
         body.schemaType === 'decrees' ||
         body.schemaType === 'naturalizations' ||
+        body.schemaType === 'scientific_articles' ||
         body.schemaType === 'generic'
           ? body.schemaType
           : existing?.schemaType || 'generic';
@@ -4291,10 +4300,15 @@ export function createApiApp(): express.Express {
       const sourceId = sanitizeText(req.query.sourceId, 80);
       const rawSchema = sanitizeText(req.query.schemaType, 30);
       const schemaType: ExternalSheetSchemaType | '' =
-        rawSchema === 'decrees' || rawSchema === 'naturalizations' || rawSchema === 'generic'
+        rawSchema === 'decrees' ||
+        rawSchema === 'naturalizations' ||
+        rawSchema === 'scientific_articles' ||
+        rawSchema === 'generic'
           ? rawSchema
           : '';
       const gazetteType = sanitizeText(req.query.gazetteType, 40);
+      const publicationType = sanitizeText(req.query.publicationType, 80);
+      const publicationName = sanitizeText(req.query.publicationName, 140);
       const year = sanitizeText(req.query.year, 20);
       const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
       const pageSize = Math.max(
@@ -4308,6 +4322,8 @@ export function createApiApp(): express.Express {
         sourceId: sourceId || undefined,
         schemaType,
         gazetteType: gazetteType || undefined,
+        publicationType: publicationType || undefined,
+        publicationName: publicationName || undefined,
         year: year || undefined,
         page,
         pageSize,

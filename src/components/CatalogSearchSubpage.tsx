@@ -3,11 +3,13 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowUpRight,
+  BookOpen,
   CalendarCheck,
   Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileText,
   Loader2,
   Plus,
   ScrollText,
@@ -34,6 +36,12 @@ interface CatalogSearchSubpageProps {
   onSelectGazetteType: (gazetteType: string) => void;
   gazetteYearFilter: string;
   onSelectGazetteYear: (year: string) => void;
+  articleTypeFilter: string;
+  onSelectArticleType: (articleType: string) => void;
+  articlePublicationFilter: string;
+  onSelectArticlePublication: (publication: string) => void;
+  articleYearFilter: string;
+  onSelectArticleYear: (year: string) => void;
   gazettePage: number;
   onChangeGazettePage: (page: number) => void;
   gazetteSearchResult: ExternalGazetteSearchResponse | null;
@@ -87,6 +95,12 @@ export function CatalogSearchSubpage({
   onSelectGazetteType,
   gazetteYearFilter,
   onSelectGazetteYear,
+  articleTypeFilter,
+  onSelectArticleType,
+  articlePublicationFilter,
+  onSelectArticlePublication,
+  articleYearFilter,
+  onSelectArticleYear,
   gazettePage,
   onChangeGazettePage,
   gazetteSearchResult,
@@ -141,10 +155,30 @@ export function CatalogSearchSubpage({
   const hasConfiguredGazetteSource = publicExternalSources.some(
     (src) => src.configured
   );
+  const hasConfiguredNonArticleGazetteSource = publicExternalSources.some(
+    (src) => src.configured && src.schemaType !== 'scientific_articles'
+  );
+  const hasConfiguredScientificSource = publicExternalSources.some(
+    (src) => src.configured && src.schemaType === 'scientific_articles'
+  );
+  const showGazetteFilters =
+    includesGazettes &&
+    (selectedExternalSource
+      ? selectedExternalSource.schemaType !== 'scientific_articles'
+      : hasConfiguredNonArticleGazetteSource);
+  const showScientificFilters =
+    includesGazettes &&
+    (selectedExternalSource
+      ? selectedExternalSource.schemaType === 'scientific_articles'
+      : hasConfiguredScientificSource);
 
   const hasSearchText = searchQuery.trim().length > 0;
   const hasGazetteFacetFilter =
-    gazetteTypeFilter.trim().length > 0 || gazetteYearFilter.trim().length > 0;
+    gazetteTypeFilter.trim().length > 0 ||
+    gazetteYearFilter.trim().length > 0 ||
+    articleTypeFilter.trim().length > 0 ||
+    articlePublicationFilter.trim().length > 0 ||
+    articleYearFilter.trim().length > 0;
   const hasInventoryFacetFilter =
     selectedInstitution !== 'Todas' ||
     selectedCategory !== 'Todo' ||
@@ -172,6 +206,9 @@ export function CatalogSearchSubpage({
     onSelectCatalogScope('all');
     onSelectGazetteType('');
     onSelectGazetteYear('');
+    onSelectArticleType('');
+    onSelectArticlePublication('');
+    onSelectArticleYear('');
     onSelectInstitution('Todas');
     onSelectCategory('Todo');
     onSelectRecordType('Todos');
@@ -183,7 +220,9 @@ export function CatalogSearchSubpage({
       ? 'Busque por Nombre de la Persona en Gacetas Oficiales de Nacionalización...'
       : selectedExternalSource?.schemaType === 'decrees'
         ? 'Busque palabras clave dentro del Sumario de los Decretos Nacionales...'
-        : 'Escriba título, autor o signatura (Inventario), o Nombre de la Persona / Sumario (Gacetas Oficiales)...';
+        : selectedExternalSource?.schemaType === 'scientific_articles'
+          ? 'Busque palabras o frases dentro del campo «Artículo»...'
+          : 'Escriba título, autor o signatura (Inventario), «Artículo» (Artículos Científicos) o Nombre / Sumario (Gacetas)...';
 
   return (
     <section
@@ -212,12 +251,16 @@ export function CatalogSearchSubpage({
                 id="busqueda-subpage-heading"
                 className="mt-2 font-serif text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold leading-tight tracking-tight text-[#1A1A1A] text-balance"
               >
-                Buscador Documental, Bibliográfico y de Gacetas Oficiales
+                Buscador Documental, Gacetas Oficiales y Artículos Científicos
               </h1>
               <p className="mt-3 text-sm sm:text-base text-[#4A5568] leading-relaxed">
                 Consulte en un único punto el inventario general de libros y documentos junto con las bases de datos de{' '}
                 <strong className="font-medium text-[#1A1A1A]">
                   Gacetas Oficiales (Decretos y Nacionalización)
+                </strong>{' '}
+                y{' '}
+                <strong className="font-medium text-[#1A1A1A]">
+                  Artículos Científicos Arbitrados
                 </strong>
                 . Puede seleccionar hasta{' '}
                 <span className="font-mono tabular-nums text-[#1A1A1A] font-medium">
@@ -358,6 +401,8 @@ export function CatalogSearchSubpage({
 
               {publicExternalSources.map((src) => {
                 const isActive = catalogScope === src.id;
+                const IconComp =
+                  src.schemaType === 'scientific_articles' ? BookOpen : ScrollText;
                 return (
                   <button
                     key={src.id}
@@ -370,7 +415,7 @@ export function CatalogSearchSubpage({
                         : 'bg-[#F9F9F7] text-[#4A5568] border border-[#E2E8F0] hover:border-[#0F2C59]/40 hover:text-[#1A1A1A]'
                     }`}
                   >
-                    <ScrollText
+                    <IconComp
                       className={`w-3.5 h-3.5 ${
                         isActive ? 'text-[#E6C98F]' : 'text-[#B48A3E]'
                       }`}
@@ -488,8 +533,8 @@ export function CatalogSearchSubpage({
             </div>
           )}
 
-          {/* Gazette Filters (when external sources are active & configured or selected) */}
-          {includesGazettes && (hasConfiguredGazetteSource || isSpecificExternalScope) && (
+          {/* Gazette Filters (when gazette external sources are active & configured or selected) */}
+          {showGazetteFilters && (
             <div className="mt-5 pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-2">
@@ -538,6 +583,69 @@ export function CatalogSearchSubpage({
                   inputMode="numeric"
                   value={gazetteYearFilter}
                   onChange={(e) => onSelectGazetteYear(e.target.value)}
+                  placeholder="Todos los años"
+                  className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Scientific Articles Filters */}
+          {showScientificFilters && (
+            <div className="mt-5 pt-4 border-t border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="filtro-tipo-publicacion-cientifica"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-1.5"
+                >
+                  Artículos Científicos · Tipo de publicación
+                </label>
+                <select
+                  id="filtro-tipo-publicacion-cientifica"
+                  value={articleTypeFilter}
+                  onChange={(e) => onSelectArticleType(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+                >
+                  <option value="">Todas las publicaciones seriadas</option>
+                  <option value="Revista Arbitrada">Revista Arbitrada</option>
+                  <option value="Boletín Histórico">Boletín Histórico</option>
+                  <option value="Anuario Científico">Anuario Científico</option>
+                  <option value="Revista Universitaria">Revista Universitaria</option>
+                  <option value="Cuaderno de Investigación">Cuaderno de Investigación</option>
+                  <option value="Memoria">Memoria / Actas de Congreso</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filtro-revista-area-cientifica"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-1.5"
+                >
+                  Revista, Boletín o Área Temática
+                </label>
+                <input
+                  id="filtro-revista-area-cientifica"
+                  type="text"
+                  value={articlePublicationFilter}
+                  onChange={(e) => onSelectArticlePublication(e.target.value)}
+                  placeholder="Ej. Boletín, Historia Económica..."
+                  className="w-full px-3 py-1.5 text-xs bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filtro-anio-articulo-cientifico"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#4A5568] mb-1.5"
+                >
+                  Año de Publicación (ej. 2024)
+                </label>
+                <input
+                  id="filtro-anio-articulo-cientifico"
+                  type="text"
+                  inputMode="numeric"
+                  value={articleYearFilter}
+                  onChange={(e) => onSelectArticleYear(e.target.value)}
                   placeholder="Todos los años"
                   className="w-full px-3 py-1.5 text-xs font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59]"
                 />
@@ -846,17 +954,28 @@ export function CatalogSearchSubpage({
                         className="w-6 h-6 animate-spin text-[#0F2C59] mx-auto mb-2.5"
                         aria-hidden="true"
                       />
-                      <p>Buscando en las hojas externas de Gacetas Oficiales...</p>
+                      <p>Buscando en las bases externas conectadas...</p>
                     </div>
                   ) : gazetteRecords.length === 0 ? (
                     <div className="px-6 py-10 text-center">
                       <p className="font-serif text-lg text-[#1A1A1A]">
-                        No se encontraron registros en Gacetas Oficiales con esos criterios
+                        No se encontraron registros con esos criterios en las bases conectadas
                       </p>
-                      <p className="mt-1.5 text-xs text-[#4A5568] max-w-lg mx-auto">
-                        En Gacetas Oficiales la búsqueda consulta únicamente el campo{' '}
-                        <strong>Nombre de la Persona</strong> (Nacionalización) y el campo{' '}
-                        <strong>Sumario</strong> (Decretos), y puede combinarla con Tipo de edición o Año.
+                      <p className="mt-1.5 text-xs text-[#4A5568] max-w-xl mx-auto">
+                        {selectedExternalSource?.schemaType === 'scientific_articles' ||
+                        catalogScope === 'scientific_articles' ? (
+                          <>
+                            En Artículos Científicos la búsqueda por texto consulta únicamente el
+                            campo <strong>Artículo</strong>, y puede combinarla con los filtros de
+                            Tipo de publicación, Revista/Área o Año.
+                          </>
+                        ) : (
+                          <>
+                            En Gacetas Oficiales la búsqueda consulta <strong>Nombre de la Persona</strong>{' '}
+                            (Nacionalización) y <strong>Sumario</strong> (Decretos); en Artículos
+                            Científicos consulta el campo <strong>Artículo</strong>.
+                          </>
+                        )}
                       </p>
                     </div>
                   ) : (
@@ -985,6 +1104,83 @@ export function CatalogSearchSubpage({
                                 </div>
                               )}
 
+                              {record.schemaType === 'scientific_articles' && (
+                                <div className="min-w-0 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
+                                    <span className="font-medium text-[#0F2C59]">
+                                      {record.publicationType || 'Publicación Seriada'}
+                                    </span>
+                                    {record.publicationName && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-medium text-[#1A1A1A]">
+                                          {record.publicationName}
+                                        </span>
+                                      </>
+                                    )}
+                                    {(record.volume || record.issueNumber) && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono tabular-nums">
+                                          {[record.volume, record.issueNumber]
+                                            .filter(Boolean)
+                                            .join(' ')}
+                                        </span>
+                                      </>
+                                    )}
+                                    {(record.publicationDate || record.publicationYear) && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono tabular-nums">
+                                          {record.publicationDate || record.publicationYear}
+                                        </span>
+                                      </>
+                                    )}
+                                    {record.pages && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-mono tabular-nums">
+                                          {record.pages}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  <h3 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A] leading-snug">
+                                    {record.articleTitle || 'Artículo Científico'}
+                                  </h3>
+
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#1A1A1A]">
+                                    <p>
+                                      <span className="font-medium text-[#4A5568]">Autor(es):</span>{' '}
+                                      <span className="font-medium text-[#0F2C59]">
+                                        {record.authors || 'No especificado'}
+                                      </span>
+                                    </p>
+                                    {record.subjectArea && (
+                                      <p>
+                                        <span className="font-medium text-[#4A5568]">Área:</span>{' '}
+                                        <span className="text-[#1A1A1A]">{record.subjectArea}</span>
+                                      </p>
+                                    )}
+                                    {record.doiOrCode && (
+                                      <p>
+                                        <span className="font-medium text-[#4A5568]">DOI/Ref:</span>{' '}
+                                        <span className="font-mono tabular-nums text-[#1A1A1A]">
+                                          {record.doiOrCode}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  {(record.summary || record.abstractText || record.articleText) && (
+                                    <p className="text-xs sm:text-sm text-[#4A5568] line-clamp-2 max-w-4xl">
+                                      {record.summary || record.abstractText || record.articleText}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
                               {record.schemaType === 'generic' && (
                                 <div className="min-w-0 space-y-1.5">
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#4A5568]">
@@ -1029,6 +1225,20 @@ export function CatalogSearchSubpage({
                               )}
 
                               <div className="shrink-0 flex flex-wrap items-center gap-2">
+                                {record.schemaType === 'scientific_articles' &&
+                                  getSafeExternalUrl(record.articleUrl) && (
+                                    <a
+                                      href={getSafeExternalUrl(record.articleUrl)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0"
+                                    >
+                                      <FileText className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                                      <span>PDF</span>
+                                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </a>
+                                  )}
+
                                 {safeImageUrl && (
                                   <a
                                     href={safeImageUrl}

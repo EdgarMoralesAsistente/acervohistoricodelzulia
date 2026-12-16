@@ -19,6 +19,7 @@ import { HistoricalBulletinSection } from './components/HistoricalBulletinSectio
 import { InstitutionalMetrics } from './components/InstitutionalMetrics';
 import { PressEventsSection } from './components/PressEventsSection';
 import { ReservationModal } from './components/ReservationModal';
+import { ScientificArticleRecordModal } from './components/ScientificArticleRecordModal';
 import {
   ARCHIVAL_DOCUMENTS,
   BULLETIN_ENTRIES,
@@ -39,6 +40,7 @@ import type {
   InstitutionInfo,
   PublicExternalGazetteSource,
   ReservedItem,
+  ScientificArticleRecord,
 } from './types/archive';
 import { subscribeSyncChange } from './utils/syncChannel';
 
@@ -106,6 +108,9 @@ export default function App() {
   const [catalogScope, setCatalogScope] = useState<string>('all');
   const [gazetteTypeFilter, setGazetteTypeFilter] = useState<string>('');
   const [gazetteYearFilter, setGazetteYearFilter] = useState<string>('');
+  const [articleTypeFilter, setArticleTypeFilter] = useState<string>('');
+  const [articlePublicationFilter, setArticlePublicationFilter] = useState<string>('');
+  const [articleYearFilter, setArticleYearFilter] = useState<string>('');
   const [gazettePage, setGazettePage] = useState<number>(1);
   const [gazetteSearchResult, setGazetteSearchResult] =
     useState<ExternalGazetteSearchResponse | null>(null);
@@ -113,6 +118,8 @@ export default function App() {
   const [gazetteError, setGazetteError] = useState<string>('');
   const [selectedGazetteRecord, setSelectedGazetteRecord] =
     useState<ExternalGazetteRecord | null>(null);
+  const [selectedScientificArticle, setSelectedScientificArticle] =
+    useState<ScientificArticleRecord | null>(null);
 
   const [basketItems, setBasketItems] = useState<ReservedItem[]>([]);
   const [maxBasketItems, setMaxBasketItems] = useState<number>(5);
@@ -406,7 +413,10 @@ export default function App() {
     const hasQueryOrGazetteFilter =
       searchQuery.trim().length > 0 ||
       gazetteTypeFilter.trim().length > 0 ||
-      gazetteYearFilter.trim().length > 0;
+      gazetteYearFilter.trim().length > 0 ||
+      articleTypeFilter.trim().length > 0 ||
+      articlePublicationFilter.trim().length > 0 ||
+      articleYearFilter.trim().length > 0;
 
     if (!isSpecificSource && !hasQueryOrGazetteFilter) {
       setGazetteSearchResult(null);
@@ -444,8 +454,18 @@ export default function App() {
           if (gazetteTypeFilter.trim()) {
             params.set('gazetteType', gazetteTypeFilter.trim());
           }
-          if (gazetteYearFilter.trim()) {
-            params.set('year', gazetteYearFilter.trim());
+          if (articleTypeFilter.trim()) {
+            params.set('publicationType', articleTypeFilter.trim());
+          }
+          if (articlePublicationFilter.trim()) {
+            params.set('publicationName', articlePublicationFilter.trim());
+          }
+          const effectiveYear =
+            selectedSource?.schemaType === 'scientific_articles'
+              ? articleYearFilter.trim()
+              : articleYearFilter.trim() || gazetteYearFilter.trim();
+          if (effectiveYear) {
+            params.set('year', effectiveYear);
           }
           params.set('page', String(gazettePage));
           params.set('pageSize', '20');
@@ -459,7 +479,7 @@ export default function App() {
           };
           if (!res.ok) {
             throw new Error(
-              data.error || 'No se pudo consultar la base externa de Gacetas Oficiales.'
+              data.error || 'No se pudo consultar la base externa de Google Sheets.'
             );
           }
           setGazetteSearchResult(data);
@@ -468,7 +488,7 @@ export default function App() {
           setGazetteError(
             err instanceof Error
               ? err.message
-              : 'Error de conexión al consultar Gacetas Oficiales.'
+              : 'Error de conexión al consultar las bases externas.'
           );
         } finally {
           if (!controller.signal.aborted) {
@@ -489,6 +509,9 @@ export default function App() {
     searchQuery,
     gazetteTypeFilter,
     gazetteYearFilter,
+    articleTypeFilter,
+    articlePublicationFilter,
+    articleYearFilter,
     gazettePage,
   ]);
 
@@ -883,12 +906,33 @@ export default function App() {
               setGazetteYearFilter(yearVal);
               setGazettePage(1);
             }}
+            articleTypeFilter={articleTypeFilter}
+            onSelectArticleType={(val) => {
+              setArticleTypeFilter(val);
+              setGazettePage(1);
+            }}
+            articlePublicationFilter={articlePublicationFilter}
+            onSelectArticlePublication={(val) => {
+              setArticlePublicationFilter(val);
+              setGazettePage(1);
+            }}
+            articleYearFilter={articleYearFilter}
+            onSelectArticleYear={(val) => {
+              setArticleYearFilter(val);
+              setGazettePage(1);
+            }}
             gazettePage={gazettePage}
             onChangeGazettePage={setGazettePage}
             gazetteSearchResult={gazetteSearchResult}
             gazetteLoading={gazetteLoading}
             gazetteError={gazetteError}
-            onSelectGazetteRecord={(record) => setSelectedGazetteRecord(record)}
+            onSelectGazetteRecord={(record) => {
+              if (record.schemaType === 'scientific_articles') {
+                setSelectedScientificArticle(record);
+              } else {
+                setSelectedGazetteRecord(record);
+              }
+            }}
             onToggleGazetteBasketItem={handleToggleGazetteBasketItem}
             selectedInstitution={selectedInstitution}
             availableInstitutions={availableInstitutions}
@@ -1064,6 +1108,35 @@ export default function App() {
           const added = addItemToBasket(item);
           if (!added) return;
           setSelectedGazetteRecord(null);
+          setReservationOpen(true);
+        }}
+      />
+
+      <ScientificArticleRecordModal
+        record={selectedScientificArticle}
+        onClose={() => {
+          setSelectedScientificArticle(null);
+          setBasketWarning('');
+        }}
+        basketWarning={basketWarning}
+        isInBasket={
+          selectedScientificArticle
+            ? basketItems.some((item) => item.id === selectedScientificArticle.id)
+            : false
+        }
+        onToggleInBasket={(item) => {
+          const exists = basketItems.some((b) => b.id === item.id);
+          if (exists) {
+            setBasketItems((prev) => prev.filter((b) => b.id !== item.id));
+            setBasketWarning('');
+          } else {
+            addItemToBasket(item);
+          }
+        }}
+        onRequestConsultation={(item) => {
+          const added = addItemToBasket(item);
+          if (!added) return;
+          setSelectedScientificArticle(null);
           setReservationOpen(true);
         }}
       />

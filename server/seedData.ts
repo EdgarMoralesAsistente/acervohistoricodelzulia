@@ -163,6 +163,17 @@ export const DEFAULT_EXTERNAL_GAZETTE_SOURCES: ExternalSheetSourceConfig[] = [
     description:
       'Base nominal de personas naturalizadas publicadas en Gacetas Oficiales (búsqueda por nombre, cédula, expediente o gaceta).',
   },
+  {
+    id: 'ext-articulos-cientificos',
+    name: 'Artículos Científicos Arbitrados',
+    schemaType: 'scientific_articles',
+    sourceUrl: '',
+    sheetName: 'Artículos Científicos',
+    institution: 'Acervo Histórico',
+    enabledInPublicCatalog: true,
+    description:
+      'Base documental de artículos científicos publicados en revistas, boletines y anuarios seriados arbitrados (título, autores, resumen, abstract, bibliografía e imagen).',
+  },
 ];
 
 export function hashPasswordWithSalt(password: string, salt: string): string {

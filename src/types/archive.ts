@@ -419,7 +419,11 @@ export interface InventoryAccessibilityOption {
   description: string;
 }
 
-export type ExternalSheetSchemaType = 'decrees' | 'naturalizations' | 'generic';
+export type ExternalSheetSchemaType =
+  | 'decrees'
+  | 'naturalizations'
+  | 'scientific_articles'
+  | 'generic';
 
 export interface ExternalSheetSourceConfig {
   id: string;
@@ -474,6 +478,38 @@ export interface GazetteNaturalizationRecord {
   imageUrl: string;
 }
 
+export interface ScientificArticleRecord {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  schemaType: 'scientific_articles';
+  rowNumber: number;
+  publicationType: string;
+  publicationName: string;
+  publisherInstitution: string;
+  issn: string;
+  volume: string;
+  issueNumber: string;
+  publicationYear: string;
+  publicationDate: string;
+  articleTitle: string;
+  authors: string;
+  authorAffiliation: string;
+  subjectArea: string;
+  keywords: string;
+  summary: string;
+  abstractText: string;
+  articleText: string;
+  pages: string;
+  doiOrCode: string;
+  bibliography: string;
+  language: string;
+  imageUrl: string;
+  articleUrl: string;
+  cataloger: string;
+  registrationDate: string;
+}
+
 export interface GazetteGenericRecord {
   id: string;
   sourceId: string;
@@ -491,6 +527,7 @@ export interface GazetteGenericRecord {
 export type ExternalGazetteRecord =
   | GazetteDecreeRecord
   | GazetteNaturalizationRecord
+  | ScientificArticleRecord
   | GazetteGenericRecord;
 
 export interface PublicExternalGazetteSource {
@@ -546,10 +583,16 @@ export interface ExternalGazetteSourceAnalytics {
   extraordinaryCount: number;
   otherTypeCount: number;
   withImageCount: number;
+  withPdfCount?: number;
+  uniquePublicationsCount?: number;
+  uniqueAuthorsCount?: number;
   yearMin: string;
   yearMax: string;
   topYears: ExternalGazetteAnalyticsBucket[];
   topEntities: ExternalGazetteAnalyticsBucket[];
+  topPublications?: ExternalGazetteAnalyticsBucket[];
+  topSubjects?: ExternalGazetteAnalyticsBucket[];
+  publicationTypeBreakdown?: ExternalGazetteAnalyticsBucket[];
   error?: string;
 }
 
@@ -565,6 +608,13 @@ export interface ExternalGazettesAnalyticsResponse {
   ordinaryTotal: number;
   extraordinaryTotal: number;
   withImageTotal: number;
+  scientificArticlesTotal: number;
+  scientificConfiguredCount: number;
+  scientificPublicEnabledCount: number;
+  scientificUniquePublicationsTotal: number;
+  scientificUniqueAuthorsTotal: number;
+  scientificWithImageTotal: number;
+  scientificWithPdfTotal: number;
   sources: ExternalGazetteSourceAnalytics[];
 }
 

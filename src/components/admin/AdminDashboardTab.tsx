@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
+  BookOpen,
   Cake,
   FilePlus2,
   Mail,
@@ -13,6 +14,7 @@ import {
 import type {
   AvailabilityConfig,
   BlogArticleRecord,
+  ExternalGazetteAnalyticsBucket,
   ExternalGazettesAnalyticsResponse,
   ExternalSheetSourceConfig,
   InventoryRecord,
@@ -49,6 +51,7 @@ interface AdminDashboardTabProps {
       | 'loans'
       | 'inventory'
       | 'gazettes'
+      | 'scientific-articles'
       | 'blog'
       | 'press'
       | 'reports'
@@ -141,19 +144,24 @@ export function AdminDashboardTab({
   }, [loadGazettesAnalytics]);
 
   const gazettesSummary = useMemo(() => {
-    const sourcesList = gazettesAnalytics?.sources ?? [];
+    const sourcesList = (gazettesAnalytics?.sources ?? []).filter(
+      (s) => s.schemaType !== 'scientific_articles'
+    );
     const decreesSource =
       sourcesList.find((s) => s.schemaType === 'decrees') ?? null;
     const naturalizationsSource =
       sourcesList.find((s) => s.schemaType === 'naturalizations') ?? null;
 
-    const fallbackConfigured = externalGazetteSources.filter((s) =>
+    const gazetteExternalConfigs = externalGazetteSources.filter(
+      (s) => s.schemaType !== 'scientific_articles'
+    );
+    const fallbackConfigured = gazetteExternalConfigs.filter((s) =>
       Boolean(s.sourceUrl?.trim())
     );
-    const fallbackDecreesRows = externalGazetteSources
+    const fallbackDecreesRows = gazetteExternalConfigs
       .filter((s) => s.schemaType === 'decrees')
       .reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
-    const fallbackNatRows = externalGazetteSources
+    const fallbackNatRows = gazetteExternalConfigs
       .filter((s) => s.schemaType === 'naturalizations')
       .reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
 
@@ -164,7 +172,7 @@ export function AdminDashboardTab({
       fallbackConfigured.filter((s) => s.enabledInPublicCatalog).length;
     const totalRecords =
       gazettesAnalytics?.totalRecords ??
-      externalGazetteSources.reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
+      gazetteExternalConfigs.reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
     const decreesTotal =
       gazettesAnalytics?.decreesTotal ?? fallbackDecreesRows;
     const naturalizationsTotal =
@@ -220,6 +228,87 @@ export function AdminDashboardTab({
       yearRange,
       hasCountOnlyLargeSources,
       hasAnyFullStats,
+    };
+  }, [gazettesAnalytics, externalGazetteSources]);
+
+  const scientificSummary = useMemo(() => {
+    const sourcesList = (gazettesAnalytics?.sources ?? []).filter(
+      (s) => s.schemaType === 'scientific_articles'
+    );
+    const configuredConfigs = externalGazetteSources.filter(
+      (s) => s.schemaType === 'scientific_articles' && Boolean(s.sourceUrl?.trim())
+    );
+    const configuredCount =
+      gazettesAnalytics?.scientificConfiguredCount ?? configuredConfigs.length;
+    const publicEnabledCount =
+      gazettesAnalytics?.scientificPublicEnabledCount ??
+      configuredConfigs.filter((s) => s.enabledInPublicCatalog).length;
+    const articlesTotal =
+      gazettesAnalytics?.scientificArticlesTotal ??
+      configuredConfigs.reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
+    const uniquePublicationsTotal =
+      gazettesAnalytics?.scientificUniquePublicationsTotal ?? 0;
+    const uniqueAuthorsTotal =
+      gazettesAnalytics?.scientificUniqueAuthorsTotal ?? 0;
+    const withImageTotal = gazettesAnalytics?.scientificWithImageTotal ?? 0;
+    const withPdfTotal = gazettesAnalytics?.scientificWithPdfTotal ?? 0;
+
+    const fullCoverageRows = sourcesList
+      .filter((s) => s.statsGranularity === 'full')
+      .reduce((sum, s) => sum + s.totalRows, 0);
+    const withImagePct =
+      fullCoverageRows > 0
+        ? Math.round((withImageTotal / fullCoverageRows) * 100)
+        : 0;
+    const withPdfPct =
+      fullCoverageRows > 0
+        ? Math.round((withPdfTotal / fullCoverageRows) * 100)
+        : 0;
+
+    const mergeBuckets = (
+      getter: (src: (typeof sourcesList)[number]) => ExternalGazetteAnalyticsBucket[] | undefined
+    ): ExternalGazetteAnalyticsBucket[] => {
+      const map = new Map<string, number>();
+      for (const s of sourcesList) {
+        if (s.statsGranularity !== 'full') continue;
+        for (const b of getter(s) ?? []) {
+          map.set(b.label, (map.get(b.label) ?? 0) + b.count);
+        }
+      }
+      return Array.from(map.entries())
+        .map(([label, count]) => ({ label, count }))
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'es'))
+        .slice(0, 6);
+    };
+
+    const minYears = sourcesList.map((s) => s.yearMin).filter(Boolean).sort();
+    const maxYears = sourcesList.map((s) => s.yearMax).filter(Boolean).sort();
+    const yearRange =
+      minYears.length > 0 && maxYears.length > 0
+        ? minYears[0] === maxYears[maxYears.length - 1]
+          ? minYears[0]
+          : `${minYears[0]}–${maxYears[maxYears.length - 1]}`
+        : '';
+
+    return {
+      sourcesList,
+      configuredCount,
+      publicEnabledCount,
+      articlesTotal,
+      uniquePublicationsTotal,
+      uniqueAuthorsTotal,
+      withImageTotal,
+      withPdfTotal,
+      withImagePct,
+      withPdfPct,
+      fullCoverageRows,
+      yearRange,
+      hasAnyFullStats: sourcesList.some((s) => s.statsGranularity === 'full'),
+      publicationTypeBreakdown: mergeBuckets((s) => s.publicationTypeBreakdown),
+      topPublications: mergeBuckets((s) => s.topPublications),
+      topSubjects: mergeBuckets((s) => s.topSubjects),
+      topYears: mergeBuckets((s) => s.topYears),
+      topAuthors: mergeBuckets((s) => s.topEntities),
     };
   }, [gazettesAnalytics, externalGazetteSources]);
   const birthdayContacts = useMemo(
@@ -1077,6 +1166,241 @@ export function AdminDashboardTab({
                 )}{' '}
                 y publique una «Nueva versión».
               </p>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Artículos Científicos (Publicaciones Seriadas Arbitradas) Metrics */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Artículos Científicos · Publicaciones Seriadas Arbitradas
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#4A5568]">
+              Métricas de producción hemerográfica, revistas y boletines arbitrados conectados al Catálogo Público.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadGazettesAnalytics(true)}
+              disabled={loadingGazettes}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingGazettes ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{loadingGazettes ? 'Consultando...' : 'Actualizar métricas'}</span>
+            </button>
+            {canOpenGazettes && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('scientific-articles')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <FilePlus2 className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                <span>Cargar artículos</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {scientificSummary.configuredCount === 0 && !loadingGazettes ? (
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-[#4A5568]">
+              Aún no hay una hoja de Google Sheets conectada para <strong>Artículos Científicos</strong>. Vincule su enlace en Configuración General → Google Sheets para visualizar sus métricas e índices.
+            </p>
+            {canOpenSheetsConfig && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('config-sheets')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Configurar Google Sheets</span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Total de Artículos Científicos</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F2C59] tabular-nums">
+                  {scientificSummary.articlesTotal.toLocaleString('es-VE')}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {scientificSummary.configuredCount} base(s) conectadas ·{' '}
+                  {scientificSummary.publicEnabledCount} en Catálogo Público
+                </p>
+              </div>
+
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Publicaciones Seriadas Únicas</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#1A1A1A] tabular-nums">
+                  {scientificSummary.uniquePublicationsTotal.toLocaleString('es-VE')}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568]">
+                  Revistas arbitradas, boletines y anuarios
+                </p>
+              </div>
+
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Autores Indexados y Período</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#B48A3E] tabular-nums">
+                  {scientificSummary.uniqueAuthorsTotal.toLocaleString('es-VE')}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {scientificSummary.yearRange
+                    ? `Publicaciones entre ${scientificSummary.yearRange}`
+                    : 'Investigadores registrados'}
+                </p>
+              </div>
+
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Cobertura Digital (PDF / Imagen)</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F2C59] tabular-nums">
+                  {scientificSummary.fullCoverageRows > 0
+                    ? `${scientificSummary.withPdfPct}%`
+                    : '—'}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {scientificSummary.fullCoverageRows > 0
+                    ? `${scientificSummary.withPdfTotal.toLocaleString(
+                        'es-VE'
+                      )} con PDF · ${scientificSummary.withImageTotal.toLocaleString(
+                        'es-VE'
+                      )} con imagen (${scientificSummary.withImagePct}%)`
+                    : 'Pendiente de lectura detallada'}
+                </p>
+              </div>
+            </div>
+
+            {scientificSummary.hasAnyFullStats && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-3 border-t border-[#E2E8F0]">
+                {/* Left Column: Publication Type & Years */}
+                <div className="space-y-4">
+                  {scientificSummary.publicationTypeBreakdown.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                        Distribución por Tipo de Publicación
+                      </p>
+                      <div className="mt-2.5 space-y-2">
+                        {scientificSummary.publicationTypeBreakdown.map((item) => {
+                          const maxVal =
+                            scientificSummary.publicationTypeBreakdown[0]?.count || 1;
+                          const pct = Math.round((item.count / maxVal) * 100);
+                          return (
+                            <div key={item.label} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-medium text-[#1A1A1A] truncate">
+                                  {item.label}
+                                </span>
+                                <span className="font-mono tabular-nums text-[#0F2C59] shrink-0">
+                                  {item.count.toLocaleString('es-VE')}
+                                </span>
+                              </div>
+                              <div className="h-2 w-full bg-[#F1F0EC] rounded overflow-hidden">
+                                <div
+                                  className="h-full bg-[#0F2C59] rounded"
+                                  style={{ width: `${Math.max(5, pct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {scientificSummary.topYears.length > 0 && (
+                    <div className="pt-2 border-t border-[#E2E8F0]">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568] mb-2">
+                        Años con Mayor Producción Científica
+                      </p>
+                      <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7] text-xs">
+                        {scientificSummary.topYears.map((yr) => (
+                          <li
+                            key={yr.label}
+                            className="px-3.5 py-2 flex items-center justify-between gap-2"
+                          >
+                            <span className="font-medium text-[#1A1A1A]">{yr.label}</span>
+                            <span className="font-mono tabular-nums text-[#0F2C59] font-semibold">
+                              {yr.count.toLocaleString('es-VE')} art.
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column: Top Journals & Subjects */}
+                <div className="space-y-4">
+                  {scientificSummary.topPublications.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                        Principales Revistas y Boletines
+                      </p>
+                      <div className="mt-2.5 space-y-2">
+                        {scientificSummary.topPublications.map((pub) => {
+                          const maxVal =
+                            scientificSummary.topPublications[0]?.count || 1;
+                          const pct = Math.round((pub.count / maxVal) * 100);
+                          return (
+                            <div key={pub.label} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-medium text-[#1A1A1A] truncate">
+                                  {pub.label}
+                                </span>
+                                <span className="font-mono tabular-nums text-[#B48A3E] font-semibold shrink-0">
+                                  {pub.count.toLocaleString('es-VE')}
+                                </span>
+                              </div>
+                              <div className="h-2 w-full bg-[#F1F0EC] rounded overflow-hidden">
+                                <div
+                                  className="h-full bg-[#B48A3E] rounded"
+                                  style={{ width: `${Math.max(5, pct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {scientificSummary.topSubjects.length > 0 && (
+                    <div className="pt-2 border-t border-[#E2E8F0]">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568] mb-2">
+                        Áreas Temáticas y Disciplinas
+                      </p>
+                      <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7] text-xs">
+                        {scientificSummary.topSubjects.map((subj) => (
+                          <li
+                            key={subj.label}
+                            className="px-3.5 py-2 flex items-center justify-between gap-2"
+                          >
+                            <span className="font-medium text-[#1A1A1A] truncate">
+                              {subj.label}
+                            </span>
+                            <span className="font-mono tabular-nums text-[#0F2C59] font-semibold shrink-0">
+                              {subj.count.toLocaleString('es-VE')} art.
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
           </>
         )}

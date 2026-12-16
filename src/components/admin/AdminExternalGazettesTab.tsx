@@ -182,11 +182,16 @@ export function AdminExternalGazettesTab({
   onOpenSheetsConfig,
   onExternalSourcesUpdated,
 }: AdminExternalGazettesTabProps) {
-  const sources =
+  const rawSources =
     Array.isArray(systemConfig.externalGazetteSources) &&
     systemConfig.externalGazetteSources.length > 0
       ? systemConfig.externalGazetteSources
       : DEFAULT_SOURCES_FALLBACK;
+  const filteredGazettes = rawSources.filter(
+    (s) => s.schemaType !== 'scientific_articles'
+  );
+  const sources =
+    filteredGazettes.length > 0 ? filteredGazettes : DEFAULT_SOURCES_FALLBACK;
 
   const [selectedSourceId, setSelectedSourceId] = useState<string>(
     () =>

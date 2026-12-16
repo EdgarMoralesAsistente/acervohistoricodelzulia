@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarCheck, Check, ExternalLink, FileText, Plus, X } from 'lucide-react';
 import type { ExternalGazetteRecord, ReservedItem } from '../types/archive';
+import { toReservedItemFromScientificArticle } from './ScientificArticleRecordModal';
 
 interface GazetteRecordModalProps {
   record: ExternalGazetteRecord | null;
@@ -79,6 +80,10 @@ export function toReservedItemFromGazette(record: ExternalGazetteRecord): Reserv
     };
   }
 
+  if (record.schemaType === 'scientific_articles') {
+    return toReservedItemFromScientificArticle(record);
+  }
+
   return {
     id: record.id,
     title: record.title,
@@ -114,7 +119,7 @@ export function GazetteRecordModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [record, onClose]);
 
-  if (!record) return null;
+  if (!record || record.schemaType === 'scientific_articles') return null;
 
   const safeImageUrl = sanitizeSafeExternalUrl(record.imageUrl);
   const driveFileId = safeImageUrl ? extractGoogleDriveFileId(safeImageUrl) : null;

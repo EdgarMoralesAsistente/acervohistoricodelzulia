@@ -10,6 +10,7 @@ import type {
   GazetteDecreeRecord,
   GazetteGenericRecord,
   GazetteNaturalizationRecord,
+  ScientificArticleRecord,
 } from './types.ts';
 
 const ALLOWED_EXTERNAL_GOOGLE_HOSTS = new Set([
@@ -27,6 +28,8 @@ interface IndexedExternalRecord {
   record: ExternalGazetteRecord;
   searchText: string;
   gazetteTypeNorm: string;
+  publicationTypeNorm?: string;
+  publicationSubjectText?: string;
   yearText: string;
 }
 
@@ -495,6 +498,182 @@ function mapRawRowToExternalRecord(
     };
   }
 
+  if (source.schemaType === 'scientific_articles') {
+    const publicationType = pickCell(cellMap, [
+      'Tipo de Publicación',
+      'Tipo de Publicacion',
+      'Tipo Publicación',
+      'Tipo',
+    ]);
+    const publicationName = pickCell(cellMap, [
+      'Nombre de la Publicación',
+      'Nombre de la Publicacion',
+      'Publicación',
+      'Publicacion',
+      'Revista',
+      'Revista / Boletín',
+      'Boletín',
+    ]);
+    const publisherInstitution = pickCell(cellMap, [
+      'Institución Editora',
+      'Institucion Editora',
+      'Editorial',
+      'Institución',
+      'Entidad Editora',
+    ]);
+    const issn = pickCell(cellMap, ['ISSN', 'ISBN / ISSN', 'Código ISSN']);
+    const volume = pickCell(cellMap, ['Volumen', 'Vol.', 'Vol']);
+    const issueNumber = pickCell(cellMap, [
+      'Número / Edición',
+      'Numero / Edicion',
+      'Número',
+      'Numero',
+      'Edición',
+      'Edicion',
+      'N°',
+    ]);
+    const publicationYear = pickCell(cellMap, [
+      'Año',
+      'Ano',
+      'Año de Publicación',
+      'Año Publicación',
+    ]);
+    const publicationDate = pickCell(cellMap, [
+      'Fecha de Publicación',
+      'Fecha de Publicacion',
+      'Fecha Publicación',
+      'Fecha',
+    ]);
+    const articleTitle = pickCell(cellMap, [
+      'Título del Artículo',
+      'Titulo del Articulo',
+      'Título',
+      'Titulo',
+    ]);
+    const authors = pickCell(cellMap, [
+      'Autor(es)',
+      'Autores',
+      'Autor',
+      'Investigador(es)',
+    ]);
+    const authorAffiliation = pickCell(cellMap, [
+      'Filiación / Institución del Autor',
+      'Filiacion / Institucion del Autor',
+      'Filiación',
+      'Filiacion',
+      'Afiliación',
+    ]);
+    const subjectArea = pickCell(cellMap, [
+      'Área Temática / Disciplina',
+      'Area Tematica / Disciplina',
+      'Área Temática',
+      'Disciplina',
+      'Tema',
+      'Materia',
+    ]);
+    const keywords = pickCell(cellMap, [
+      'Palabras Clave',
+      'Keywords',
+      'Descriptores',
+      'Etiquetas',
+    ]);
+    const summary = pickCell(cellMap, ['Resumen', 'Síntesis', 'Sintesis', 'Sumario']);
+    const abstractText = pickCell(cellMap, ['Abstract', 'Resumen Inglés', 'English Abstract']);
+    const articleText = pickCell(cellMap, [
+      'Artículo',
+      'Articulo',
+      'Texto del Artículo',
+      'Texto del Articulo',
+      'Transcripción',
+    ]);
+    const pages = pickCell(cellMap, ['Páginas', 'Paginas', 'Página', 'Pág.']);
+    const doiOrCode = pickCell(cellMap, [
+      'DOI / Código de Referencia',
+      'DOI / Codigo de Referencia',
+      'DOI',
+      'Código de Referencia',
+      'Código',
+    ]);
+    const bibliography = pickCell(cellMap, [
+      'Bibliografía',
+      'Bibliografia',
+      'Referencias',
+      'Referencias Bibliográficas',
+    ]);
+    const language = pickCell(cellMap, ['Idioma', 'Lengua']);
+    const imageUrl = pickCell(cellMap, [
+      'URL de la Imagen',
+      'Imagen',
+      'Portada',
+      'Imagen de la Publicación',
+      'URL Imagen',
+    ]);
+    const articleUrl = pickCell(cellMap, [
+      'URL del Artículo / PDF',
+      'URL del Articulo / PDF',
+      'URL del Artículo',
+      'URL PDF',
+      'PDF',
+      'Enlace del Artículo',
+    ]);
+    const cataloger = pickCell(cellMap, [
+      'Catalogador',
+      'Transcriptor',
+      'Analista',
+      'Registrado por',
+    ]);
+    const registrationDate = pickCell(cellMap, [
+      'Fecha de Registro',
+      'Fecha de Transcripción',
+      'Fecha Registro',
+    ]);
+
+    const record: ScientificArticleRecord = {
+      id: `${source.id}:row-${rowNumber}`,
+      sourceId: source.id,
+      sourceName: source.name,
+      schemaType: 'scientific_articles',
+      rowNumber,
+      publicationType,
+      publicationName,
+      publisherInstitution,
+      issn,
+      volume,
+      issueNumber,
+      publicationYear,
+      publicationDate,
+      articleTitle,
+      authors,
+      authorAffiliation,
+      subjectArea,
+      keywords,
+      summary,
+      abstractText,
+      articleText,
+      pages,
+      doiOrCode,
+      bibliography,
+      language,
+      imageUrl,
+      articleUrl,
+      cataloger,
+      registrationDate,
+    };
+
+    const searchText = normalizeExternalSearchText(articleText);
+
+    return {
+      record,
+      searchText,
+      gazetteTypeNorm: '',
+      publicationTypeNorm: normalizeExternalSearchText(publicationType),
+      publicationSubjectText: normalizeExternalSearchText(
+        `${publicationName} ${subjectArea} ${publisherInstitution}`
+      ),
+      yearText: normalizeExternalSearchText(`${publicationYear} ${publicationDate}`),
+    };
+  }
+
   // Generic external Google Sheet
   const fields: Array<{ key: string; value: string }> = [];
   let title = '';
@@ -681,6 +860,8 @@ async function tryAppsScriptDirectSearch(
   params: {
     query: string;
     gazetteType: string;
+    publicationType: string;
+    publicationName: string;
     year: string;
     limit: number;
     offset: number;
@@ -708,6 +889,8 @@ async function tryAppsScriptDirectSearch(
   }
   if (params.query) url.searchParams.set('q', params.query);
   if (params.gazetteType) url.searchParams.set('gazetteType', params.gazetteType);
+  if (params.publicationType) url.searchParams.set('publicationType', params.publicationType);
+  if (params.publicationName) url.searchParams.set('publicationName', params.publicationName);
   if (params.year) url.searchParams.set('year', params.year);
   url.searchParams.set('limit', String(params.limit));
   url.searchParams.set('offset', String(params.offset));
@@ -729,10 +912,16 @@ async function tryAppsScriptDirectSearch(
   }
 
   const fieldScopedSearch = json.fieldScopedSearch === true;
+  const articleScopedSearch = json.articleScopedSearch === true;
+  const needsClientSearchRescope =
+    !fieldScopedSearch ||
+    (source.schemaType === 'scientific_articles' && !articleScopedSearch);
   const queryTokens = normalizeExternalSearchText(params.query)
     .split(/\s+/)
     .filter(Boolean);
   const gazetteTypeNorm = normalizeExternalSearchText(params.gazetteType);
+  const publicationTypeNorm = normalizeExternalSearchText(params.publicationType);
+  const publicationNameNorm = normalizeExternalSearchText(params.publicationName);
   const yearNorm = normalizeExternalSearchText(params.year);
 
   const indexedItems: IndexedExternalRecord[] = [];
@@ -760,19 +949,23 @@ async function tryAppsScriptDirectSearch(
       : records.length;
   let warning: string | undefined;
 
-  if (!fieldScopedSearch && queryTokens.length > 0) {
+  if (needsClientSearchRescope && (queryTokens.length > 0 || publicationTypeNorm || publicationNameNorm)) {
     const filtered = filterIndexedRecords(
       indexedItems,
       queryTokens,
       gazetteTypeNorm,
-      yearNorm
+      yearNorm,
+      publicationTypeNorm,
+      publicationNameNorm
     );
     records = filtered.map((m) => m.record);
     if (records.length < indexedItems.length) {
       totalMatched = records.length;
     }
     warning =
-      'Su Web App de Apps Script aún tiene la versión anterior (busca en todas las columnas). Copie el código actualizado en Configuración General → Google Sheets y créelo como «Nueva versión» en Apps Script.';
+      source.schemaType === 'scientific_articles'
+        ? 'Su Web App de Apps Script aún tiene una versión anterior que no filtra exclusivamente por el campo «Artículo». Copie el código actualizado en Configuración General → Google Sheets y guárdelo como «Nueva versión».'
+        : 'Su Web App de Apps Script aún tiene la versión anterior (busca en todas las columnas). Copie el código actualizado en Configuración General → Google Sheets y créelo como «Nueva versión» en Apps Script.';
   }
 
   const totalSourceRows =
@@ -898,10 +1091,24 @@ function filterIndexedRecords(
   rows: IndexedExternalRecord[],
   tokens: string[],
   gazetteTypeNorm: string,
-  yearNorm: string
+  yearNorm: string,
+  publicationTypeNorm = '',
+  publicationNameNorm = ''
 ): IndexedExternalRecord[] {
   return rows.filter((item) => {
     if (gazetteTypeNorm && !item.gazetteTypeNorm.includes(gazetteTypeNorm)) {
+      return false;
+    }
+    if (
+      publicationTypeNorm &&
+      !(item.publicationTypeNorm || '').includes(publicationTypeNorm)
+    ) {
+      return false;
+    }
+    if (
+      publicationNameNorm &&
+      !(item.publicationSubjectText || '').includes(publicationNameNorm)
+    ) {
       return false;
     }
     if (yearNorm && !item.yearText.includes(yearNorm)) {
@@ -1018,6 +1225,8 @@ export async function searchExternalGazettes(params: {
   sourceId?: string;
   schemaType?: ExternalSheetSchemaType | '';
   gazetteType?: string;
+  publicationType?: string;
+  publicationName?: string;
   year?: string;
   page?: number;
   pageSize?: number;
@@ -1028,6 +1237,8 @@ export async function searchExternalGazettes(params: {
     .split(/\s+/)
     .filter(Boolean);
   const gazetteTypeNorm = normalizeExternalSearchText(params.gazetteType || '');
+  const publicationTypeNorm = normalizeExternalSearchText(params.publicationType || '');
+  const publicationNameNorm = normalizeExternalSearchText(params.publicationName || '');
   const yearNorm = normalizeExternalSearchText(params.year || '');
   const page = Math.max(1, Number(params.page) || 1);
   const pageSize = Math.max(1, Math.min(50, Number(params.pageSize) || 25));
@@ -1062,6 +1273,8 @@ export async function searchExternalGazettes(params: {
       const direct = await tryAppsScriptDirectSearch(singleSource, {
         query: cleanQuery,
         gazetteType: params.gazetteType || '',
+        publicationType: params.publicationType || '',
+        publicationName: params.publicationName || '',
         year: params.year || '',
         limit: pageSize,
         offset,
@@ -1099,6 +1312,8 @@ export async function searchExternalGazettes(params: {
         const direct = await tryAppsScriptDirectSearch(src, {
           query: cleanQuery,
           gazetteType: params.gazetteType || '',
+          publicationType: params.publicationType || '',
+          publicationName: params.publicationName || '',
           year: params.year || '',
           limit: pageSize + offset,
           offset: 0,
@@ -1129,7 +1344,9 @@ export async function searchExternalGazettes(params: {
         dataset.rows,
         queryTokens,
         gazetteTypeNorm,
-        yearNorm
+        yearNorm,
+        publicationTypeNorm,
+        publicationNameNorm
       );
       return {
         source: src,
@@ -1305,6 +1522,126 @@ function buildSanitizedExternalRows(
         'Fecha de Transcripción': fechaTrans,
         Transcriptor: transcriptor,
         'Imagen de la Cageta Oficial': imagen,
+      });
+      continue;
+    }
+
+    if (schemaType === 'scientific_articles') {
+      const tipoPub =
+        sanitizeExternalSheetCell(
+          raw.publicationType ?? raw['Tipo de Publicación'] ?? ''
+        ) || 'Revista Arbitrada';
+      const nombrePub = sanitizeExternalSheetCell(
+        raw.publicationName ?? raw['Nombre de la Publicación'] ?? ''
+      );
+      const editorial = sanitizeExternalSheetCell(
+        raw.publisherInstitution ?? raw['Institución Editora'] ?? ''
+      );
+      const issn = sanitizeExternalSheetCell(raw.issn ?? raw['ISSN'] ?? '');
+      const volumen = sanitizeExternalSheetCell(raw.volume ?? raw['Volumen'] ?? '');
+      const numero = sanitizeExternalSheetCell(
+        raw.issueNumber ?? raw['Número / Edición'] ?? ''
+      );
+      const ano = sanitizeExternalSheetCell(
+        raw.publicationYear ?? raw['Año'] ?? ''
+      );
+      const fechaPub = sanitizeExternalSheetCell(
+        raw.publicationDate ?? raw['Fecha de Publicación'] ?? ''
+      );
+      const titulo = sanitizeExternalSheetCell(
+        raw.articleTitle ?? raw['Título del Artículo'] ?? ''
+      );
+      const autores = sanitizeExternalSheetCell(
+        raw.authors ?? raw['Autor(es)'] ?? ''
+      );
+      const filiacion = sanitizeExternalSheetCell(
+        raw.authorAffiliation ?? raw['Filiación / Institución del Autor'] ?? ''
+      );
+      const area = sanitizeExternalSheetCell(
+        raw.subjectArea ?? raw['Área Temática / Disciplina'] ?? ''
+      );
+      const palabras = sanitizeExternalSheetCell(
+        raw.keywords ?? raw['Palabras Clave'] ?? ''
+      );
+      const resumen = sanitizeExternalSheetCell(
+        raw.summary ?? raw['Resumen'] ?? ''
+      );
+      const abstractText = sanitizeExternalSheetCell(
+        raw.abstractText ?? raw['Abstract'] ?? ''
+      );
+      const textoArticulo = sanitizeExternalSheetCell(
+        raw.articleText ?? raw['Artículo'] ?? raw['Articulo'] ?? ''
+      );
+      const paginas = sanitizeExternalSheetCell(
+        raw.pages ?? raw['Páginas'] ?? ''
+      );
+      const doi = sanitizeExternalSheetCell(
+        raw.doiOrCode ?? raw['DOI / Código de Referencia'] ?? ''
+      );
+      const bibliografia = sanitizeExternalSheetCell(
+        raw.bibliography ?? raw['Bibliografía'] ?? ''
+      );
+      const idioma = sanitizeExternalSheetCell(
+        raw.language ?? raw['Idioma'] ?? ''
+      );
+      const imagen = sanitizeExternalSheetCell(
+        raw.imageUrl ?? raw['URL de la Imagen'] ?? ''
+      );
+      const pdfUrl = sanitizeExternalSheetCell(
+        raw.articleUrl ?? raw['URL del Artículo / PDF'] ?? ''
+      );
+      const catalogador = sanitizeExternalSheetCell(
+        raw.cataloger ?? raw['Catalogador'] ?? ''
+      );
+      const fechaReg = sanitizeExternalSheetCell(
+        raw.registrationDate ?? raw['Fecha de Registro'] ?? ''
+      );
+
+      if (!nombrePub) {
+        return {
+          ok: false,
+          error:
+            'Indique el Nombre de la Publicación Seriada (Revista, Boletín, etc.) antes de guardar.',
+        };
+      }
+      if (!titulo) {
+        return {
+          ok: false,
+          error: `El artículo #${i + 1} debe incluir el «Título del Artículo».`,
+        };
+      }
+      if (!autores) {
+        return {
+          ok: false,
+          error: `El artículo #${i + 1} debe incluir al menos un «Autor(es)».`,
+        };
+      }
+
+      cleanRows.push({
+        'Tipo de Publicación': tipoPub,
+        'Nombre de la Publicación': nombrePub,
+        'Institución Editora': editorial,
+        ISSN: issn,
+        Volumen: volumen,
+        'Número / Edición': numero,
+        'Año': ano,
+        'Fecha de Publicación': fechaPub,
+        'Título del Artículo': titulo,
+        'Autor(es)': autores,
+        'Filiación / Institución del Autor': filiacion,
+        'Área Temática / Disciplina': area,
+        'Palabras Clave': palabras,
+        Resumen: resumen,
+        Abstract: abstractText,
+        'Artículo': textoArticulo,
+        'Páginas': paginas,
+        'DOI / Código de Referencia': doi,
+        'Bibliografía': bibliografia,
+        Idioma: idioma,
+        'URL de la Imagen': imagen,
+        'URL del Artículo / PDF': pdfUrl,
+        Catalogador: catalogador,
+        'Fecha de Registro': fechaReg,
       });
       continue;
     }
@@ -1576,15 +1913,58 @@ function computeAnalyticsFromRows(
   rows: IndexedExternalRecord[]
 ): ExternalGazetteSourceAnalytics {
   const uniqueGazettes = new Set<string>();
+  const uniquePublications = new Set<string>();
+  const uniqueAuthors = new Set<string>();
   const yearCounts = new Map<string, number>();
   const entityCounts = new Map<string, number>();
+  const publicationCounts = new Map<string, number>();
+  const subjectCounts = new Map<string, number>();
+  const publicationTypeCounts = new Map<string, number>();
   let ordinaryCount = 0;
   let extraordinaryCount = 0;
   let otherTypeCount = 0;
   let withImageCount = 0;
+  let withPdfCount = 0;
 
   for (const item of rows) {
     const rec = item.record;
+    if (rec.schemaType === 'scientific_articles') {
+      if (rec.imageUrl?.trim()) withImageCount += 1;
+      if (rec.articleUrl?.trim()) withPdfCount += 1;
+
+      const pubName = (rec.publicationName || '').trim();
+      if (pubName) {
+        uniquePublications.add(pubName.toLowerCase());
+        publicationCounts.set(pubName, (publicationCounts.get(pubName) ?? 0) + 1);
+      }
+
+      const pubType = (rec.publicationType || '').trim() || 'Publicación Seriada';
+      publicationTypeCounts.set(pubType, (publicationTypeCounts.get(pubType) ?? 0) + 1);
+
+      const subject = (rec.subjectArea || '').trim();
+      if (subject) {
+        subjectCounts.set(subject, (subjectCounts.get(subject) ?? 0) + 1);
+      }
+
+      const rawAuthors = (rec.authors || '').trim();
+      if (rawAuthors) {
+        rawAuthors
+          .split(/[;\n]+|,(?=\s*[A-ZÁÉÍÓÚÑ][^,]{2,})/)
+          .map((a) => a.trim())
+          .filter(Boolean)
+          .forEach((authorName) => {
+            uniqueAuthors.add(authorName.toLowerCase());
+            entityCounts.set(authorName, (entityCounts.get(authorName) ?? 0) + 1);
+          });
+      }
+
+      const yr =
+        extractFourDigitYear(rec.publicationYear) ||
+        extractFourDigitYear(rec.publicationDate);
+      if (yr) yearCounts.set(yr, (yearCounts.get(yr) ?? 0) + 1);
+      continue;
+    }
+
     const typeNorm = item.gazetteTypeNorm;
     if (typeNorm.includes('extraordin')) {
       extraordinaryCount += 1;
@@ -1634,6 +2014,16 @@ function computeAnalyticsFromRows(
     extraordinaryCount,
     otherTypeCount,
     withImageCount,
+    ...(source.schemaType === 'scientific_articles'
+      ? {
+          withPdfCount,
+          uniquePublicationsCount: uniquePublications.size,
+          uniqueAuthorsCount: uniqueAuthors.size,
+          topPublications: toSortedBuckets(publicationCounts, 6),
+          topSubjects: toSortedBuckets(subjectCounts, 6),
+          publicationTypeBreakdown: toSortedBuckets(publicationTypeCounts, 6),
+        }
+      : {}),
     yearMin: yearsSorted[0] || '',
     yearMax: yearsSorted[yearsSorted.length - 1] || '',
     topYears: toSortedBuckets(yearCounts, 6),
@@ -1694,6 +2084,16 @@ async function tryAppsScriptStats(
     extraordinaryCount: Math.max(0, Number(json.extraordinaryCount) || 0),
     otherTypeCount: Math.max(0, Number(json.otherTypeCount) || 0),
     withImageCount: Math.max(0, Number(json.withImageCount) || 0),
+    ...(source.schemaType === 'scientific_articles'
+      ? {
+          withPdfCount: Math.max(0, Number(json.withPdfCount) || 0),
+          uniquePublicationsCount: Math.max(0, Number(json.uniquePublicationsCount) || 0),
+          uniqueAuthorsCount: Math.max(0, Number(json.uniqueAuthorsCount) || 0),
+          topPublications: parseBuckets(json.topPublications),
+          topSubjects: parseBuckets(json.topSubjects),
+          publicationTypeBreakdown: parseBuckets(json.publicationTypeBreakdown),
+        }
+      : {}),
     yearMin: String(json.yearMin || '').trim(),
     yearMax: String(json.yearMax || '').trim(),
     topYears: parseBuckets(json.topYears),
@@ -1894,30 +2294,63 @@ export async function getExternalGazettesAnalytics(
   );
 
   const configuredSources = perSource.filter((s) => s.configured);
-  const publicEnabledCount = configuredSources.filter((s) => s.enabledInPublicCatalog).length;
+  const gazetteConfiguredSources = configuredSources.filter(
+    (s) => s.schemaType !== 'scientific_articles'
+  );
+  const scientificConfiguredSources = configuredSources.filter(
+    (s) => s.schemaType === 'scientific_articles'
+  );
 
   return {
     ok: true,
     generatedAt: new Date().toISOString(),
-    configuredSourcesCount: configuredSources.length,
-    publicEnabledCount,
-    totalRecords: configuredSources.reduce((sum, s) => sum + s.totalRows, 0),
-    decreesTotal: configuredSources
+    configuredSourcesCount: gazetteConfiguredSources.length,
+    publicEnabledCount: gazetteConfiguredSources.filter((s) => s.enabledInPublicCatalog)
+      .length,
+    totalRecords: gazetteConfiguredSources.reduce((sum, s) => sum + s.totalRows, 0),
+    decreesTotal: gazetteConfiguredSources
       .filter((s) => s.schemaType === 'decrees')
       .reduce((sum, s) => sum + s.totalRows, 0),
-    naturalizationsTotal: configuredSources
+    naturalizationsTotal: gazetteConfiguredSources
       .filter((s) => s.schemaType === 'naturalizations')
       .reduce((sum, s) => sum + s.totalRows, 0),
-    uniqueGazettesTotal: configuredSources.reduce(
+    uniqueGazettesTotal: gazetteConfiguredSources.reduce(
       (sum, s) => sum + s.uniqueGazettesCount,
       0
     ),
-    ordinaryTotal: configuredSources.reduce((sum, s) => sum + s.ordinaryCount, 0),
-    extraordinaryTotal: configuredSources.reduce(
+    ordinaryTotal: gazetteConfiguredSources.reduce((sum, s) => sum + s.ordinaryCount, 0),
+    extraordinaryTotal: gazetteConfiguredSources.reduce(
       (sum, s) => sum + s.extraordinaryCount,
       0
     ),
-    withImageTotal: configuredSources.reduce((sum, s) => sum + s.withImageCount, 0),
+    withImageTotal: gazetteConfiguredSources.reduce(
+      (sum, s) => sum + s.withImageCount,
+      0
+    ),
+    scientificArticlesTotal: scientificConfiguredSources.reduce(
+      (sum, s) => sum + s.totalRows,
+      0
+    ),
+    scientificConfiguredCount: scientificConfiguredSources.length,
+    scientificPublicEnabledCount: scientificConfiguredSources.filter(
+      (s) => s.enabledInPublicCatalog
+    ).length,
+    scientificUniquePublicationsTotal: scientificConfiguredSources.reduce(
+      (sum, s) => sum + (s.uniquePublicationsCount ?? 0),
+      0
+    ),
+    scientificUniqueAuthorsTotal: scientificConfiguredSources.reduce(
+      (sum, s) => sum + (s.uniqueAuthorsCount ?? 0),
+      0
+    ),
+    scientificWithImageTotal: scientificConfiguredSources.reduce(
+      (sum, s) => sum + s.withImageCount,
+      0
+    ),
+    scientificWithPdfTotal: scientificConfiguredSources.reduce(
+      (sum, s) => sum + (s.withPdfCount ?? 0),
+      0
+    ),
     sources: perSource,
   };
 }

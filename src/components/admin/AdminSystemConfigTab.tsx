@@ -562,7 +562,7 @@ function doPost(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }`;
 
-const EXTERNAL_GAZETTES_APPS_SCRIPT_TEMPLATE = `// Google Apps Script para Bases Externas (60.000+ filas: Decretos o Nacionalización)
+const EXTERNAL_GAZETTES_APPS_SCRIPT_TEMPLATE = `// Google Apps Script para Bases Externas (Gacetas Oficiales y Artículos Científicos)
 function normExtText_(v) {
   return String(v || '')
     .toLowerCase()
@@ -592,12 +592,18 @@ function doGet(e) {
         ok: true,
         infoSupported: true,
         searchSupported: true,
+        statsSupported: true,
         sheetName: sheet.getName(),
         headers: [],
         totalRows: 0,
         totalMatched: 0,
         sampleRows: [],
-        rows: []
+        rows: [],
+        topYears: [],
+        topEntities: [],
+        topPublications: [],
+        topSubjects: [],
+        publicationTypeBreakdown: []
       }))
       .setMimeType(ContentService.MimeType.JSON);
   }
@@ -627,27 +633,130 @@ function doGet(e) {
       .setMimeType(ContentService.MimeType.JSON);
   }
 
+  var headerNormsGlobal = headers.map(function(h) {
+    return normExtText_(h).replace(/[^a-z0-9]/g, '');
+  });
+  var findCol_ = function(aliases) {
+    for (var a = 0; a < aliases.length; a++) {
+      var idx = headerNormsGlobal.indexOf(aliases[a]);
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+  var toBuckets_ = function(mapObj) {
+    return Object.keys(mapObj)
+      .map(function(k) { return { label: k, count: mapObj[k] }; })
+      .sort(function(a, b) { return b.count - a.count; })
+      .slice(0, 6);
+  };
+
   if (action === 'stats') {
     var schemaTypeStats = String(p.schemaType || '').trim();
-    var headerNormsStats = headers.map(function(h) {
-      return normExtText_(h).replace(/[^a-z0-9]/g, '');
-    });
-    var findStatsCol_ = function(aliases) {
-      for (var a = 0; a < aliases.length; a++) {
-        var idx = headerNormsStats.indexOf(aliases[a]);
-        if (idx !== -1) return idx;
+    var allValuesStats = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
+
+    if (schemaTypeStats === 'scientific_articles') {
+      var pubTypeColS = findCol_(['tipodepublicacion', 'tipopublicacion', 'tipo']);
+      var pubNameColS = findCol_(['nombredelapublicacion', 'publicacion', 'revista', 'boletin']);
+      var authorColS = findCol_(['autores', 'autor', 'investigadores']);
+      var subjectColS = findCol_(['areatematicadisciplina', 'areatematica', 'disciplina', 'tema']);
+      var yearColSci = findCol_(['ano', 'anodepublicacion', 'fechadepublicacion', 'fecha']);
+      var imgColSci = findCol_(['urldelaimagen', 'imagen', 'portada']);
+      var pdfColSci = findCol_(['urldelarticulopdf', 'urldelarticulo', 'urlpdf', 'pdf']);
+
+      var uniquePubsMap = {};
+      var uniquePubsCount = 0;
+      var uniqueAuthorsMap = {};
+      var uniqueAuthorsCount = 0;
+      var withImageSci = 0;
+      var withPdfSci = 0;
+      var sciYearsMap = {};
+      var sciPubsMap = {};
+      var sciSubjectsMap = {};
+      var sciPubTypesMap = {};
+      var sciAuthorsMap = {};
+      var totalSciRows = 0;
+
+      for (var sr0 = 0; sr0 < allValuesStats.length; sr0++) {
+        var rowS0 = allValuesStats[sr0];
+        var hasS0 = false;
+        for (var sc0 = 0; sc0 < rowS0.length; sc0++) {
+          if (String(rowS0[sc0] || '').trim()) { hasS0 = true; break; }
+        }
+        if (!hasS0) continue;
+        totalSciRows++;
+
+        if (imgColSci !== -1 && String(rowS0[imgColSci] || '').trim()) withImageSci++;
+        if (pdfColSci !== -1 && String(rowS0[pdfColSci] || '').trim()) withPdfSci++;
+
+        if (pubNameColS !== -1) {
+          var pn = String(rowS0[pubNameColS] || '').trim();
+          if (pn) {
+            var pnk = pn.toLowerCase();
+            if (!uniquePubsMap[pnk]) { uniquePubsMap[pnk] = true; uniquePubsCount++; }
+            sciPubsMap[pn] = (sciPubsMap[pn] || 0) + 1;
+          }
+        }
+        if (pubTypeColS !== -1) {
+          var pt = String(rowS0[pubTypeColS] || '').trim() || 'Publicación Seriada';
+          sciPubTypesMap[pt] = (sciPubTypesMap[pt] || 0) + 1;
+        }
+        if (subjectColS !== -1) {
+          var sj = String(rowS0[subjectColS] || '').trim();
+          if (sj) sciSubjectsMap[sj] = (sciSubjectsMap[sj] || 0) + 1;
+        }
+        if (authorColS !== -1) {
+          var auRaw = String(rowS0[authorColS] || '').trim();
+          if (auRaw) {
+            var parts = auRaw.split(/[;\\n]+/);
+            for (var ap = 0; ap < parts.length; ap++) {
+              var au = String(parts[ap] || '').trim();
+              if (!au) continue;
+              var auk = au.toLowerCase();
+              if (!uniqueAuthorsMap[auk]) { uniqueAuthorsMap[auk] = true; uniqueAuthorsCount++; }
+              sciAuthorsMap[au] = (sciAuthorsMap[au] || 0) + 1;
+            }
+          }
+        }
+        if (yearColSci !== -1) {
+          var ym0 = String(rowS0[yearColSci] || '').match(/\\b(1[89]\\d{2}|20\\d{2})\\b/);
+          if (ym0 && ym0[1]) sciYearsMap[ym0[1]] = (sciYearsMap[ym0[1]] || 0) + 1;
+        }
       }
-      return -1;
-    };
-    var gacetaColStats = findStatsCol_(['ngaceta', 'nogaceta', 'nrogaceta', 'ndegacetaoficial', 'nodegacetaoficial', 'gaceta']);
-    var typeColStats = findStatsCol_(['ordinariaextraordinaria', 'tipodegacetaoficial', 'tipo']);
-    var yearColStats = findStatsCol_(['fecha', 'anodegacetaoficial', 'anodelagacetaoficial', 'fechadelagacetaoficial', 'anogaceta', 'ano']);
-    var imgColStats = findStatsCol_(['imagendelagaceta', 'imagendelacagetaoficial', 'imagendelagacetaoficial', 'imagen']);
-    var enteColStats = findStatsCol_(['ente', 'institucion', 'organismo']);
-    var transcriptorColStats = findStatsCol_(['transcriptor', 'analista']);
+
+      var sciYearKeys = Object.keys(sciYearsMap).sort();
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          statsSupported: true,
+          sheetName: sheet.getName(),
+          totalRows: totalSciRows,
+          uniqueGazettesCount: 0,
+          ordinaryCount: 0,
+          extraordinaryCount: 0,
+          otherTypeCount: 0,
+          withImageCount: withImageSci,
+          withPdfCount: withPdfSci,
+          uniquePublicationsCount: uniquePubsCount,
+          uniqueAuthorsCount: uniqueAuthorsCount,
+          yearMin: sciYearKeys.length ? sciYearKeys[0] : '',
+          yearMax: sciYearKeys.length ? sciYearKeys[sciYearKeys.length - 1] : '',
+          topYears: toBuckets_(sciYearsMap),
+          topEntities: toBuckets_(sciAuthorsMap),
+          topPublications: toBuckets_(sciPubsMap),
+          topSubjects: toBuckets_(sciSubjectsMap),
+          publicationTypeBreakdown: toBuckets_(sciPubTypesMap)
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var gacetaColStats = findCol_(['ngaceta', 'nogaceta', 'nrogaceta', 'ndegacetaoficial', 'nodegacetaoficial', 'gaceta']);
+    var typeColStats = findCol_(['ordinariaextraordinaria', 'tipodegacetaoficial', 'tipo']);
+    var yearColStats = findCol_(['fecha', 'anodegacetaoficial', 'anodelagacetaoficial', 'fechadelagacetaoficial', 'anogaceta', 'ano']);
+    var imgColStats = findCol_(['imagendelagaceta', 'imagendelacagetaoficial', 'imagendelagacetaoficial', 'imagen']);
+    var enteColStats = findCol_(['ente', 'institucion', 'organismo']);
+    var transcriptorColStats = findCol_(['transcriptor', 'analista']);
     var entityColStats = schemaTypeStats === 'naturalizations' ? transcriptorColStats : enteColStats;
 
-    var allValuesStats = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
     var uniqueGazettesMap = {};
     var uniqueGazettesCount = 0;
     var ordinaryCount = 0;
@@ -702,12 +811,6 @@ function doGet(e) {
       }
     }
 
-    var toBuckets_ = function(mapObj) {
-      return Object.keys(mapObj)
-        .map(function(k) { return { label: k, count: mapObj[k] }; })
-        .sort(function(a, b) { return b.count - a.count; })
-        .slice(0, 6);
-    };
     var yearsKeys = Object.keys(yearCountsMap).sort();
 
     return ContentService
@@ -733,41 +836,41 @@ function doGet(e) {
     var qTokens = normExtText_(p.q || '').split(/\\s+/).filter(Boolean);
     var schemaType = String(p.schemaType || '').trim();
     var typeNorm = normExtText_(p.gazetteType || '');
+    var pubTypeNorm = normExtText_(p.publicationType || '');
+    var pubNameNorm = normExtText_(p.publicationName || '');
     var yearNorm = normExtText_(p.year || '');
     var limit = Math.max(1, Math.min(50, Number(p.limit || 25)));
     var offset = Math.max(0, Number(p.offset || 0));
 
-    var headerNorms = headers.map(function(h) {
-      return normExtText_(h).replace(/[^a-z0-9]/g, '');
-    });
-    var findCol_ = function(aliases) {
-      for (var a = 0; a < aliases.length; a++) {
-        var idx = headerNorms.indexOf(aliases[a]);
-        if (idx !== -1) return idx;
-      }
-      return -1;
-    };
-
     var sumarioCol = findCol_(['sumario', 'resumen', 'descripcion']);
     var personCol = findCol_(['nombredelapersona', 'nombrepersona', 'nombre', 'persona', 'ciudadano']);
+    var articleCol = findCol_(['articulo', 'textodelarticulo', 'transcripcion']);
     var typeCol = findCol_(['ordinariaextraordinaria', 'tipodegacetaoficial', 'tipo']);
-    var fechaCol = findCol_(['fecha', 'anofecha', 'anodegacetaoficial', 'anodelagacetaoficial', 'fechadelagacetaoficial', 'anogaceta']);
-    var transcriptorCol = findCol_(['transcriptor', 'analista']);
+    var fechaCol = findCol_(['fecha', 'anofecha', 'anodegacetaoficial', 'anodelagacetaoficial', 'fechadelagacetaoficial', 'anogaceta', 'ano', 'anodepublicacion', 'fechadepublicacion']);
+    var transcriptorCol = findCol_(['transcriptor', 'analista', 'catalogador']);
+    var pubTypeCol = findCol_(['tipodepublicacion', 'tipopublicacion', 'tipo']);
+    var pubNameCol = findCol_(['nombredelapublicacion', 'publicacion', 'revista', 'boletin']);
+    var subjectCol = findCol_(['areatematicadisciplina', 'areatematica', 'disciplina', 'tema']);
+    var editorialCol = findCol_(['institucioneditora', 'editorial', 'institucion']);
 
     var targetTextCol = -1;
-    if (schemaType === 'decrees' || (schemaType === '' && sumarioCol !== -1 && personCol === -1)) {
+    if (schemaType === 'decrees' || (schemaType === '' && sumarioCol !== -1 && personCol === -1 && pubNameCol === -1 && articleCol === -1)) {
       targetTextCol = sumarioCol;
-    } else if (schemaType === 'naturalizations' || (schemaType === '' && personCol !== -1)) {
+    } else if (schemaType === 'naturalizations' || (schemaType === '' && personCol !== -1 && pubNameCol === -1)) {
       targetTextCol = personCol;
+    } else if (schemaType === 'scientific_articles' || (schemaType === '' && articleCol !== -1)) {
+      targetTextCol = articleCol;
     }
 
-    if ((schemaType === 'naturalizations' || schemaType === 'decrees') && targetTextCol === -1) {
+    if ((schemaType === 'naturalizations' || schemaType === 'decrees' || schemaType === 'scientific_articles') && targetTextCol === -1) {
       return ContentService
         .createTextOutput(JSON.stringify({
           ok: false,
           error: schemaType === 'naturalizations'
             ? 'No se encontró la columna "Nombre de la Persona" en la pestaña seleccionada.'
-            : 'No se encontró la columna "SUMARIO" en la pestaña seleccionada.'
+            : schemaType === 'scientific_articles'
+              ? 'No se encontró la columna "Artículo" en la pestaña seleccionada.'
+              : 'No se encontró la columna "SUMARIO" en la pestaña seleccionada.'
         }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -788,6 +891,18 @@ function doGet(e) {
       if (typeNorm) {
         var typeHay = typeCol !== -1 ? normExtText_(rowArr[typeCol]) : normExtText_(rowArr.join(' '));
         if (typeHay.indexOf(typeNorm) === -1) continue;
+      }
+      if (pubTypeNorm) {
+        var pubTypeHay = pubTypeCol !== -1 ? normExtText_(rowArr[pubTypeCol]) : '';
+        if (pubTypeHay.indexOf(pubTypeNorm) === -1) continue;
+      }
+      if (pubNameNorm) {
+        var pubHay = [
+          pubNameCol !== -1 ? rowArr[pubNameCol] : '',
+          subjectCol !== -1 ? rowArr[subjectCol] : '',
+          editorialCol !== -1 ? rowArr[editorialCol] : ''
+        ].join(' ');
+        if (normExtText_(pubHay).indexOf(pubNameNorm) === -1) continue;
       }
       if (yearNorm) {
         var yearHay = fechaCol !== -1 ? normExtText_(rowArr[fechaCol]) : normExtText_(rowArr.join(' '));
@@ -832,6 +947,7 @@ function doGet(e) {
         ok: true,
         searchSupported: true,
         fieldScopedSearch: true,
+        articleScopedSearch: schemaType === 'scientific_articles' && targetTextCol !== -1,
         sheetName: sheet.getName(),
         totalRows: values.length,
         totalMatched: matched.length,
@@ -841,7 +957,7 @@ function doGet(e) {
   }
 
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: 'Conector Externo de Gacetas AHEZ activo' }))
+    .createTextOutput(JSON.stringify({ ok: true, service: 'Conector Externo AHEZ activo' }))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -858,6 +974,9 @@ function doPost(e) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheetName = String(payload.sheetName || '').trim();
     var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
+    if (!sheet && sheetName) {
+      sheet = ss.insertSheet(sheetName);
+    }
     if (!sheet) {
       return ContentService
         .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
@@ -872,10 +991,16 @@ function doPost(e) {
     }
 
     var lastCol = sheet.getLastColumn();
-    if (lastCol === 0) {
-      return ContentService
-        .createTextOutput(JSON.stringify({ ok: false, error: 'La hoja no tiene encabezados en la fila 1.' }))
-        .setMimeType(ContentService.MimeType.JSON);
+    if (lastCol === 0 || sheet.getLastRow() === 0) {
+      var initialHeaders = Object.keys(incomingRows[0] || {});
+      if (initialHeaders.length === 0) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'La hoja no tiene encabezados en la fila 1.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      sheet.getRange(1, 1, 1, initialHeaders.length).setValues([initialHeaders]).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+      lastCol = initialHeaders.length;
     }
 
     var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
@@ -889,6 +1014,33 @@ function doPost(e) {
       imagendelagacetaoficial: ['imagendelacagetaoficial', 'imagendelagaceta'],
       imagendelagaceta: ['imagendelacagetaoficial', 'imagendelagacetaoficial']
     };
+
+    var sampleKeys = Object.keys(incomingRows[0] || {});
+    var missingHeaders = [];
+    for (var sk = 0; sk < sampleKeys.length; sk++) {
+      var rawKey = String(sampleKeys[sk] || '').trim();
+      if (!rawKey) continue;
+      var normKey = normExtText_(rawKey).replace(/[^a-z0-9]/g, '');
+      if (!normKey) continue;
+      var existsInHeaders = headerNorms.indexOf(normKey) !== -1;
+      if (!existsInHeaders) {
+        var keyAlts = aliasMap[normKey] || [];
+        for (var ka = 0; ka < keyAlts.length; ka++) {
+          if (headerNorms.indexOf(keyAlts[ka]) !== -1) {
+            existsInHeaders = true;
+            break;
+          }
+        }
+      }
+      if (!existsInHeaders) {
+        missingHeaders.push(rawKey);
+        headers.push(rawKey);
+        headerNorms.push(normKey);
+      }
+    }
+    if (missingHeaders.length > 0) {
+      sheet.getRange(1, lastCol + 1, 1, missingHeaders.length).setValues([missingHeaders]).setFontWeight('bold');
+    }
 
     var matrix = incomingRows.map(function(rowObj) {
       var objNorm = {};
@@ -3888,18 +4040,49 @@ export function AdminSystemConfigTab({
                   <span>Bases de Datos Externas Conectadas (Solo Lectura y Búsqueda)</span>
                 </div>
                 <h3 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
-                  Google Sheets Adicionales: Gacetas Oficiales y Futuras Colecciones
+                  Google Sheets Adicionales: Gacetas Oficiales, Artículos Científicos y Futuras Colecciones
                 </h3>
                 <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                  Conecte hojas de cálculo independientes (como <strong>Gacetas Oficiales - Decretos</strong> y{' '}
-                  <strong>Gacetas Oficiales - Nacionalización</strong> con más de 60.000 filas) para que el{' '}
-                  <strong>Catálogo Digital público</strong> y el módulo administrativo consulten sus datos directamente en el servidor sin duplicar la plataforma. Puede pegar el enlace de Google Sheets (compartido en modo <em>Cualquier persona con el enlace: Lector</em>) o el enlace de un Web App de Apps Script.
+                  Conecte hojas de cálculo independientes (como <strong>Gacetas Oficiales - Decretos</strong>,{' '}
+                  <strong>Gacetas Oficiales - Nacionalización</strong> o <strong>Artículos Científicos</strong> de revistas arbitradas) para que el{' '}
+                  <strong>Catálogo Digital público</strong> y los módulos administrativos consulten y guarden registros directamente sin duplicar la plataforma. Puede pegar el enlace de Google Sheets (compartido en modo <em>Cualquier persona con el enlace: Lector</em>) o el enlace de un Web App de Apps Script (necesario para escribir desde el sistema).
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {canCreateEditSystem && (
                   <>
+                    {!(systemConfig.externalGazetteSources ?? []).some(
+                      (s) => s.schemaType === 'scientific_articles'
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const currentSources = systemConfig.externalGazetteSources ?? [];
+                          const sciSource: ExternalSheetSourceConfig = {
+                            id: 'ext-articulos-cientificos',
+                            name: 'Artículos Científicos',
+                            schemaType: 'scientific_articles',
+                            sourceUrl: '',
+                            sheetName: 'Artículos Científicos',
+                            institution:
+                              systemConfig.inventoryInstitutions?.[0] || 'Acervo Histórico',
+                            enabledInPublicCatalog: true,
+                            description:
+                              'Índice hemerográfico de artículos científicos publicados en revistas arbitradas, boletines y anuarios.',
+                          };
+                          onChangeSystemConfig({
+                            ...systemConfig,
+                            externalGazetteSources: [...currentSources, sciSource],
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#FFFBEB] border border-[#F59E0B] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                        <span>Agregar Artículos Científicos</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -4091,6 +4274,9 @@ export function AdminSystemConfigTab({
                           </option>
                           <option value="naturalizations">
                             Gacetas Oficiales - Nacionalización (13 col.: N° Gaceta, Tipo, Año, Fecha, Pág/Col/Lín, Expediente, Persona, Cédula, Imagen)
+                          </option>
+                          <option value="scientific_articles">
+                            Artículos Científicos Arbitrados (24 col.: Publicación, ISSN, Vol/Núm, Título, Autor(es), Resumen, Abstract, Artículo, Bibliografía, Imagen, PDF)
                           </option>
                           <option value="generic">
                             Tabla Genérica (lee automáticamente cualquier columna futura)

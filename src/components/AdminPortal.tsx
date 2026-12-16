@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   BarChart3,
+  BookOpen,
   BookOpenCheck,
   Cake,
   ClipboardList,
@@ -54,6 +55,7 @@ import { AdminLoansTab } from './admin/AdminLoansTab';
 import { AdminPressTab } from './admin/AdminPressTab';
 import { AdminReportsTab } from './admin/AdminReportsTab';
 import { AdminReservationsCrmTab } from './admin/AdminReservationsCrmTab';
+import { AdminScientificArticlesTab } from './admin/AdminScientificArticlesTab';
 import {
   AdminSystemConfigTab,
   type ConfigSection,
@@ -69,6 +71,7 @@ type AdminTab =
   | 'loans'
   | 'inventory'
   | 'gazettes'
+  | 'scientific-articles'
   | 'reports'
   | 'blog'
   | 'press'
@@ -80,6 +83,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   loans: 'Préstamos y Circulación en Sala',
   inventory: 'Base de Datos de Inventario',
   gazettes: 'Gacetas Oficiales y Bases Externas',
+  'scientific-articles': 'Artículos Científicos y Publicaciones Seriadas',
   reports: 'Reportes de Gestión Institucional',
   blog: 'Gestión Editorial del Blog',
   press: 'Gestión de Prensa y Eventos',
@@ -203,6 +207,17 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
       enabledInPublicCatalog: true,
       description:
         'Base nominal de personas naturalizadas publicadas en Gacetas Oficiales.',
+    },
+    {
+      id: 'ext-articulos-cientificos',
+      name: 'Artículos Científicos',
+      schemaType: 'scientific_articles',
+      sourceUrl: '',
+      sheetName: 'Artículos Científicos',
+      institution: 'Acervo Histórico',
+      enabledInPublicCatalog: true,
+      description:
+        'Índice hemerográfico de artículos científicos publicados en revistas arbitradas, boletines y anuarios.',
     },
   ],
 };
@@ -471,6 +486,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               'reservations',
               'loans',
               'inventory',
+              'gazettes',
+              'scientific-articles',
               'reports',
               'blog',
               'press',
@@ -482,7 +499,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                     data.currentUser?.permissions?.config?.view ||
                       data.currentUser?.permissions?.users?.view
                   )
-                : tab === 'gazettes'
+                : tab === 'gazettes' || tab === 'scientific-articles'
                   ? Boolean(data.currentUser?.permissions?.inventory?.view)
                   : Boolean(data.currentUser?.permissions?.[tab]?.view);
             if (!canViewWithPerms(activeTabRef.current)) {
@@ -2718,7 +2735,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     if (mod === 'config') {
       return hasModulePermission('config', 'view') || hasModulePermission('users', 'view');
     }
-    if (mod === 'gazettes') {
+    if (mod === 'gazettes' || mod === 'scientific-articles') {
       return hasModulePermission('inventory', 'view');
     }
     return hasModulePermission(mod, 'view');
@@ -2861,8 +2878,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                   <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Gacetas Oficiales</span>
                 </span>
-                {(systemConfig.externalGazetteSources ?? []).filter((s) =>
-                  Boolean(s.sourceUrl?.trim())
+                {(systemConfig.externalGazetteSources ?? []).filter(
+                  (s) => s.schemaType !== 'scientific_articles' && Boolean(s.sourceUrl?.trim())
                 ).length > 0 && (
                   <span
                     className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
@@ -2872,8 +2889,42 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                     }`}
                   >
                     {
-                      (systemConfig.externalGazetteSources ?? []).filter((s) =>
-                        Boolean(s.sourceUrl?.trim())
+                      (systemConfig.externalGazetteSources ?? []).filter(
+                        (s) => s.schemaType !== 'scientific_articles' && Boolean(s.sourceUrl?.trim())
+                      ).length
+                    }
+                  </span>
+                )}
+              </button>
+            )}
+
+            {canViewModule('scientific-articles') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('scientific-articles')}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeTab === 'scientific-articles'
+                    ? 'bg-white text-[#0F2C59]'
+                    : 'text-[#E2E8F0] hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Artículos Científicos</span>
+                </span>
+                {(systemConfig.externalGazetteSources ?? []).filter(
+                  (s) => s.schemaType === 'scientific_articles' && Boolean(s.sourceUrl?.trim())
+                ).length > 0 && (
+                  <span
+                    className={`font-mono text-xs tabular-nums px-1.5 py-0.5 rounded ${
+                      activeTab === 'scientific-articles'
+                        ? 'bg-[#0F2C59] text-white'
+                        : 'bg-white/15 text-white'
+                    }`}
+                  >
+                    {
+                      (systemConfig.externalGazetteSources ?? []).filter(
+                        (s) => s.schemaType === 'scientific_articles' && Boolean(s.sourceUrl?.trim())
                       ).length
                     }
                   </span>
@@ -3229,6 +3280,27 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               }
             />
           )}
+
+          {activeTab === 'scientific-articles' &&
+            canViewModule('scientific-articles') && (
+              <AdminScientificArticlesTab
+                authToken={authToken}
+                systemConfig={systemConfig}
+                currentStaffName={currentUser?.fullName || ''}
+                canCreateEdit={hasModulePermission('inventory', 'createEdit')}
+                canOpenConfig={hasModulePermission('config', 'view')}
+                onOpenSheetsConfig={() => {
+                  setConfigSubTabRequest('sheets');
+                  setActiveTab('config');
+                }}
+                onExternalSourcesUpdated={(nextSources) =>
+                  setSystemConfig((prev) => ({
+                    ...prev,
+                    externalGazetteSources: nextSources,
+                  }))
+                }
+              />
+            )}
 
           {activeTab === 'reports' && (
             <AdminReportsTab

@@ -2526,6 +2526,7 @@ export function parseSystemConfigFromConfigRows(
           const schemaType =
             rec.schemaType === 'decrees' ||
             rec.schemaType === 'naturalizations' ||
+            rec.schemaType === 'scientific_articles' ||
             rec.schemaType === 'generic'
               ? rec.schemaType
               : 'generic';
