@@ -226,8 +226,8 @@ export async function sendTestEmailViaDirectSmtp(params: {
       from: `"${safeSenderName}" <${cfg.senderEmail}>`,
       to: params.recipientEmail,
       subject: `Prueba de envío — ${safeSenderName}`,
-      text: `Confirmación técnica: el envío automático de correos desde ${cfg.senderEmail} está funcionando correctamente.`,
-      html: `<div style="font-family:Georgia,serif;color:#1A1A1A;padding:20px;border:1px solid #E2E8F0;border-radius:6px;background:#F9F9F7;"><p style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#B48A3E;margin:0 0 8px;">${safeSenderName}</p><h2 style="margin:0 0 12px;color:#0F2C59;">Envío de correo verificado</h2><p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;margin:0;">Este correo confirma que la cuenta <strong>${cfg.senderEmail}</strong> ya está habilitada para enviar campañas del Blog Histórico automáticamente.</p></div>`,
+      text: `Confirmación técnica: el envío automático de correos desde ${cfg.senderEmail} está funcionando correctamente.\n\n---\nDiseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)`,
+      html: `<div style="font-family:Georgia,serif;color:#1A1A1A;padding:20px;border:1px solid #E2E8F0;border-radius:6px;background:#F9F9F7;"><p style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:#B48A3E;margin:0 0 8px;">${safeSenderName}</p><h2 style="margin:0 0 12px;color:#0F2C59;">Envío de correo verificado</h2><p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;margin:0 0 16px;">Este correo confirma que la cuenta <strong>${cfg.senderEmail}</strong> ya está habilitada para enviar campañas del Blog Histórico automáticamente.</p><p style="font-family:Arial,sans-serif;font-size:11px;color:#64748B;border-top:1px solid #E2E8F0;padding-top:10px;margin:0;">Diseño y desarrollo de la plataforma: <a href="mailto:edgarmorales.asistente@gmail.com" style="color:#0F2C59;text-decoration:underline;">Lcdo. Edgar Morales</a></p></div>`,
     });
     return {
       ok: true,

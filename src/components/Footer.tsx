@@ -159,11 +159,22 @@ export function Footer({
           </div>
         </div>
 
-        <div className="pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#CBD5E1]">
-          <p>
-            © {new Date().getFullYear()} {institution.name} · {institution.city}.
+        <div className="pt-6 space-y-2 text-xs text-[#CBD5E1]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p>
+              © {new Date().getFullYear()} {institution.name} · {institution.city}.
+            </p>
+            <p>Acceso público a la memoria documental y patrimonio bibliográfico regional.</p>
+          </div>
+          <p className="text-[11px] text-[#CBD5E1]/75 sm:text-right">
+            Diseño y desarrollo de la plataforma:{' '}
+            <a
+              href="mailto:edgarmorales.asistente@gmail.com"
+              className="text-[#E6C98F]/90 hover:text-white underline underline-offset-2 transition-colors"
+            >
+              Lcdo. Edgar Morales
+            </a>
           </p>
-          <p>Acceso público a la memoria documental y patrimonio bibliográfico regional.</p>
         </div>
       </div>
     </footer>

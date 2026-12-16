@@ -4750,20 +4750,31 @@ export function AdminBlogTab({
                       </p>
                     </div>
 
-                    <div className="pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#CBD5E1]">
-                      <span>
-                        © {new Date().getFullYear()} {institutionFooter.name}
-                      </span>
-                      <a
-                        href={previewShareUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#E6C98F] hover:text-white underline"
-                      >
-                        {isPress
-                          ? 'Consultar Prensa y Catálogo Digital'
-                          : 'Consultar Blog y Catálogo Digital'}
-                      </a>
+                    <div className="pt-2 border-t border-white/15 space-y-1 text-[10px] text-[#CBD5E1]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          © {new Date().getFullYear()} {institutionFooter.name}
+                        </span>
+                        <a
+                          href={previewShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#E6C98F] hover:text-white underline"
+                        >
+                          {isPress
+                            ? 'Consultar Prensa y Catálogo Digital'
+                            : 'Consultar Blog y Catálogo Digital'}
+                        </a>
+                      </div>
+                      <p className="text-[9.5px] text-[#94A3B8]">
+                        Diseño y desarrollo de la plataforma:{' '}
+                        <a
+                          href="mailto:edgarmorales.asistente@gmail.com"
+                          className="text-[#E6C98F] hover:text-white underline"
+                        >
+                          Lcdo. Edgar Morales
+                        </a>
+                      </p>
                     </div>
 
                     <div className="mt-2 p-2.5 bg-white/10 border border-white/20 rounded text-[10px] text-[#E2E8F0] space-y-1.5">

@@ -42,6 +42,7 @@ import {
 } from './institutionIds.ts';
 import {
   appendRowsToExternalSheet,
+  getExternalGazettesAnalytics,
   invalidateExternalSheetCache,
   searchExternalGazettes,
   testExternalSheetSource,
@@ -682,6 +683,9 @@ export function buildNewsletterEmailContent(params: {
           </p>
           <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.18);font-size:11px;color:#CBD5E1;">
             © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">${isPressKind ? 'Consultar Prensa y Eventos Digitales' : 'Consultar Blog y Catálogo Digital'}</a>
+            <div style="margin-top:6px;font-size:10px;color:#94A3B8;">
+              Diseño y desarrollo de la plataforma: <a href="mailto:edgarmorales.asistente@gmail.com" style="color:#E6C98F;text-decoration:underline;">Lcdo. Edgar Morales</a>
+            </div>
           </div>
           ${unsubscribeHtml}
         </div>
@@ -749,7 +753,7 @@ export function buildNewsletterEmailContent(params: {
     safeUnsubscribeUrl
       ? `\nBAJA AUTOMÁTICA (ANTI-SPAM):\nSi no desea recibir más correos electrónicos de nuestra lista, puede darse de baja automáticamente aquí:\n${safeUnsubscribeUrl}`
       : '',
-    `\n---\n${params.institutionName} (${params.institutionSubtitle || 'Patrimonio y Memoria Documental'})\n${params.institutionAddress} · ${params.institutionCity || 'Maracaibo, Estado Zulia, Venezuela'}\nHorario: ${params.institutionHours || 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.'}${params.institutionPhone ? `\nTeléfono: ${params.institutionPhone}` : ''}\nCorreo: ${params.institutionEmail}`,
+    `\n---\n${params.institutionName} (${params.institutionSubtitle || 'Patrimonio y Memoria Documental'})\n${params.institutionAddress} · ${params.institutionCity || 'Maracaibo, Estado Zulia, Venezuela'}\nHorario: ${params.institutionHours || 'Lunes a Viernes · 8:00 a. m. a 3:30 p. m.'}${params.institutionPhone ? `\nTeléfono: ${params.institutionPhone}` : ''}\nCorreo: ${params.institutionEmail}\nDiseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -4342,6 +4346,20 @@ export function createApiApp(): express.Express {
         totalRows: testResult.totalRows,
         error: testResult.error,
       });
+    }
+  );
+
+  // Admin: Aggregated analytics for Gacetas Oficiales (Decretos & Nacionalización) on Dashboard
+  app.get(
+    '/api/admin/external-sheets/analytics',
+    requireAdminAuth,
+    requirePermission('dashboard', 'view'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const sources = getConfiguredExternalGazetteSources(store);
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const analytics = await getExternalGazettesAnalytics(sources, forceRefresh);
+      res.json(analytics);
     }
   );
 

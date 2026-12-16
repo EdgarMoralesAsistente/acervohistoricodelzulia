@@ -126,7 +126,14 @@ export async function generateQrLabelsPdf(
         contentW
       ),
       marginX,
-      pageH - 7.5
+      pageH - 7.8
+    );
+    doc.setFontSize(6);
+    doc.setTextColor(120, 132, 150);
+    doc.text(
+      'Diseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)',
+      marginX,
+      pageH - 4.0
     );
   };
 

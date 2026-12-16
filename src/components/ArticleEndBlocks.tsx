@@ -236,23 +236,34 @@ export function ArticleInstitutionalFooter({
       </div>
 
       <div
-        className={`pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[#CBD5E1] ${
+        className={`pt-2 border-t border-white/15 space-y-1.5 text-[#CBD5E1] ${
           compact ? 'text-[10px]' : 'text-xs'
         }`}
       >
-        <span>
-          © {new Date().getFullYear()} {institution.name}
-        </span>
-        <a
-          href={portalUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-[#E6C98F] hover:text-white underline"
-        >
-          {variant === 'press'
-            ? 'Consultar Prensa y Catálogo Digital'
-            : 'Consultar Blog y Catálogo Digital'}
-        </a>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            © {new Date().getFullYear()} {institution.name}
+          </span>
+          <a
+            href={portalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#E6C98F] hover:text-white underline"
+          >
+            {variant === 'press'
+              ? 'Consultar Prensa y Catálogo Digital'
+              : 'Consultar Blog y Catálogo Digital'}
+          </a>
+        </div>
+        <p className="text-[10px] text-[#CBD5E1]/75">
+          Diseño y desarrollo de la plataforma:{' '}
+          <a
+            href="mailto:edgarmorales.asistente@gmail.com"
+            className="text-[#E6C98F]/90 hover:text-white underline underline-offset-2 transition-colors"
+          >
+            Lcdo. Edgar Morales
+          </a>
+        </p>
       </div>
     </footer>
   );

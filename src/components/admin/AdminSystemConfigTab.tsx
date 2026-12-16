@@ -476,7 +476,8 @@ function doPost(e) {
       MailApp.sendEmail({
         to: testTo,
         subject: 'Prueba de envío — ' + testSender,
-        body: 'Confirmación: su Google Apps Script tiene permisos activos para enviar correos del Blog del Acervo Histórico.',
+        body: 'Confirmación: su Google Apps Script tiene permisos activos para enviar correos del Blog del Acervo Histórico.\\n\\n---\\nDiseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)',
+        htmlBody: '<div style="font-family:Arial,sans-serif;color:#1A1A1A;padding:18px;border:1px solid #E2E8F0;border-radius:6px;background:#F9F9F7;"><p style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#B48A3E;margin:0 0 8px;">' + testSender + '</p><p style="font-size:14px;line-height:1.6;margin:0 0 14px;">Confirmación: su Google Apps Script tiene permisos activos para enviar correos del Acervo Histórico.</p><p style="font-size:11px;color:#64748B;border-top:1px solid #E2E8F0;padding-top:10px;margin:0;">Diseño y desarrollo de la plataforma: <a href="mailto:edgarmorales.asistente@gmail.com" style="color:#0F2C59;text-decoration:underline;">Lcdo. Edgar Morales</a></p></div>',
         name: testSender
       });
       return ContentService
@@ -622,6 +623,108 @@ function doGet(e) {
         headers: headers.filter(Boolean),
         totalRows: lastRow - 1,
         sampleRows: sampleRows
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (action === 'stats') {
+    var schemaTypeStats = String(p.schemaType || '').trim();
+    var headerNormsStats = headers.map(function(h) {
+      return normExtText_(h).replace(/[^a-z0-9]/g, '');
+    });
+    var findStatsCol_ = function(aliases) {
+      for (var a = 0; a < aliases.length; a++) {
+        var idx = headerNormsStats.indexOf(aliases[a]);
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+    var gacetaColStats = findStatsCol_(['ngaceta', 'nogaceta', 'nrogaceta', 'ndegacetaoficial', 'nodegacetaoficial', 'gaceta']);
+    var typeColStats = findStatsCol_(['ordinariaextraordinaria', 'tipodegacetaoficial', 'tipo']);
+    var yearColStats = findStatsCol_(['fecha', 'anodegacetaoficial', 'anodelagacetaoficial', 'fechadelagacetaoficial', 'anogaceta', 'ano']);
+    var imgColStats = findStatsCol_(['imagendelagaceta', 'imagendelacagetaoficial', 'imagendelagacetaoficial', 'imagen']);
+    var enteColStats = findStatsCol_(['ente', 'institucion', 'organismo']);
+    var transcriptorColStats = findStatsCol_(['transcriptor', 'analista']);
+    var entityColStats = schemaTypeStats === 'naturalizations' ? transcriptorColStats : enteColStats;
+
+    var allValuesStats = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
+    var uniqueGazettesMap = {};
+    var uniqueGazettesCount = 0;
+    var ordinaryCount = 0;
+    var extraordinaryCount = 0;
+    var otherTypeCount = 0;
+    var withImageCount = 0;
+    var yearCountsMap = {};
+    var entityCountsMap = {};
+
+    for (var sr = 0; sr < allValuesStats.length; sr++) {
+      var sRow = allValuesStats[sr];
+      var sHasContent = false;
+      for (var sc = 0; sc < sRow.length; sc++) {
+        if (String(sRow[sc] || '').trim()) {
+          sHasContent = true;
+          break;
+        }
+      }
+      if (!sHasContent) continue;
+
+      if (typeColStats !== -1) {
+        var tv = normExtText_(sRow[typeColStats]);
+        if (tv.indexOf('extraordin') !== -1) extraordinaryCount++;
+        else if (tv.indexOf('ordin') !== -1) ordinaryCount++;
+        else if (tv) otherTypeCount++;
+      }
+
+      if (gacetaColStats !== -1) {
+        var gv = String(sRow[gacetaColStats] || '').trim().toLowerCase();
+        if (gv && !uniqueGazettesMap[gv]) {
+          uniqueGazettesMap[gv] = true;
+          uniqueGazettesCount++;
+        }
+      }
+
+      if (imgColStats !== -1 && String(sRow[imgColStats] || '').trim()) {
+        withImageCount++;
+      }
+
+      if (yearColStats !== -1) {
+        var ym = String(sRow[yearColStats] || '').match(/\\b(1[89]\\d{2}|20\\d{2})\\b/);
+        if (ym && ym[1]) {
+          yearCountsMap[ym[1]] = (yearCountsMap[ym[1]] || 0) + 1;
+        }
+      }
+
+      if (entityColStats !== -1) {
+        var ev = String(sRow[entityColStats] || '').trim();
+        if (ev) {
+          entityCountsMap[ev] = (entityCountsMap[ev] || 0) + 1;
+        }
+      }
+    }
+
+    var toBuckets_ = function(mapObj) {
+      return Object.keys(mapObj)
+        .map(function(k) { return { label: k, count: mapObj[k] }; })
+        .sort(function(a, b) { return b.count - a.count; })
+        .slice(0, 6);
+    };
+    var yearsKeys = Object.keys(yearCountsMap).sort();
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        statsSupported: true,
+        sheetName: sheet.getName(),
+        totalRows: allValuesStats.length,
+        uniqueGazettesCount: uniqueGazettesCount,
+        ordinaryCount: ordinaryCount,
+        extraordinaryCount: extraordinaryCount,
+        otherTypeCount: otherTypeCount,
+        withImageCount: withImageCount,
+        yearMin: yearsKeys.length ? yearsKeys[0] : '',
+        yearMax: yearsKeys.length ? yearsKeys[yearsKeys.length - 1] : '',
+        topYears: toBuckets_(yearCountsMap),
+        topEntities: toBuckets_(entityCountsMap)
       }))
       .setMimeType(ContentService.MimeType.JSON);
   }

@@ -1,6 +1,9 @@
 import type {
+  ExternalGazetteAnalyticsBucket,
   ExternalGazetteRecord,
   ExternalGazetteSearchResponse,
+  ExternalGazettesAnalyticsResponse,
+  ExternalGazetteSourceAnalytics,
   ExternalGazetteSourceStat,
   ExternalSheetSchemaType,
   ExternalSheetSourceConfig,
@@ -34,15 +37,25 @@ interface CachedSheetDataset {
 }
 
 const datasetCache = new Map<string, CachedSheetDataset>();
+const analyticsCache = new Map<
+  string,
+  { fetchedAt: number; stats: ExternalGazetteSourceAnalytics }
+>();
 
 export function invalidateExternalSheetCache(sourceId?: string): void {
   if (!sourceId) {
     datasetCache.clear();
+    analyticsCache.clear();
     return;
   }
   for (const key of datasetCache.keys()) {
     if (key.startsWith(`${sourceId}|`)) {
       datasetCache.delete(key);
+    }
+  }
+  for (const key of analyticsCache.keys()) {
+    if (key.startsWith(`${sourceId}|`)) {
+      analyticsCache.delete(key);
     }
   }
 }
@@ -1540,6 +1553,372 @@ export async function appendRowsToExternalSheet(params: {
     appendedCount: 0,
     message: readOnlyNotice,
     error: readOnlyNotice,
+  };
+}
+
+function extractFourDigitYear(raw: string): string {
+  const match = String(raw || '').match(/\b(1[89]\d{2}|20\d{2})\b/);
+  return match ? match[1] : '';
+}
+
+function toSortedBuckets(
+  map: Map<string, number>,
+  limit = 6
+): ExternalGazetteAnalyticsBucket[] {
+  return Array.from(map.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'es'))
+    .slice(0, limit);
+}
+
+function computeAnalyticsFromRows(
+  source: ExternalSheetSourceConfig,
+  rows: IndexedExternalRecord[]
+): ExternalGazetteSourceAnalytics {
+  const uniqueGazettes = new Set<string>();
+  const yearCounts = new Map<string, number>();
+  const entityCounts = new Map<string, number>();
+  let ordinaryCount = 0;
+  let extraordinaryCount = 0;
+  let otherTypeCount = 0;
+  let withImageCount = 0;
+
+  for (const item of rows) {
+    const rec = item.record;
+    const typeNorm = item.gazetteTypeNorm;
+    if (typeNorm.includes('extraordin')) {
+      extraordinaryCount += 1;
+    } else if (typeNorm.includes('ordin')) {
+      ordinaryCount += 1;
+    } else if (typeNorm) {
+      otherTypeCount += 1;
+    }
+
+    if (rec.schemaType === 'decrees') {
+      if (rec.imageUrl?.trim()) withImageCount += 1;
+      const gNum = (rec.gazetteNumber || '').trim();
+      if (gNum) uniqueGazettes.add(gNum.toLowerCase());
+      const yr = extractFourDigitYear(rec.fechaYear) || extractFourDigitYear(rec.gazetteRomanYear);
+      if (yr) yearCounts.set(yr, (yearCounts.get(yr) ?? 0) + 1);
+      const ente = (rec.ente || '').trim();
+      if (ente) entityCounts.set(ente, (entityCounts.get(ente) ?? 0) + 1);
+    } else if (rec.schemaType === 'naturalizations') {
+      if (rec.imageUrl?.trim()) withImageCount += 1;
+      const gNum = (rec.gazetteNumber || '').trim();
+      if (gNum) uniqueGazettes.add(gNum.toLowerCase());
+      const yr = extractFourDigitYear(rec.gazetteYear) || extractFourDigitYear(rec.gazetteDate);
+      if (yr) yearCounts.set(yr, (yearCounts.get(yr) ?? 0) + 1);
+      const tr = (rec.transcriptor || '').trim();
+      if (tr) entityCounts.set(tr, (entityCounts.get(tr) ?? 0) + 1);
+    } else {
+      if (rec.imageUrl?.trim()) withImageCount += 1;
+      const ref = (rec.referenceCode || '').trim();
+      if (ref) uniqueGazettes.add(ref.toLowerCase());
+      const yr = extractFourDigitYear(rec.date || '');
+      if (yr) yearCounts.set(yr, (yearCounts.get(yr) ?? 0) + 1);
+    }
+  }
+
+  const yearsSorted = Array.from(yearCounts.keys()).sort();
+  return {
+    sourceId: source.id,
+    sourceName: source.name,
+    schemaType: source.schemaType,
+    sheetName: source.sheetName,
+    configured: true,
+    enabledInPublicCatalog: source.enabledInPublicCatalog,
+    statsGranularity: 'full',
+    totalRows: rows.length,
+    uniqueGazettesCount: uniqueGazettes.size,
+    ordinaryCount,
+    extraordinaryCount,
+    otherTypeCount,
+    withImageCount,
+    yearMin: yearsSorted[0] || '',
+    yearMax: yearsSorted[yearsSorted.length - 1] || '',
+    topYears: toSortedBuckets(yearCounts, 6),
+    topEntities: toSortedBuckets(entityCounts, 6),
+  };
+}
+
+async function tryAppsScriptStats(
+  source: ExternalSheetSourceConfig
+): Promise<ExternalGazetteSourceAnalytics | null> {
+  const url = new URL(source.sourceUrl);
+  url.searchParams.set('action', 'stats');
+  url.searchParams.set('schemaType', source.schemaType);
+  if (source.sheetName.trim()) {
+    url.searchParams.set('sheetName', source.sheetName.trim());
+  }
+
+  const res = await fetchGoogleResourceWithRedirectGuard(url.toString(), 'application/json');
+  if (!res.ok) return null;
+
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(res.text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  if (json.ok !== true || json.statsSupported !== true) {
+    return null;
+  }
+
+  const parseBuckets = (raw: unknown): ExternalGazetteAnalyticsBucket[] => {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const obj = item as Record<string, unknown>;
+        const label = String(obj.label || '').trim();
+        const count = Number(obj.count || 0);
+        if (!label || !Number.isFinite(count) || count <= 0) return null;
+        return { label, count };
+      })
+      .filter((b): b is ExternalGazetteAnalyticsBucket => b !== null)
+      .slice(0, 6);
+  };
+
+  return {
+    sourceId: source.id,
+    sourceName: source.name,
+    schemaType: source.schemaType,
+    sheetName: String(json.sheetName || source.sheetName || ''),
+    configured: true,
+    enabledInPublicCatalog: source.enabledInPublicCatalog,
+    statsGranularity: 'full',
+    totalRows: Math.max(0, Number(json.totalRows) || 0),
+    uniqueGazettesCount: Math.max(0, Number(json.uniqueGazettesCount) || 0),
+    ordinaryCount: Math.max(0, Number(json.ordinaryCount) || 0),
+    extraordinaryCount: Math.max(0, Number(json.extraordinaryCount) || 0),
+    otherTypeCount: Math.max(0, Number(json.otherTypeCount) || 0),
+    withImageCount: Math.max(0, Number(json.withImageCount) || 0),
+    yearMin: String(json.yearMin || '').trim(),
+    yearMax: String(json.yearMax || '').trim(),
+    topYears: parseBuckets(json.topYears),
+    topEntities: parseBuckets(json.topEntities),
+  };
+}
+
+export async function getExternalGazettesAnalytics(
+  sources: ExternalSheetSourceConfig[],
+  forceRefresh = false
+): Promise<ExternalGazettesAnalyticsResponse> {
+  const perSource = await Promise.all(
+    sources.map(async (src): Promise<ExternalGazetteSourceAnalytics> => {
+      const validated = validateExternalSheetSourceUrl(src.sourceUrl);
+      if (!validated.valid || !validated.normalizedUrl) {
+        return {
+          sourceId: src.id,
+          sourceName: src.name,
+          schemaType: src.schemaType,
+          sheetName: src.sheetName,
+          configured: false,
+          enabledInPublicCatalog: src.enabledInPublicCatalog,
+          statsGranularity: 'unconfigured',
+          totalRows: 0,
+          uniqueGazettesCount: 0,
+          ordinaryCount: 0,
+          extraordinaryCount: 0,
+          otherTypeCount: 0,
+          withImageCount: 0,
+          yearMin: '',
+          yearMax: '',
+          topYears: [],
+          topEntities: [],
+        };
+      }
+
+      const cacheKey = `${src.id}|${validated.normalizedUrl}|${src.sheetName.trim()}`;
+      const cached = analyticsCache.get(cacheKey);
+      if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+        return {
+          ...cached.stats,
+          sourceName: src.name,
+          enabledInPublicCatalog: src.enabledInPublicCatalog,
+        };
+      }
+
+      let result: ExternalGazetteSourceAnalytics;
+
+      if (validated.kind === 'apps_script') {
+        const scriptStats = await tryAppsScriptStats(src);
+        if (scriptStats) {
+          result = scriptStats;
+        } else {
+          const infoRes = await testExternalSheetSource(src);
+          if (infoRes.ok && infoRes.totalRows <= 12_000) {
+            const dataset = await loadExternalSourceDataset(src, forceRefresh);
+            if (dataset.ok) {
+              result = computeAnalyticsFromRows(src, dataset.rows);
+            } else {
+              result = {
+                sourceId: src.id,
+                sourceName: src.name,
+                schemaType: src.schemaType,
+                sheetName: src.sheetName,
+                configured: true,
+                enabledInPublicCatalog: src.enabledInPublicCatalog,
+                statsGranularity: 'count_only',
+                totalRows: infoRes.totalRows,
+                uniqueGazettesCount: 0,
+                ordinaryCount: 0,
+                extraordinaryCount: 0,
+                otherTypeCount: 0,
+                withImageCount: 0,
+                yearMin: '',
+                yearMax: '',
+                topYears: [],
+                topEntities: [],
+              };
+            }
+          } else if (infoRes.ok) {
+            result = {
+              sourceId: src.id,
+              sourceName: src.name,
+              schemaType: src.schemaType,
+              sheetName: src.sheetName,
+              configured: true,
+              enabledInPublicCatalog: src.enabledInPublicCatalog,
+              statsGranularity: 'count_only',
+              totalRows: infoRes.totalRows,
+              uniqueGazettesCount: 0,
+              ordinaryCount: 0,
+              extraordinaryCount: 0,
+              otherTypeCount: 0,
+              withImageCount: 0,
+              yearMin: '',
+              yearMax: '',
+              topYears: [],
+              topEntities: [],
+            };
+          } else if (typeof src.lastRowCount === 'number' && src.lastRowCount > 0) {
+            result = {
+              sourceId: src.id,
+              sourceName: src.name,
+              schemaType: src.schemaType,
+              sheetName: src.sheetName,
+              configured: true,
+              enabledInPublicCatalog: src.enabledInPublicCatalog,
+              statsGranularity: 'count_only',
+              totalRows: src.lastRowCount,
+              uniqueGazettesCount: 0,
+              ordinaryCount: 0,
+              extraordinaryCount: 0,
+              otherTypeCount: 0,
+              withImageCount: 0,
+              yearMin: '',
+              yearMax: '',
+              topYears: [],
+              topEntities: [],
+              error: infoRes.error,
+            };
+          } else {
+            result = {
+              sourceId: src.id,
+              sourceName: src.name,
+              schemaType: src.schemaType,
+              sheetName: src.sheetName,
+              configured: true,
+              enabledInPublicCatalog: src.enabledInPublicCatalog,
+              statsGranularity: 'error',
+              totalRows: 0,
+              uniqueGazettesCount: 0,
+              ordinaryCount: 0,
+              extraordinaryCount: 0,
+              otherTypeCount: 0,
+              withImageCount: 0,
+              yearMin: '',
+              yearMax: '',
+              topYears: [],
+              topEntities: [],
+              error: infoRes.error || 'No se pudo consultar la base externa.',
+            };
+          }
+        }
+      } else {
+        const dataset = await loadExternalSourceDataset(src, forceRefresh);
+        if (dataset.ok) {
+          result = computeAnalyticsFromRows(src, dataset.rows);
+        } else if (typeof src.lastRowCount === 'number' && src.lastRowCount > 0) {
+          result = {
+            sourceId: src.id,
+            sourceName: src.name,
+            schemaType: src.schemaType,
+            sheetName: src.sheetName,
+            configured: true,
+            enabledInPublicCatalog: src.enabledInPublicCatalog,
+            statsGranularity: 'count_only',
+            totalRows: src.lastRowCount,
+            uniqueGazettesCount: 0,
+            ordinaryCount: 0,
+            extraordinaryCount: 0,
+            otherTypeCount: 0,
+            withImageCount: 0,
+            yearMin: '',
+            yearMax: '',
+            topYears: [],
+            topEntities: [],
+            error: dataset.error,
+          };
+        } else {
+          result = {
+            sourceId: src.id,
+            sourceName: src.name,
+            schemaType: src.schemaType,
+            sheetName: src.sheetName,
+            configured: true,
+            enabledInPublicCatalog: src.enabledInPublicCatalog,
+            statsGranularity: 'error',
+            totalRows: 0,
+            uniqueGazettesCount: 0,
+            ordinaryCount: 0,
+            extraordinaryCount: 0,
+            otherTypeCount: 0,
+            withImageCount: 0,
+            yearMin: '',
+            yearMax: '',
+            topYears: [],
+            topEntities: [],
+            error: dataset.error || 'No se pudo consultar la hoja de cálculo.',
+          };
+        }
+      }
+
+      if (result.statsGranularity !== 'error') {
+        analyticsCache.set(cacheKey, { fetchedAt: Date.now(), stats: result });
+      }
+      return result;
+    })
+  );
+
+  const configuredSources = perSource.filter((s) => s.configured);
+  const publicEnabledCount = configuredSources.filter((s) => s.enabledInPublicCatalog).length;
+
+  return {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    configuredSourcesCount: configuredSources.length,
+    publicEnabledCount,
+    totalRecords: configuredSources.reduce((sum, s) => sum + s.totalRows, 0),
+    decreesTotal: configuredSources
+      .filter((s) => s.schemaType === 'decrees')
+      .reduce((sum, s) => sum + s.totalRows, 0),
+    naturalizationsTotal: configuredSources
+      .filter((s) => s.schemaType === 'naturalizations')
+      .reduce((sum, s) => sum + s.totalRows, 0),
+    uniqueGazettesTotal: configuredSources.reduce(
+      (sum, s) => sum + s.uniqueGazettesCount,
+      0
+    ),
+    ordinaryTotal: configuredSources.reduce((sum, s) => sum + s.ordinaryCount, 0),
+    extraordinaryTotal: configuredSources.reduce(
+      (sum, s) => sum + s.extraordinaryCount,
+      0
+    ),
+    withImageTotal: configuredSources.reduce((sum, s) => sum + s.withImageCount, 0),
+    sources: perSource,
   };
 }
 

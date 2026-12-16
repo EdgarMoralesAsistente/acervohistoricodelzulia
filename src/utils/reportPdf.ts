@@ -715,7 +715,7 @@ export function generateReportPdf(input: ReportPdfInput): GeneratedReportPdf {
       doc.rect(0, 3, pageWidth, 0.7, 'F');
     }
 
-    const footerY = pageHeight - 10;
+    const footerY = pageHeight - 11;
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.3);
     doc.line(marginX, footerY - 4, pageWidth - marginX, footerY - 4);
@@ -731,6 +731,15 @@ export function generateReportPdf(input: ReportPdfInput): GeneratedReportPdf {
     doc.text(`Página ${page} de ${totalPages}`, pageWidth - marginX, footerY, {
       align: 'right',
     });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      'Diseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)',
+      marginX,
+      pageHeight - 6.2
+    );
   }
 
   const arrayBuffer = doc.output('arraybuffer');

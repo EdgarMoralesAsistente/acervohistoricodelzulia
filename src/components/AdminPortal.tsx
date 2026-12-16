@@ -2685,6 +2685,21 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             </form>
           </div>
         </main>
+
+        <footer className="px-4 sm:px-8 py-3 border-t border-[#E2E8F0] bg-white text-[11px] text-[#64748B] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            © {new Date().getFullYear()} {systemConfig.institutionName}
+          </span>
+          <span>
+            Diseño y desarrollo de la plataforma:{' '}
+            <a
+              href="mailto:edgarmorales.asistente@gmail.com"
+              className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
+            >
+              Lcdo. Edgar Morales
+            </a>
+          </span>
+        </footer>
       </div>
     );
   }
@@ -3078,6 +3093,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
           {activeTab === 'dashboard' && (
             <AdminDashboardTab
+              authToken={authToken}
               reservations={reservations}
               loans={loans}
               registeredUsers={registeredUsers}
@@ -3087,9 +3103,17 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               inventory={inventory}
               newsletterSubscribers={newsletterSubscribers}
               availability={availability}
+              externalGazetteSources={systemConfig.externalGazetteSources}
+              canOpenGazettes={canViewModule('gazettes')}
+              canOpenSheetsConfig={hasModulePermission('config', 'view')}
               onNavigateTab={(tab) => {
                 if (tab === 'config-users') {
                   setConfigSubTabRequest('users');
+                  setActiveTab('config');
+                  return;
+                }
+                if (tab === 'config-sheets') {
+                  setConfigSubTabRequest('sheets');
                   setActiveTab('config');
                   return;
                 }
@@ -3345,6 +3369,21 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             />
           )}
         </main>
+
+        <footer className="px-4 sm:px-8 py-3 border-t border-[#E2E8F0] bg-white text-[11px] text-[#64748B] flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <span>
+            © {new Date().getFullYear()} {systemConfig.institutionName} · Consola de Administración
+          </span>
+          <span>
+            Diseño y desarrollo de la plataforma:{' '}
+            <a
+              href="mailto:edgarmorales.asistente@gmail.com"
+              className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
+            >
+              Lcdo. Edgar Morales
+            </a>
+          </span>
+        </footer>
       </div>
     </div>
   );

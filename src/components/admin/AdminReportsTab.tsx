@@ -1497,6 +1497,8 @@ export function AdminReportsTab({
       columns: reportPayload.headers,
       rows: includeTable ? reportPayload.rows : undefined,
       note: signerNote,
+      platformCredits:
+        'Diseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)',
     };
     triggerFileDownload(
       `informe_${reportType}_ahez_${new Date().toISOString().slice(0, 10)}.json`,
@@ -2018,9 +2020,18 @@ export function AdminReportsTab({
               </div>
             )}
 
-            <p className="pt-4 border-t border-[#E2E8F0] text-xs text-[#4A5568]">
-              {signerNote}
-            </p>
+            <div className="pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4A5568]">
+              <p>{signerNote}</p>
+              <p className="text-[11px] text-[#64748B] shrink-0">
+                Diseño y desarrollo de la plataforma:{' '}
+                <a
+                  href="mailto:edgarmorales.asistente@gmail.com"
+                  className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
+                >
+                  Lcdo. Edgar Morales
+                </a>
+              </p>
+            </div>
           </div>
         </>
       )}

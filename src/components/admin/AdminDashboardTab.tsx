@@ -1,8 +1,20 @@
-import { useMemo, useState } from 'react';
-import { ArrowUpRight, Cake, Mail, Megaphone, Tag, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  Cake,
+  FilePlus2,
+  Mail,
+  Megaphone,
+  RefreshCw,
+  ScrollText,
+  Tag,
+  X,
+} from 'lucide-react';
 import type {
   AvailabilityConfig,
   BlogArticleRecord,
+  ExternalGazettesAnalyticsResponse,
+  ExternalSheetSourceConfig,
   InventoryRecord,
   NewsletterSubscriberRecord,
   ReadingRoomLoan,
@@ -18,6 +30,7 @@ import {
 } from '../../utils/birthdays';
 
 interface AdminDashboardTabProps {
+  authToken?: string;
   reservations: ReadingRoomReservation[];
   loans: ReadingRoomLoan[];
   registeredUsers: RegisteredUser[];
@@ -27,15 +40,20 @@ interface AdminDashboardTabProps {
   inventory?: InventoryRecord[];
   newsletterSubscribers?: NewsletterSubscriberRecord[];
   availability: AvailabilityConfig | null;
+  externalGazetteSources?: ExternalSheetSourceConfig[];
+  canOpenGazettes?: boolean;
+  canOpenSheetsConfig?: boolean;
   onNavigateTab: (
     tab:
       | 'reservations'
       | 'loans'
       | 'inventory'
+      | 'gazettes'
       | 'blog'
       | 'press'
       | 'reports'
       | 'config-users'
+      | 'config-sheets'
   ) => void;
   onPrepareBirthdayEmail?: (recipientId?: string) => void;
 }
@@ -64,6 +82,7 @@ const PROFILE_ORDER: UserProfileType[] = [
 ];
 
 export function AdminDashboardTab({
+  authToken = '',
   reservations,
   loans,
   registeredUsers,
@@ -73,10 +92,136 @@ export function AdminDashboardTab({
   inventory = [],
   newsletterSubscribers = [],
   availability,
+  externalGazetteSources = [],
+  canOpenGazettes = true,
+  canOpenSheetsConfig = true,
   onNavigateTab,
   onPrepareBirthdayEmail,
 }: AdminDashboardTabProps) {
   const [selectedCloudTagKey, setSelectedCloudTagKey] = useState<string | null>(null);
+  const [gazettesAnalytics, setGazettesAnalytics] =
+    useState<ExternalGazettesAnalyticsResponse | null>(null);
+  const [loadingGazettes, setLoadingGazettes] = useState<boolean>(false);
+  const [gazettesError, setGazettesError] = useState<string>('');
+
+  const loadGazettesAnalytics = useCallback(
+    async (forceRefresh = false) => {
+      if (!authToken) return;
+      setLoadingGazettes(true);
+      setGazettesError('');
+      try {
+        const query = forceRefresh ? '?refresh=1' : '';
+        const res = await fetch(`/api/admin/external-sheets/analytics${query}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const data = (await res.json()) as ExternalGazettesAnalyticsResponse & {
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          throw new Error(
+            data.error || 'No se pudieron consultar las métricas de Gacetas Oficiales.'
+          );
+        }
+        setGazettesAnalytics(data);
+      } catch (err) {
+        setGazettesError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudieron consultar las métricas de Gacetas Oficiales.'
+        );
+      } finally {
+        setLoadingGazettes(false);
+      }
+    },
+    [authToken]
+  );
+
+  useEffect(() => {
+    void loadGazettesAnalytics(false);
+  }, [loadGazettesAnalytics]);
+
+  const gazettesSummary = useMemo(() => {
+    const sourcesList = gazettesAnalytics?.sources ?? [];
+    const decreesSource =
+      sourcesList.find((s) => s.schemaType === 'decrees') ?? null;
+    const naturalizationsSource =
+      sourcesList.find((s) => s.schemaType === 'naturalizations') ?? null;
+
+    const fallbackConfigured = externalGazetteSources.filter((s) =>
+      Boolean(s.sourceUrl?.trim())
+    );
+    const fallbackDecreesRows = externalGazetteSources
+      .filter((s) => s.schemaType === 'decrees')
+      .reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
+    const fallbackNatRows = externalGazetteSources
+      .filter((s) => s.schemaType === 'naturalizations')
+      .reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
+
+    const configuredSourcesCount =
+      gazettesAnalytics?.configuredSourcesCount ?? fallbackConfigured.length;
+    const publicEnabledCount =
+      gazettesAnalytics?.publicEnabledCount ??
+      fallbackConfigured.filter((s) => s.enabledInPublicCatalog).length;
+    const totalRecords =
+      gazettesAnalytics?.totalRecords ??
+      externalGazetteSources.reduce((sum, s) => sum + (s.lastRowCount || 0), 0);
+    const decreesTotal =
+      gazettesAnalytics?.decreesTotal ?? fallbackDecreesRows;
+    const naturalizationsTotal =
+      gazettesAnalytics?.naturalizationsTotal ?? fallbackNatRows;
+    const ordinaryTotal = gazettesAnalytics?.ordinaryTotal ?? 0;
+    const extraordinaryTotal = gazettesAnalytics?.extraordinaryTotal ?? 0;
+    const uniqueGazettesTotal = gazettesAnalytics?.uniqueGazettesTotal ?? 0;
+    const withImageTotal = gazettesAnalytics?.withImageTotal ?? 0;
+
+    const fullCoverageRows = sourcesList
+      .filter((s) => s.statsGranularity === 'full')
+      .reduce((sum, s) => sum + s.totalRows, 0);
+    const withImagePct =
+      fullCoverageRows > 0
+        ? Math.round((withImageTotal / fullCoverageRows) * 100)
+        : 0;
+
+    const minYears = sourcesList
+      .map((s) => s.yearMin)
+      .filter(Boolean)
+      .sort();
+    const maxYears = sourcesList
+      .map((s) => s.yearMax)
+      .filter(Boolean)
+      .sort();
+    const yearRange =
+      minYears.length > 0 && maxYears.length > 0
+        ? minYears[0] === maxYears[maxYears.length - 1]
+          ? minYears[0]
+          : `${minYears[0]}–${maxYears[maxYears.length - 1]}`
+        : '';
+
+    const hasCountOnlyLargeSources = sourcesList.some(
+      (s) => s.configured && s.statsGranularity === 'count_only'
+    );
+    const hasAnyFullStats = sourcesList.some((s) => s.statsGranularity === 'full');
+
+    return {
+      sourcesList,
+      decreesSource,
+      naturalizationsSource,
+      configuredSourcesCount,
+      publicEnabledCount,
+      totalRecords,
+      decreesTotal,
+      naturalizationsTotal,
+      ordinaryTotal,
+      extraordinaryTotal,
+      uniqueGazettesTotal,
+      withImageTotal,
+      withImagePct,
+      fullCoverageRows,
+      yearRange,
+      hasCountOnlyLargeSources,
+      hasAnyFullStats,
+    };
+  }, [gazettesAnalytics, externalGazetteSources]);
   const birthdayContacts = useMemo(
     () => collectBirthdayContacts(registeredUsers, staffAccounts),
     [registeredUsers, staffAccounts]
@@ -588,6 +733,354 @@ export function AdminDashboardTab({
           </div>
         </div>
       )}
+
+      {/* Gacetas Oficiales (Decretos y Nacionalización) Metrics */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <ScrollText className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+              <h2 className="font-serif text-lg font-semibold text-[#1A1A1A]">
+                Gacetas Oficiales · Decretos y Nacionalización
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#4A5568]">
+              Métricas consolidadas en tiempo real de las hojas externas conectadas y consultables en el Catálogo Digital.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadGazettesAnalytics(true)}
+              disabled={loadingGazettes}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] disabled:opacity-50 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingGazettes ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{loadingGazettes ? 'Consultando...' : 'Actualizar métricas'}</span>
+            </button>
+            {canOpenGazettes && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('gazettes')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <FilePlus2 className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                <span>Cargar registros</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {gazettesError && (
+          <div
+            role="alert"
+            className="px-3.5 py-2.5 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-md"
+          >
+            {gazettesError}
+          </div>
+        )}
+
+        {gazettesSummary.configuredSourcesCount === 0 && !loadingGazettes ? (
+          <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-[#4A5568]">
+              Aún no hay bases externas de Gacetas Oficiales conectadas. Vincule las hojas de Decretos y Nacionalización para visualizar sus métricas.
+            </p>
+            {canOpenSheetsConfig && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('config-sheets')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Configurar Google Sheets</span>
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Total en Gacetas Oficiales</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F2C59] tabular-nums">
+                  {gazettesSummary.totalRecords.toLocaleString('es-VE')}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {gazettesSummary.configuredSourcesCount} base(s) conectadas ·{' '}
+                  {gazettesSummary.publicEnabledCount} en Catálogo Público
+                </p>
+              </div>
+
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Gacetas · Decretos</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#1A1A1A] tabular-nums">
+                  {gazettesSummary.decreesTotal.toLocaleString('es-VE')}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {gazettesSummary.decreesSource?.statsGranularity === 'full'
+                    ? `${gazettesSummary.decreesSource.uniqueGazettesCount.toLocaleString(
+                        'es-VE'
+                      )} gacetas · ${gazettesSummary.decreesSource.ordinaryCount.toLocaleString(
+                        'es-VE'
+                      )} ord. / ${gazettesSummary.decreesSource.extraordinaryCount.toLocaleString(
+                        'es-VE'
+                      )} ext.`
+                    : gazettesSummary.decreesSource?.sheetName
+                      ? `Pestaña: ${gazettesSummary.decreesSource.sheetName}`
+                      : 'Base de decretos'}
+                </p>
+              </div>
+
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Gacetas · Nacionalización</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#B48A3E] tabular-nums">
+                  {gazettesSummary.naturalizationsTotal.toLocaleString('es-VE')}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {gazettesSummary.naturalizationsSource?.statsGranularity === 'full'
+                    ? `${gazettesSummary.naturalizationsSource.uniqueGazettesCount.toLocaleString(
+                        'es-VE'
+                      )} gacetas · ${gazettesSummary.naturalizationsSource.ordinaryCount.toLocaleString(
+                        'es-VE'
+                      )} ord. / ${gazettesSummary.naturalizationsSource.extraordinaryCount.toLocaleString(
+                        'es-VE'
+                      )} ext.`
+                    : gazettesSummary.naturalizationsSource?.sheetName
+                      ? `Pestaña: ${gazettesSummary.naturalizationsSource.sheetName}`
+                      : 'Base de personas naturalizadas'}
+                </p>
+              </div>
+
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-4">
+                <p className="text-xs text-[#4A5568]">Cobertura Digital y Período</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-[#0F2C59] tabular-nums">
+                  {gazettesSummary.fullCoverageRows > 0
+                    ? `${gazettesSummary.withImagePct}%`
+                    : gazettesSummary.uniqueGazettesTotal > 0
+                      ? gazettesSummary.uniqueGazettesTotal.toLocaleString('es-VE')
+                      : '—'}
+                </p>
+                <p className="mt-1 text-[11px] text-[#4A5568] tabular-nums">
+                  {gazettesSummary.fullCoverageRows > 0
+                    ? `${gazettesSummary.withImageTotal.toLocaleString(
+                        'es-VE'
+                      )} con imagen${
+                        gazettesSummary.yearRange
+                          ? ` · Años ${gazettesSummary.yearRange}`
+                          : ''
+                      }`
+                    : 'Actualice el script para detalle digital'}
+                </p>
+              </div>
+            </div>
+
+            {gazettesSummary.hasAnyFullStats && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-3 border-t border-[#E2E8F0]">
+                {/* Left Column: Type Breakdown & Top Years */}
+                <div className="space-y-4">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                      Distribución Ordinaria vs. Extraordinaria
+                    </p>
+                    <div className="mt-2.5 space-y-2.5">
+                      {gazettesSummary.sourcesList
+                        .filter((s) => s.statsGranularity === 'full' && s.totalRows > 0)
+                        .map((src) => {
+                          const ordPct =
+                            src.totalRows > 0
+                              ? Math.round((src.ordinaryCount / src.totalRows) * 100)
+                              : 0;
+                          const extPct =
+                            src.totalRows > 0
+                              ? Math.round((src.extraordinaryCount / src.totalRows) * 100)
+                              : 0;
+                          const imgPct =
+                            src.totalRows > 0
+                              ? Math.round((src.withImageCount / src.totalRows) * 100)
+                              : 0;
+                          return (
+                            <div
+                              key={src.sourceId}
+                              className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3.5 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="font-semibold text-[#0F2C59]">
+                                  {src.sourceName}
+                                </span>
+                                <span className="font-mono tabular-nums text-[#4A5568]">
+                                  {src.uniqueGazettesCount.toLocaleString('es-VE')} gacetas ·{' '}
+                                  {imgPct}% con imagen
+                                  {src.yearMin && src.yearMax
+                                    ? ` · ${
+                                        src.yearMin === src.yearMax
+                                          ? src.yearMin
+                                          : `${src.yearMin}–${src.yearMax}`
+                                      }`
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="h-2.5 w-full bg-[#E2E8F0] rounded overflow-hidden flex">
+                                {ordPct > 0 && (
+                                  <div
+                                    className="h-full bg-[#0F2C59]"
+                                    style={{ width: `${ordPct}%` }}
+                                    title={`Ordinarias: ${src.ordinaryCount.toLocaleString('es-VE')}`}
+                                  />
+                                )}
+                                {extPct > 0 && (
+                                  <div
+                                    className="h-full bg-[#B48A3E]"
+                                    style={{ width: `${extPct}%` }}
+                                    title={`Extraordinarias: ${src.extraordinaryCount.toLocaleString('es-VE')}`}
+                                  />
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#4A5568]">
+                                <span>
+                                  Ordinarias: {src.ordinaryCount.toLocaleString('es-VE')} ({ordPct}%)
+                                </span>
+                                <span>
+                                  Extraordinarias:{' '}
+                                  {src.extraordinaryCount.toLocaleString('es-VE')} ({extPct}%)
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {/* Top Years across detailed sources */}
+                  {gazettesSummary.sourcesList.some(
+                    (s) => s.statsGranularity === 'full' && s.topYears.length > 0
+                  ) && (
+                    <div className="pt-2 border-t border-[#E2E8F0]">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568] mb-2.5">
+                        Años con Mayor Volumen Documental
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {gazettesSummary.sourcesList
+                          .filter(
+                            (s) => s.statsGranularity === 'full' && s.topYears.length > 0
+                          )
+                          .map((src) => (
+                            <div
+                              key={`${src.sourceId}-years`}
+                              className="bg-[#F9F9F7] border border-[#E2E8F0] rounded-md p-3 space-y-1.5"
+                            >
+                              <p className="text-[11px] font-semibold text-[#0F2C59] truncate">
+                                {src.sourceName}
+                              </p>
+                              <ul className="divide-y divide-[#E2E8F0] text-xs">
+                                {src.topYears.slice(0, 4).map((yr) => (
+                                  <li
+                                    key={yr.label}
+                                    className="py-1 flex items-center justify-between gap-2"
+                                  >
+                                    <span className="text-[#1A1A1A] font-medium">
+                                      {yr.label}
+                                    </span>
+                                    <span className="font-mono tabular-nums text-[#0F2C59]">
+                                      {yr.count.toLocaleString('es-VE')}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column: Top Entes (Decretos) & Transcriptors (Nacionalización) */}
+                <div className="space-y-4">
+                  {gazettesSummary.decreesSource?.statsGranularity === 'full' &&
+                    gazettesSummary.decreesSource.topEntities.length > 0 && (
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                          Principales Entes Emisores (Decretos)
+                        </p>
+                        <div className="mt-2.5 space-y-2">
+                          {gazettesSummary.decreesSource.topEntities.map((ent) => {
+                            const maxCount =
+                              gazettesSummary.decreesSource?.topEntities[0]?.count || 1;
+                            const barPct = Math.round((ent.count / maxCount) * 100);
+                            return (
+                              <div key={ent.label} className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-medium text-[#1A1A1A] truncate">
+                                    {ent.label}
+                                  </span>
+                                  <span className="font-mono tabular-nums text-[#0F2C59] shrink-0">
+                                    {ent.count.toLocaleString('es-VE')}
+                                  </span>
+                                </div>
+                                <div className="h-2 w-full bg-[#F1F0EC] rounded overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#0F2C59] rounded"
+                                    style={{ width: `${Math.max(5, barPct)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                  {gazettesSummary.naturalizationsSource?.statsGranularity === 'full' &&
+                    gazettesSummary.naturalizationsSource.topEntities.length > 0 && (
+                      <div className="pt-2 border-t border-[#E2E8F0]">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#4A5568]">
+                          Transcripción · Gacetas de Nacionalización
+                        </p>
+                        <ul className="mt-2 divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md bg-[#F9F9F7] text-xs">
+                          {gazettesSummary.naturalizationsSource.topEntities.map((tr) => (
+                            <li
+                              key={tr.label}
+                              className="px-3.5 py-2 flex items-center justify-between gap-2"
+                            >
+                              <span className="font-medium text-[#1A1A1A] truncate">
+                                {tr.label}
+                              </span>
+                              <span className="font-mono tabular-nums text-[#B48A3E] font-semibold shrink-0">
+                                {tr.count.toLocaleString('es-VE')} reg.
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                </div>
+              </div>
+            )}
+
+            {gazettesSummary.hasCountOnlyLargeSources && (
+              <p className="text-[11px] text-[#4A5568] pt-2 border-t border-[#E2E8F0]">
+                Nota: Para consultar también el desglose por tipo, años e imágenes en bases masivas (+12.000 filas conectadas por Apps Script), copie el conector actualizado en{' '}
+                {canOpenSheetsConfig ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('config-sheets')}
+                    className="text-[#0F2C59] hover:text-[#B48A3E] underline cursor-pointer font-medium"
+                  >
+                    Configuración General → Google Sheets
+                  </button>
+                ) : (
+                  <span className="font-medium text-[#1A1A1A]">
+                    Configuración General → Google Sheets
+                  </span>
+                )}{' '}
+                y publique una «Nueva versión».
+              </p>
+            )}
+          </>
+        )}
+      </div>
 
       {/* Row 2: Fund Demand & Researcher Profiles + Status Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

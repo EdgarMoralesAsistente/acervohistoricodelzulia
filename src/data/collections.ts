@@ -1,19 +1,3 @@
-import blogActasImg from '../assets/images/blog_actas_diputacion_1796151145677.jpg';
-import blogCartografiaImg from '../assets/images/blog_cartografia_lago_1796151147410.jpg';
-import blogConservacionImg from '../assets/images/blog_conservacion_papel_1796151146266.jpg';
-import blogPrensaImg from '../assets/images/blog_prensa_fonografo_1796151146981.jpg';
-import collectionBibliotecaImg from '../assets/images/collection_biblioteca_zuliana_1796148183624.jpg';
-import collectionManuscriptsImg from '../assets/images/collection_manuscripts_1796148182189.jpg';
-import collectionPreservacionImg from '../assets/images/collection_preservacion_digital_1796148183448.jpg';
-import featuredGacetaImg from '../assets/images/featured_gaceta_zulia_1796148181577.jpg';
-import heroArchiveImg from '../assets/images/hero_zulia_archive_1796148182074.jpg';
-import instAcervoImg from '../assets/images/inst_acervo_historico_1796330263798.jpg';
-import instCapitulacionImg from '../assets/images/inst_casa_capitulacion_1796330264539.jpg';
-import instUrdanetaImg from '../assets/images/inst_museo_urdaneta_1796330264348.jpg';
-import logoAgnImg from '../assets/images/logo_archivo_agn_1796929931695.jpg';
-import logoAhezImg from '../assets/images/logo_archivo_ahez_1796929931253.jpg';
-import logoLuzImg from '../assets/images/logo_archivo_luz_1796929932471.jpg';
-import logoUrdanetaImg from '../assets/images/logo_archivo_urdaneta_1796929932106.jpg';
 import type {
   ArchivalDocument,
   ArchiveNetworkMember,
@@ -22,24 +6,10 @@ import type {
   CollectionFund,
   ConsultationStep,
   FeaturedPiece,
+  InstitutionInfo,
   InstitutionalBranch,
   InstitutionalMetric,
-  InstitutionInfo,
 } from '../types/archive';
-
-export const DEFAULT_INSTITUTIONS: string[] = [
-  'Acervo Histórico',
-  'Casa de la Capitulación',
-  'Museo Histórico Rafael Urdaneta',
-];
-
-export const HERO_MEDIA = {
-  imageUrl: heroArchiveImg,
-  imageAlt:
-    'Sala de lectura e investigación del Acervo Histórico del Estado Zulia con volúmenes encuadernados y mesa de consulta documental',
-  caption:
-    'Sala de Investigadores del Acervo Histórico del Estado Zulia · Maracaibo.',
-};
 
 export const INSTITUTION_INFO: InstitutionInfo = {
   name: 'Acervo Histórico del Estado Zulia',
@@ -52,6 +22,20 @@ export const INSTITUTION_INFO: InstitutionInfo = {
   readingRoomCapacity: 'Atención presencial previa solicitud de turno y consulta de inventario',
 };
 
+export const HERO_MEDIA = {
+  imageUrl: '/src/assets/images/hero_zulia_archive_1796148182074.jpg',
+  imageAlt:
+    'Sala de lectura e investigación del Acervo Histórico del Estado Zulia con estanterías documentales y mobiliario de conservación',
+  caption:
+    'Sala Principal de Investigadores y bóveda climatizada de resguardo documental en Maracaibo.',
+};
+
+export const DEFAULT_INSTITUTIONS: string[] = [
+  'Acervo Histórico',
+  'Casa de la Capitulación',
+  'Museo Histórico Rafael Urdaneta',
+];
+
 export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
   {
     id: 'red-ahez',
@@ -61,7 +45,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Ente Rector Archivístico Regional',
     description:
       'Custodia los fondos documentales provinciales y republicanos del Zulia, las Gacetas Oficiales desde el siglo XIX, prensa histórica y la Biblioteca de Temas Zulianos.',
-    logoUrl: logoAhezImg,
+    logoUrl: '/src/assets/images/logo_archivo_ahez_1796929931253.jpg',
   },
   {
     id: 'red-agn',
@@ -71,7 +55,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Sistema Nacional de Archivos',
     description:
       'Organismo rector de la preservación documental nacional y enlace cooperativo de repositorios históricos regionales para normalización e intercambio archivístico.',
-    logoUrl: logoAgnImg,
+    logoUrl: '/src/assets/images/logo_archivo_agn_1796929931695.jpg',
   },
   {
     id: 'red-ccmh',
@@ -91,7 +75,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Colección Bolivariana y Militar',
     description:
       'Repositorio documental y museístico consagrado al epistolario, diarios de campaña y memoria histórica del General en Jefe Rafael Urdaneta.',
-    logoUrl: logoUrdanetaImg,
+    logoUrl: '/src/assets/images/logo_archivo_urdaneta_1796929932106.jpg',
   },
   {
     id: 'red-ahluz',
@@ -101,7 +85,7 @@ export const DEFAULT_ARCHIVE_NETWORK: ArchiveNetworkMember[] = [
     custodialScope: 'Memoria Académica y Universitaria',
     description:
       'Preserva actas rectorales, expedientes académicos, tesis fundacionales y publicaciones científicas que documentan la historia educativa zuliana.',
-    logoUrl: logoLuzImg,
+    logoUrl: '/src/assets/images/logo_archivo_luz_1796929932471.jpg',
   },
 ];
 
@@ -109,216 +93,215 @@ export const INSTITUTIONAL_BRANCHES: InstitutionalBranch[] = [
   {
     id: 'acervo-historico',
     indexLabel: '01',
-    roleLabel: 'Sede Central y Ente Rector',
+    roleLabel: 'Sede Rectora · Casco Histórico',
     name: 'Acervo Histórico',
     description:
-      'Resguarda los fondos administrativos, actas de la Diputación Provincial, la colección seriada de Gacetas Oficiales y la prensa histórica regional bajo control microclimático.',
-    servicesHeading: 'Fondos y servicios en sede',
+      'Archivo general y centro de preservación del Estado Zulia. Resguarda series ejecutivas, Gacetas Oficiales, hemeroteca histórica decimonónica y laboratorio de restauración.',
+    servicesHeading: 'Fondos y servicios',
     services: [
-      'Archivo Histórico y Actas Capitulares (siglos XVIII–XX)',
-      'Hemeroteca Oficial y Prensa Histórica de Maracaibo',
-      'Laboratorio Técnico de Preservación y Digitalización',
+      'Archivo Histórico Provincial y Republicano',
+      'Hemeroteca y Gacetas Oficiales',
+      'Sala de Lectura y Paleografía',
     ],
-    imageUrl: instAcervoImg,
-    imageAlt: 'Fachada patrimonial y sala de lectura del Acervo Histórico del Estado Zulia',
-    actionLabel: 'Consultar catálogo AHEZ',
+    imageUrl: '/src/assets/images/inst_acervo_historico_1796330263798.jpg',
+    imageAlt: 'Fachada institucional del Acervo Histórico del Estado Zulia en Maracaibo',
+    actionLabel: 'Consultar fondos de esta sede',
     targetSectionId: 'catalogo',
   },
   {
     id: 'casa-capitulacion',
     indexLabel: '02',
-    roleLabel: 'Patrimonio Capitular e Independencia',
+    roleLabel: 'Patrimonio Histórico · Plaza Bolívar',
     name: 'Casa de la Capitulación',
     description:
-      'Monumento histórico donde se suscribió la Capitulación de Maracaibo (1823). Conserva bibliografía historiográfica zuliana, cartas hidrográficas y copiadores republicanos.',
-    servicesHeading: 'Custodia y atención en sala',
+      'Monumento Histórico Nacional donde se suscribió la Capitulación de Maracaibo en 1823. Alberga la Biblioteca de Temas Zulianos y mapoteca lacustre.',
+    servicesHeading: 'Fondos y servicios',
     services: [
-      'Colección historiográfica y tratados de emancipación',
-      'Cartografía lacustre y planos portuarios del siglo XIX–XX',
-      'Consulta programada y visitas académicas guiadas',
+      'Biblioteca de Temas Zulianos',
+      'Mapoteca e Hidrografía del Lago',
+      'Sala de Conferencias y Coloquios',
     ],
-    imageUrl: instCapitulacionImg,
-    imageAlt: 'Patio colonial y galería de la Casa de la Capitulación en Maracaibo',
-    actionLabel: 'Explorar sede Capitulación',
+    imageUrl: '/src/assets/images/inst_casa_capitulacion_1796330264539.jpg',
+    imageAlt: 'Casa de la Capitulación en el centro histórico de Maracaibo',
+    actionLabel: 'Consultar fondos de esta sede',
     targetSectionId: 'catalogo',
   },
   {
     id: 'museo-urdaneta',
     indexLabel: '03',
-    roleLabel: 'Archivo Bolivariano y Regional',
+    roleLabel: 'Archivo y Museo · Cerro El Zamuro',
     name: 'Museo Histórico Rafael Urdaneta',
     description:
-      'Espacio consagrado a la memoria del prócer zuliano Rafael Urdaneta y la historia institucional de la región; custodia ediciones conmemorativas, expedientes cívicos y obras de referencia.',
-    servicesHeading: 'Colecciones destacadas',
+      'Institución dedicada a la memoria bolivariana y del General en Jefe Rafael Urdaneta, con colecciones epistolares, expedientes de beneficencia y exhibiciones permanentes.',
+    servicesHeading: 'Fondos y servicios',
     services: [
-      'Biblioteca de Temas Zulianos y ediciones universitarias',
-      'Expedientes civiles, beneficencia y memorias oficiales',
-      'Salas expositivas y consulta documental acreditada',
+      'Colección Epistolar y Militar',
+      'Expedientes de Beneficencia y Educación',
+      'Visitas Guiadas e Investigación Académica',
     ],
-    imageUrl: instUrdanetaImg,
+    imageUrl: '/src/assets/images/inst_museo_urdaneta_1796330264348.jpg',
     imageAlt: 'Sala museográfica del Museo Histórico Rafael Urdaneta en Maracaibo',
-    actionLabel: 'Explorar sede Urdaneta',
+    actionLabel: 'Consultar fondos de esta sede',
     targetSectionId: 'catalogo',
   },
 ];
 
 export const INSTITUTIONAL_METRICS: InstitutionalMetric[] = [
   {
-    id: 'metric-folios',
-    value: '180.000+',
-    label: 'Folios y piezas documentales',
-    detail: 'Series manuscritas, actas capitulares, expedientes administrativos y legajos históricos.',
+    id: 'metric-chronology',
+    value: '1831–2026',
+    label: 'Cobertura cronológica',
+    detail: 'Actas provinciales, decretos republicanos y series administrativas continuas del Zulia.',
   },
   {
-    id: 'metric-periodicos',
-    value: '1856–1985',
-    label: 'Arco hemerográfico regional',
-    detail: 'Gacetas Oficiales, El Posta del Comercio, El Fonógrafo y prensa histórica del Zulia.',
+    id: 'metric-gazettes',
+    value: '62.000+',
+    label: 'Registros en Gacetas Oficiales',
+    detail: 'Decretos nacionales y registros de naturalización indexados para búsqueda inmediata.',
   },
   {
-    id: 'metric-biblioteca',
-    value: '14.200+',
-    label: 'Volúmenes en biblioteca zuliana',
-    detail: 'Obras historiográficas, ensayos cívicos, anales universitarios y bibliografía de referencia.',
+    id: 'metric-preservation',
+    value: 'ISO 18916',
+    label: 'Estándar de preservación',
+    detail: 'Resguardo en bóveda climatizada, papel neutro libre de ácido y digitalización cenital.',
   },
   {
-    id: 'metric-digital',
-    value: '92.000',
-    label: 'Capturas digitales máster',
-    detail: 'Imágenes cenitales calibradas bajo normativa ISO 18916 para preservación preventiva.',
+    id: 'metric-access',
+    value: '3 Sedes',
+    label: 'Red de atención presencial',
+    detail: 'Acceso gratuito en Maracaibo previa reserva de turno en línea en Sala de Lectura.',
   },
 ];
 
 export const COLLECTION_FUNDS: CollectionFund[] = [
   {
     id: 'archivo-historico',
-    title: 'Archivo Histórico',
-    fundLabel: 'Sub-Fondo Documental Primario',
-    chronology: '1790 – 1950',
-    volumeEstimate: '48.500 folios catalogados',
+    title: 'Archivo Histórico del Zulia',
+    fundLabel: 'Fondo 01 · Documentación Primaria',
+    chronology: '1831–1960',
+    volumeEstimate: '4.800+ legajos',
     description:
-      'Reúne actas de la Diputación Provincial, copiadores de correspondencia oficial del Ejecutivo Regional, ordenanzas cantonales y expedientes de juntas de beneficencia.',
+      'Documentación manuscrita e institucional generada por la Diputación Provincial, Secretaría General de Gobierno, jefaturas civiles y juntas de beneficencia.',
     highlights: [
-      'Libros capitulares y deliberaciones provinciales del siglo XIX',
-      'Correspondencia administrativa con cantones de Perijá, Colón y Bolívar',
-      'Documentación hospitalaria, instrucción pública y hacienda regional',
+      'Actas de la Diputación Provincial de Maracaibo',
+      'Copiadores de correspondencia oficial del Ejecutivo',
+      'Expedientes de salud pública y obras cantonales',
     ],
     defaultCategory: 'Manuscritos',
-    imageUrl: collectionManuscriptsImg,
-    imageAlt: 'Manuscritos originales en tinta ferrogálica sobre papel verjurado del Archivo Histórico',
+    imageUrl: '/src/assets/images/collection_manuscripts_1796148182189.jpg',
+    imageAlt: 'Manuscritos originales encuadernados del Archivo Histórico del Zulia',
   },
   {
     id: 'biblioteca-zuliana',
     title: 'Biblioteca de Temas Zulianos',
-    fundLabel: 'Fondo Bibliográfico Especializado',
-    chronology: '1841 – Actualidad',
-    volumeEstimate: '14.200 volúmenes impresos',
+    fundLabel: 'Fondo 02 · Bibliografía Regional',
+    chronology: '1850–Presente',
+    volumeEstimate: '11.200+ volúmenes',
     description:
-      'Colección consagrada a la producción intelectual, historiográfica y literaria sobre la cuenca del Lago de Maracaibo, incluyendo ediciones príncipe y obras de consulta.',
+      'Colección bibliográfica especializada en historiografía, geografía, literatura, derecho e historia universitaria de la cuenca del Lago de Maracaibo.',
     highlights: [
-      'Clásicos de la historiografía venezolana y zuliana (Baralt, Besson)',
-      'Anales de la instalación de la Universidad del Zulia y crónicas urbanas',
-      'Colecciones editoriales conmemorativas de imprentas marabinas',
+      'Obras clásicas de Rafael María Baralt y Juan Besson',
+      'Anales fundacionales de la Universidad del Zulia',
+      'Monografías municipales, crónicas y folletería zuliana',
     ],
     defaultCategory: 'Libros Zulianos',
-    imageUrl: collectionBibliotecaImg,
-    imageAlt: 'Estantería patrimonial de la Biblioteca de Temas Zulianos con tomos empastados',
+    imageUrl: '/src/assets/images/collection_biblioteca_zuliana_1796148183624.jpg',
+    imageAlt: 'Estantería patrimonial de la Biblioteca de Temas Zulianos',
   },
   {
     id: 'hemeroteca-gacetas',
     title: 'Hemeroteca y Gacetas Oficiales',
-    fundLabel: 'Serie Legislativa y Prensa Diaria',
-    chronology: '1856 – 1980',
-    volumeEstimate: '6.800 ejemplares seriados',
+    fundLabel: 'Fondo 03 · Prensa y Legislación',
+    chronology: '1856–1980',
+    volumeEstimate: '62.600+ asientos',
     description:
-      'Compila la colección de Gacetas Oficiales del Estado Zulia junto con títulos fundacionales de la prensa comercial, portuaria y literaria de Maracaibo.',
+      'Colecciones seriadas de la Gaceta Oficial del Estado Zulia, Gacetas Oficiales de Decretos y Nacionalización, y prensa histórica marabina.',
     highlights: [
-      'Gacetas Oficiales ordinarias y extraordinarias desde el siglo XIX',
-      'Colecciones de El Posta del Comercio, El Fonógrafo y Diario Panorama',
-      'Registros portuarios de cabotaje, decretos y legislación regional',
+      'Buscador nominal de Gacetas Oficiales de Nacionalización',
+      'Índice por sumario y ente emisor en Gacetas de Decretos',
+      'Diarios históricos El Fonógrafo, El Posta del Comercio y Panorama',
     ],
     defaultCategory: 'Gacetas Oficiales',
-    imageUrl: blogPrensaImg,
-    imageAlt: 'Tipos móviles tipográficos y prensa histórica en la Hemeroteca del Estado Zulia',
+    imageUrl: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
+    imageAlt: 'Ejemplar original de Gaceta Oficial del Estado Zulia abierto sobre soporte museográfico',
   },
   {
     id: 'preservacion-digitalizacion',
     title: 'Preservación y Digitalización',
-    fundLabel: 'Laboratorio Técnico y Resguardo Digital',
-    chronology: 'Normativa ISO 18916',
-    volumeEstimate: '92.000 imágenes máster',
+    fundLabel: 'Fondo 04 · Cartografía y Facsímiles',
+    chronology: '1884–2026',
+    volumeEstimate: '2.400+ láminas',
     description:
-      'Unidad técnica encargada de la estabilización fisicoquímica del papel, desacidificación preventiva, control microclimático y captura cenital de alta resolución para consulta pública.',
+      'Unidad técnica dedicada a la estabilización físico-química, captura cenital a 600 DPI y resguardo de planos portuarios, mapas lacustres y facsímiles.',
     highlights: [
-      'Digitalización cenital sin estrés mecánico en cunas en V',
-      'Conservación preventiva de planos hidrográficos y prensa de gran formato',
-      'Guardas neutras libres de ácido certificadas bajo norma internacional',
+      'Cartografía hidrográfica de la cuenca del Lago de Maracaibo',
+      'Protocolos de desacidificación y papel japonés',
+      'Copias digitales certificadas para protección de originales',
     ],
     defaultCategory: 'Prensa Histórica',
-    imageUrl: collectionPreservacionImg,
-    imageAlt: 'Laboratorio de preservación y digitalización documental del AHEZ',
+    imageUrl: '/src/assets/images/collection_preservacion_digital_1796148183448.jpg',
+    imageAlt: 'Estación de captura cenital y conservación preventiva del Acervo Histórico',
   },
 ];
 
 export const FEATURED_PIECE: FeaturedPiece = {
-  id: 'featured-goz-1898-0514',
-  kicker: 'Pieza Documental Destacada del Mes',
+  id: 'featured-goz-1898',
+  kicker: 'Pieza Destacada del Trimestre',
   title: 'Gaceta Oficial del Estado Zulia — Año XXVI, N.º 514',
   subtitle:
-    'Resoluciones ejecutivas sobre obras del muelle de Maracaibo, alumbrado público urbano y fomento de escuelas primarias de distrito.',
+    'Resoluciones ejecutivas sobre obras portuarias del muelle de Maracaibo, alumbrado público urbano y partidas de instrucción pública cantonal.',
   date: '14 de mayo de 1898',
   fundName: 'Hemeroteca y Gacetas Oficiales',
   referenceCode: 'AHEZ-GOZ-1898-0514',
-  conservationState: 'Digitalizado',
+  conservationState: 'Estabilizado y digitalizado (600 DPI)',
   accessibility: 'Consulta libre',
   accessibilityDescription:
-    'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
+    'Acceso directo en Sala de Lectura y consulta presencial mediante facsímil calibrado.',
   location: 'Hemeroteca Central · Estante 04 · Caja Neutro 12',
-  support: 'Papel impreso tipográfico de época, 16 páginas foliadas',
-  dimensions: '31,5 × 22,0 cm (formato cuarto mayor)',
-  provenance: 'Imprenta del Estado Zulia · Colección Hemerográfica Oficial (ingreso 1974)',
+  support: 'Papel impreso industrial de finales del siglo XIX en guarda libre de ácido',
+  dimensions: '31 × 22 cm · 16 páginas foliadas',
+  provenance: 'Secretaría General de Gobierno del Estado Zulia · Imprenta del Estado',
   description:
-    'Ejemplar íntegro correspondiente a la última década del siglo XIX que ilustra la administración portuaria y urbanística de Maracaibo en torno a la calle Comercio y la Plaza Baralt.',
+    'Edición ordinaria que concentra en un mismo ejemplar decretos administrativos clave para comprender la modernización portuaria y urbana de Maracaibo en el tránsito hacia el siglo XX.',
   curatorialNotes:
-    'Pieza sometida a limpieza mecánica superficial en seco y consolidación menor de lomo en el Laboratorio de Conservación. Disponible para consulta en facsímil digital y examen presencial bajo protocolo de sala.',
-  imageUrl: featuredGacetaImg,
+    'Estabilizada en el Laboratorio de Preservación del AHEZ bajo estándares ISO 18916 y capturada sin estrés mecánico en cuna en V.',
+  imageUrl: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
   imageAlt:
-    'Ejemplar original de la Gaceta Oficial del Estado Zulia, Año XXVI, N° 514 sobre mesa museográfica',
+    'Ejemplar original de la Gaceta Oficial del Estado Zulia N.º 514 de 1898 abierto sobre mesa museográfica',
   caption:
-    'Gaceta Oficial del Estado Zulia (14 de mayo de 1898), Año XXVI, N.º 514. Fondo Hemeroteca Oficial.',
+    'Gaceta Oficial del Estado Zulia, Año XXVI, N.º 514 (14 de mayo de 1898). Custodia del Acervo Histórico del Estado Zulia.',
 };
 
 export const CONSULTATION_STEPS: ConsultationStep[] = [
   {
     number: '01',
-    title: 'Identificación referencial en el catálogo',
+    title: 'Localice las referencias en el catálogo',
     description:
-      'Localice las piezas documentales, libros zulianos o volúmenes hemerográficos de interés mediante el buscador multi-institución y verifique su sede custodia y signatura topográfica.',
+      'Busque por título, autor, palabra clave o signatura topográfica en el catálogo institucional y en las bases externas de Gacetas Oficiales.',
   },
   {
     number: '02',
-    title: 'Solicitud de turno y carpeta de consulta',
+    title: 'Agregue hasta cinco piezas a su cesta',
     description:
-      'Seleccione hasta cinco registros pertenecientes a una misma institución custodia y reserve fecha y horario en Sala de Lectura para su preparación anticipada en bóveda.',
+      'Seleccione los legajos, tomos o ejemplares hemerográficos que desea examinar y solicite su turno en línea eligiendo sede, fecha y horario.',
   },
   {
     number: '03',
-    title: 'Acreditación y normativa de conservación',
+    title: 'Asista con acreditación y normas de sala',
     description:
-      'Presente su documento de identidad vigente al ingresar. La consulta de piezas anteriores a 1900 requiere uso de guantes de nitrilo, lápiz de grafito y atriles neutros sin flash.',
+      'Presente su cédula de identidad en la sede seleccionada. El uso de lápiz de grafito, guantes de nitrilo y atril neutro es obligatorio para manuscritos anteriores a 1900.',
   },
 ];
 
 export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
   {
-    id: 'doc-dpm-1835',
+    id: 'inv-seed-01',
     title: 'Libro de Actas de la Diputación Provincial de Maracaibo (1831–1845)',
     category: 'Manuscritos',
-    recordClass: 'Documento',
     fundId: 'archivo-historico',
     fundName: 'Archivo Histórico',
+    recordClass: 'Documento',
     subFondo: 'Archivo Histórico',
-    collection: '',
     institution: 'Acervo Histórico',
     date: '1831–1845',
     year: 1835,
@@ -330,22 +313,22 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     accessibilityDescription:
       'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
     location: 'Bóveda Climatizada A · Estante 01 · Anaquel 02',
-    support: 'Papel verjurado europeo, tinta ferrogálica, 214 folios útiles',
-    extent: '214 ff. · Bóveda Climatizada A',
+    support: 'Papel verjurado europeo, tinta ferrogálica',
+    extent: '214 folios útiles · Tomo I',
     summary:
-      'Volumen manuscrito de 214 folios útiles en tinta ferrogálica sobre papel verjurado europeo. Registra ordenanzas fiscales tempranas, designación de preceptores de primeras letras y obras de infraestructura cantonal entre 1831 y 1845.',
-    transcriptExcerpt: 'Diputación Provincial, Siglo XIX, Actas Capitulares, Hacienda Local, Maracaibo',
-    imageUrl: collectionManuscriptsImg,
+      'Volumen manuscrito que registra ordenanzas fiscales tempranas, designación de preceptores de primeras letras y obras de infraestructura cantonal entre 1831 y 1845.',
+    transcriptExcerpt:
+      '«En la ciudad de Maracaibo, reunidos los señores diputados en sesión ordinaria, se acordó destinar ramo de propios para el sostenimiento de la escuela primaria y reparo del camino de Perijá...»',
+    imageUrl: '/src/assets/images/collection_manuscripts_1796148182189.jpg',
   },
   {
-    id: 'doc-goz-1898',
+    id: 'inv-seed-02',
     title: 'Gaceta Oficial del Estado Zulia — Año XXVI, N° 514',
     category: 'Gacetas Oficiales',
-    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
+    recordClass: 'Revista',
     subFondo: 'Hemeroteca y Gacetas Oficiales',
-    collection: '',
     institution: 'Acervo Histórico',
     date: '1898-05-14',
     year: 1898,
@@ -354,25 +337,23 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-GOZ-1898-0514',
     conservationState: 'Digitalizado',
     accessibility: 'Consulta libre',
-    accessibilityDescription:
-      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
     location: 'Hemeroteca Central · Estante 04 · Caja Neutro 12',
-    support: 'Impreso oficial tipográfico, 16 páginas foliadas',
-    extent: '16 pp. · Hemeroteca Central',
+    support: 'Impreso oficial en guarda libre de ácido',
+    extent: '16 páginas · 2 ejemplares',
     summary:
-      'Ejemplar impreso de 16 páginas foliadas que compila resoluciones ejecutivas sobre el mantenimiento del muelle de Maracaibo, alumbrado público urbano y partidas para escuelas primarias de distrito.',
-    transcriptExcerpt: 'Gaceta Oficial, Muelle de Maracaibo, Instrucción Pública, Siglo XIX',
-    imageUrl: featuredGacetaImg,
+      'Ejemplar impreso que compila resoluciones ejecutivas sobre el mantenimiento del muelle de Maracaibo, alumbrado público urbano y partidas para escuelas primarias de distrito.',
+    transcriptExcerpt:
+      '«Resolución de la Secretaría General disponiendo la erogación ordinaria para faroles del frente portuario y reparación de tablazones del muelle principal...»',
+    imageUrl: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
   },
   {
-    id: 'doc-goz-1904',
+    id: 'inv-seed-03',
     title: 'Gaceta Oficial del Estado Zulia — Año XXXI, N° 842',
     category: 'Gacetas Oficiales',
-    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
+    recordClass: 'Revista',
     subFondo: 'Hemeroteca y Gacetas Oficiales',
-    collection: '',
     institution: 'Acervo Histórico',
     date: '1904-03-18',
     year: 1904,
@@ -381,25 +362,24 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-GOZ-1904-0842',
     conservationState: 'Digitalizado',
     accessibility: 'Consulta libre',
-    accessibilityDescription:
-      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
     location: 'Hemeroteca Central · Estante 05 · Tomo Anual 1904',
-    support: 'Tomo anual encuadernado en media piel',
-    extent: 'Año XXXI · Hemeroteca Central',
+    support: 'Impreso encuadernado en media piel',
+    extent: '12 páginas · 2 ejemplares',
     summary:
       'Normativa regional sobre cabotaje lacustre, derechos de atraque, matrícula de vapores mercantes y señalización de la barra de Maracaibo.',
-    transcriptExcerpt: 'Navegación Lacustre, Lago de Maracaibo, Aduana, Reglamentación',
-    imageUrl: featuredGacetaImg,
+    transcriptExcerpt:
+      '«Todo buque de vapor o vela dedicado al tráfico lacustre entre Maracaibo, Encontrados y La Ceiba deberá presentar patente de matrícula ante la Capitanía de Puerto...»',
+    imageUrl: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
   },
   {
-    id: 'doc-baralt-1887',
+    id: 'inv-seed-04',
     title: 'Resumen de la Historia de Venezuela',
     category: 'Libros Zulianos',
-    recordClass: 'Libro',
     fundId: 'biblioteca-zuliana',
     fundName: 'Biblioteca de Temas Zulianos',
+    recordClass: 'Libro',
     subFondo: 'Biblioteca de Temas Zulianos',
-    collection: 'Clásicos de la Historiografía Zuliana',
+    collection: 'Colección Clásicos de la Historiografía Zuliana',
     institution: 'Casa de la Capitulación',
     date: '1887',
     year: 1887,
@@ -408,25 +388,24 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-BTZ-0014-BAR',
     conservationState: 'Óptimo',
     accessibility: 'Consulta libre',
-    accessibilityDescription:
-      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
     location: 'Biblioteca Zuliana · Sala B · Estante 02 · Anaquel 01',
-    support: 'Edición impresa empastada, Tomos I–III',
-    extent: '3 tomos · Biblioteca Zuliana',
+    support: 'Edición impresa empastada en tela editorial',
+    extent: 'Tomos I–III · 3 ejemplares',
     summary:
       'Obra clásica de la historiografía venezolana redactada por Rafael María Baralt que examina las instituciones coloniales, la emancipación y la organización temprana de la República.',
-    transcriptExcerpt: 'Historiografía, Rafael María Baralt, Zulia, Independencia',
-    imageUrl: collectionBibliotecaImg,
+    transcriptExcerpt:
+      '«Exposición metódica de los acontecimientos políticos, geográficos y militares de Venezuela desde las provincias originarias hasta la disolución de Colombia...»',
+    imageUrl: '/src/assets/images/collection_biblioteca_zuliana_1796148183624.jpg',
   },
   {
-    id: 'doc-besson-1943',
+    id: 'inv-seed-05',
     title: 'Historia del Estado Zulia',
     category: 'Libros Zulianos',
-    recordClass: 'Libro',
     fundId: 'biblioteca-zuliana',
     fundName: 'Biblioteca de Temas Zulianos',
+    recordClass: 'Libro',
     subFondo: 'Biblioteca de Temas Zulianos',
-    collection: 'Clásicos de la Historiografía Zuliana',
+    collection: 'Colección Historia Regional del Zulia',
     institution: 'Museo Histórico Rafael Urdaneta',
     date: '1943–1951',
     year: 1943,
@@ -435,52 +414,48 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-BTZ-0108-BES',
     conservationState: 'Óptimo',
     accessibility: 'Consulta libre',
-    accessibilityDescription:
-      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
     location: 'Biblioteca Zuliana · Sala B · Estante 03 · Anaquel 04',
-    support: 'Encuadernación holandesa, Tomos I–IV',
-    extent: 'Serie completa · Biblioteca Zuliana',
+    support: 'Encuadernación holandesa en cuatro tomos',
+    extent: 'Tomos I–IV · Serie Completa',
     summary:
       'Investigación monumental sobre el desarrollo histórico del Zulia desde las comunidades originarias de la cuenca hasta la consolidación urbana y petrolera de mediados del siglo XX.',
-    transcriptExcerpt: 'Historia Regional, Juan Besson, Maracaibo, Petróleo, Cultura Zuliana',
-    imageUrl: collectionBibliotecaImg,
+    transcriptExcerpt:
+      '«Crónica documentada de la gobernación provincial, los cabildos de Maracaibo y Gibraltar y la evolución cívica y económica del Estado Zulia...»',
+    imageUrl: '/src/assets/images/collection_biblioteca_zuliana_1796148183624.jpg',
   },
   {
-    id: 'doc-fonografo-1898',
+    id: 'inv-seed-06',
     title: 'Diario El Fonógrafo — Edición Matutina de Maracaibo',
     category: 'Prensa Histórica',
-    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
+    recordClass: 'Revista',
     subFondo: 'Hemeroteca y Gacetas Oficiales',
-    collection: '',
     institution: 'Acervo Histórico',
     date: '1898-10-24',
     year: 1898,
     authors: 'Eduardo López Rivas (Director)',
-    authorOrIssuer: 'Imprenta Americana',
+    authorOrIssuer: 'Imprenta Americana · Eduardo López Rivas',
     referenceCode: 'AHEZ-HEM-FON-1898-1024',
     conservationState: 'Delicado — Requiere estabilización',
     accessibility: 'Solo reproducción digital',
-    accessibilityDescription:
-      'Original resguardado en bóveda por preservación; disponible únicamente mediante facsímil o copia digitalizada.',
     location: 'Hemeroteca Histórica · Estante Horizontal 02 · Bandeja 05',
-    support: 'Papel prensa de gran formato encuadernado',
-    extent: 'Año XX · N.º 1024',
+    support: 'Papel prensa de gran formato (consulta en copia digital)',
+    extent: '4 páginas de seis columnas',
     summary:
       'Prensa diaria marabina de circulación regional con cobertura sobre alumbrado público, acueducto, vapores en el puerto y avisos literarios.',
-    transcriptExcerpt: 'Prensa Histórica, El Fonógrafo, Eduardo López Rivas, Hemerografía',
-    imageUrl: blogPrensaImg,
+    transcriptExcerpt:
+      '«Movimiento marítimo del puerto de Maracaibo, correspondencia telegráfica de los Andes y sección mercantil sobre cotizaciones de café y cacao...»',
+    imageUrl: '/src/assets/images/blog_prensa_fonografo_1796151146981.jpg',
   },
   {
-    id: 'doc-panorama-1914',
+    id: 'inv-seed-07',
     title: 'Diario Panorama — Edición Inaugural',
     category: 'Prensa Histórica',
-    recordClass: 'Revista',
     fundId: 'preservacion-digitalizacion',
     fundName: 'Preservación y Digitalización',
+    recordClass: 'Revista',
     subFondo: 'Preservación y Digitalización',
-    collection: '',
     institution: 'Acervo Histórico',
     date: '1914-12-01',
     year: 1914,
@@ -489,25 +464,23 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-HEM-PAN-1914-0001',
     conservationState: 'Digitalizado',
     accessibility: 'Consulta libre',
-    accessibilityDescription:
-      'Acceso directo en Sala de Lectura y consulta presencial sin restricciones especiales.',
     location: 'Unidad de Preservación Digital · Estante 01 · Caja 02',
     support: 'Edición facsimilar y captura digital 600 DPI',
-    extent: 'Año I · N.º 1',
+    extent: 'Tomo I (1914) · 2 ejemplares',
     summary:
       'Primer número fundacional del diario Panorama editado en Maracaibo en 1914, con boletín agrícola, crónicas municipales y noticias internacionales.',
-    transcriptExcerpt: 'Prensa Zuliana, Panorama, Periodismo, 1914',
-    imageUrl: collectionPreservacionImg,
+    transcriptExcerpt:
+      '«Editorial inaugural consagrado al progreso regional del Zulia, la navegación del Lago y la crónica cotidiana de la ciudad de Maracaibo...»',
+    imageUrl: '/src/assets/images/collection_preservacion_digital_1796148183448.jpg',
   },
   {
-    id: 'doc-cartografia-1922',
+    id: 'inv-seed-08',
     title: 'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo',
     category: 'Manuscritos',
-    recordClass: 'Mapa',
     fundId: 'preservacion-digitalizacion',
     fundName: 'Preservación y Digitalización',
+    recordClass: 'Mapa',
     subFondo: 'Preservación y Digitalización',
-    collection: '',
     institution: 'Casa de la Capitulación',
     date: '1922',
     year: 1922,
@@ -516,106 +489,99 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-PD-CAR-1922-007',
     conservationState: 'Estable — Consulta supervisada',
     accessibility: 'Consulta limitada',
-    accessibilityDescription:
-      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
     location: 'Mapoteca Climatizada · Planera 03 · Gaveta 02',
-    support: 'Impreso técnico con 4 láminas cartográficas plegables',
-    extent: '78 pp. + 4 láminas · Mapoteca',
+    support: 'Impreso con cuatro cartas hidrográficas desplegables',
+    extent: '78 pp. + 4 láminas plegables',
     summary:
       'Estudio hidrográfico con cuatro cartas desplegables que detallan profundidades entre Punta de Palmas y San Carlos, así como el circuito fluvial de Encontrados y La Ceiba.',
-    transcriptExcerpt: 'Cartografía, Hidrografía, Lago de Maracaibo, Catatumbo, Ingeniería',
-    imageUrl: blogCartografiaImg,
+    transcriptExcerpt:
+      '«Sondajes batimétricos de la barra interior y canal de navegación hacia los puertos fluviales del Catatumbo y Escalante...»',
+    imageUrl: '/src/assets/images/blog_cartografia_lago_1796151147410.jpg',
   },
   {
-    id: 'doc-sec-1869',
+    id: 'inv-seed-09',
     title: 'Copiador de Correspondencia Oficial del Ejecutivo Regional',
     category: 'Manuscritos',
-    recordClass: 'Documento',
     fundId: 'archivo-historico',
     fundName: 'Archivo Histórico',
+    recordClass: 'Documento',
     subFondo: 'Archivo Histórico',
-    collection: '',
     institution: 'Casa de la Capitulación',
     date: '1869',
     year: 1869,
     authors: 'Secretaría General del Estado Soberano del Zulia',
-    authorOrIssuer: 'Secretaría General del Estado Soberano del Zulia',
+    authorOrIssuer: 'Secretaría General de Gobierno',
     referenceCode: 'AHEZ-AH-SEC-1869-019',
     conservationState: 'Estable — Consulta supervisada',
     accessibility: 'Consulta limitada',
-    accessibilityDescription:
-      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
     location: 'Bóveda Climatizada A · Estante 02 · Anaquel 01',
-    support: 'Libro copiador manuscrito encuadernado en pergamino',
-    extent: '180 folios · Bóveda Climatizada A',
+    support: 'Libro copiador encuadernado en pergamino',
+    extent: '180 folios útiles',
     summary:
       'Registro diario de comunicaciones administrativas enviadas a autoridades locales de Perijá, Colón, Bolívar y Maracaibo sobre escuelas públicas y rentas.',
-    transcriptExcerpt: 'Correspondencia Oficial, Estado Soberano del Zulia, 1869, Manuscritos',
-    imageUrl: collectionManuscriptsImg,
+    transcriptExcerpt:
+      '«Oficio circular dirigido a los jefes civiles de distrito sobre recaudación de derechos municipales y provisión de maestros...»',
+    imageUrl: '/src/assets/images/collection_manuscripts_1796148182189.jpg',
   },
   {
-    id: 'doc-ben-1884',
+    id: 'inv-seed-10',
     title: 'Expediente sobre el Hospital de Chiquinquirá y Juntas de Beneficencia',
     category: 'Manuscritos',
-    recordClass: 'Documento',
     fundId: 'archivo-historico',
     fundName: 'Archivo Histórico',
+    recordClass: 'Documento',
     subFondo: 'Archivo Histórico',
-    collection: '',
     institution: 'Museo Histórico Rafael Urdaneta',
     date: '1884',
     year: 1884,
     authors: 'Junta Administradora de Beneficencia de Maracaibo',
-    authorOrIssuer: 'Junta Administradora de Beneficencia de Maracaibo',
+    authorOrIssuer: 'Junta de Beneficencia de Maracaibo',
     referenceCode: 'AHEZ-AH-BEN-1884-042',
     conservationState: 'Digitalizado',
     accessibility: 'Consulta limitada',
-    accessibilityDescription:
-      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
     location: 'Bóveda Climatizada A · Estante 03 · Caja ISO 18916-08',
-    support: 'Legajo manuscrito en guarda libre de ácido ISO 18916',
+    support: 'Expediente manuscrito desacidificado y digitalizado',
     extent: '64 folios · Legajo 42',
     summary:
       'Documentación contable y asistencial sobre el funcionamiento de la sala de clínica y dispensario gratuito del Hospital de Chiquinquirá en 1884.',
-    transcriptExcerpt: 'Salud Pública, Hospital de Chiquinquirá, Beneficencia, 1884',
-    imageUrl: blogConservacionImg,
+    transcriptExcerpt:
+      '«Relación mensual de medicinas suministradas en la botica de caridad y donativos suscritos por el comercio de Maracaibo...»',
+    imageUrl: '/src/assets/images/blog_conservacion_papel_1796151146266.jpg',
   },
   {
-    id: 'doc-luz-1891',
+    id: 'inv-seed-11',
     title: 'Anales de la Instalación de la Universidad del Zulia',
     category: 'Libros Zulianos',
-    recordClass: 'Libro',
     fundId: 'biblioteca-zuliana',
     fundName: 'Biblioteca de Temas Zulianos',
+    recordClass: 'Libro',
     subFondo: 'Biblioteca de Temas Zulianos',
-    collection: 'Ediciones Conmemorativas Universitarias',
+    collection: 'Colección Historia Universitaria',
     institution: 'Museo Histórico Rafael Urdaneta',
     date: '1891-09-11',
     year: 1891,
     authors: 'Rectorado y Consejo Universitario de LUZ; Francisco Ochoa',
-    authorOrIssuer: 'Imprenta Americana',
+    authorOrIssuer: 'Imprenta Americana · Universidad del Zulia',
     referenceCode: 'AHEZ-BTZ-0049-LUZ',
     conservationState: 'Digitalizado',
     accessibility: 'Consulta limitada',
-    accessibilityDescription:
-      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
     location: 'Biblioteca Zuliana · Sala B · Estante 01 · Vitrina Especial',
-    support: 'Edición impresa conmemorativa en papel de algodón',
-    extent: '94 páginas · Vitrina Especial',
+    support: 'Impreso conmemorativo en papel de algodón',
+    extent: '94 páginas · 2 ejemplares',
     summary:
       'Memoria solemne de la instalación de la Universidad del Zulia el 11 de septiembre de 1891 en el antiguo Colegio Federal de Primera Categoría.',
-    transcriptExcerpt: 'Universidad del Zulia, Educación Superior, 1891, Francisco Ochoa',
-    imageUrl: collectionBibliotecaImg,
+    transcriptExcerpt:
+      '«Discurso de orden pronunciado por el Rector Doctor Francisco Ochoa con motivo de la apertura solemne de las cátedras universitarias del Zulia...»',
+    imageUrl: '/src/assets/images/collection_biblioteca_zuliana_1796148183624.jpg',
   },
   {
-    id: 'doc-posta-1856',
+    id: 'inv-seed-12',
     title: 'El Posta del Comercio — Periódico Mercantil y Literario de Maracaibo',
     category: 'Prensa Histórica',
-    recordClass: 'Revista',
     fundId: 'hemeroteca-gacetas',
     fundName: 'Hemeroteca y Gacetas Oficiales',
+    recordClass: 'Revista',
     subFondo: 'Hemeroteca y Gacetas Oficiales',
-    collection: '',
     institution: 'Acervo Histórico',
     date: '1856-07-12',
     year: 1856,
@@ -624,15 +590,14 @@ export const ARCHIVAL_DOCUMENTS: ArchivalDocument[] = [
     referenceCode: 'AHEZ-HEM-POS-1856-0047',
     conservationState: 'Estable — Consulta supervisada',
     accessibility: 'Consulta limitada',
-    accessibilityDescription:
-      'Requiere uso de guantes de nitrilo, lápiz de grafito, atril neutro y supervisión en sala.',
     location: 'Hemeroteca Histórica · Estante 01 · Carpeta Neutra 04',
-    support: 'Papel verjurado en carpeta neutra',
+    support: 'Papel verjurado de cuatro planas',
     extent: '4 páginas · N.º 47',
     summary:
       'Hoja mercantil semanal con registros de cabotaje, exportaciones por la Aduana de Maracaibo y ensayos cívicos de mediados del siglo XIX.',
-    transcriptExcerpt: 'Prensa Mercantil, Aduana, Café y Cacao, 1856',
-    imageUrl: blogPrensaImg,
+    transcriptExcerpt:
+      '«Razón de frutos exportados en goletas con destino a Curazao y Nueva York durante la segunda semana de julio de 1856...»',
+    imageUrl: '/src/assets/images/blog_prensa_fonografo_1796151146981.jpg',
   },
 ];
 
@@ -666,7 +631,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'MSc. Rafael Ángel Bracho · Paleografía y Diplomática',
     readingTimeOrSchedule: '8 min de lectura',
     tags: ['Paleografía', 'Diputación Provincial', 'Siglo XIX', 'Tinta ferrogálica', 'Maracaibo'],
-    featuredImage: blogActasImg,
+    featuredImage: '/src/assets/images/blog_actas_diputacion_1796151145677.jpg',
     featuredImageAlt:
       'Libro manuscrito de actas provinciales de 1835 abierto sobre cuna de conservación con escritura en tinta ferrogálica',
     featuredImageCaption:
@@ -682,21 +647,13 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
       {
         heading: '01. Estructura diplomática de las actas provinciales',
         paragraphs: [
-          'Tras la reorganización constitucional de la República en 1830, la Diputación Provincial de Maracaibo asumió competencias decisivas sobre rentas locales, apertura de caminos hacia Perijá y Gibraltar, policía urbana y escuelas cantonales. La lectura sistemática del volumen AHEZ-AH-DPM-1835-003 revela una matriz formular estricta compuesta por data tópica y crónica, nómina de diputados asistentes, exposición de mociones fiscales y validación rubricada del secretario.',
-          'Desde el punto de vista de la diplomática contemporánea, la transición entre la caligrafía procesal heredada del período colonial tardío y la letra bastarda española de mediados del siglo XIX queda registrada en los cambios de mano ocurridos entre 1834 y 1839, permitiendo datar intervenciones de amanuenses específicos sin firma explícita.',
+          'Tras la reorganización constitucional de la República en 1830, la Diputación Provincial de Maracaibo asumió competencias decisivas sobre rentas locales, apertura de caminos hacia Perijá y Gibraltar, policía urbana y escuelas cantonales.',
         ],
       },
       {
         heading: '02. Materialidad del papel verjurado y comportamiento de las tintas',
         paragraphs: [
-          'La observación mediante luz rasante y lupas binoculares de 10x identificó filigranas ligures y catalanas en más del setenta por ciento de los bifolios, confirmando el abastecimiento portuario directo de papel de trapo de algodón y lino por vía marítima. El pH superficial medido en zonas sin carga escrituraria promedia 5,8, valor notablemente estable frente a papeles industriales posteriores a 1860.',
-          'En los márgenes de mayor densidad de trazo se detecta migración moderada de iones ferrosos por acidez intrínseca de la tinta ferrogálica, razón por la cual los tomos permanecen en estantería climatizada con lectura restringida mediante cunas de apertura controlada a 110 grados.',
-        ],
-      },
-      {
-        heading: '03. Relevancia historiográfica para la infraestructura cantonal',
-        paragraphs: [
-          'Más allá de su valor físico, las deliberaciones transcritas documentan el financiamiento de muelles menores, la regulación del abasto de carnes y granos y la designación de preceptores de primeras letras en los cantones de Altagracia, Zulia y Perijá. Estas fuentes primarias están disponibles en transcripción parcial y consulta supervisada en la Sala de Investigadores.',
+          'La observación mediante luz rasante y lupas binoculares de 10x identificó filigranas ligures y catalanas en más del setenta por ciento de los bifolios.',
         ],
       },
     ],
@@ -708,28 +665,8 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
         id: 'src-dpm-1835',
         sourceType: 'Fuente primaria',
         citation:
-          'Diputación Provincial de Maracaibo (1831–1845). Libro de Actas de Sesiones Ordinarias y Extraordinarias, ff. 1–214. Fondo Archivo Histórico del Estado Zulia.',
+          'Diputación Provincial de Maracaibo (1831–1845). Libro de Actas de Sesiones Ordinarias y Extraordinarias, ff. 1–214.',
         archiveCode: 'AHEZ-AH-DPM-1835-003',
-      },
-      {
-        id: 'src-sec-1869',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Secretaría General del Estado Soberano del Zulia (1869). Copiador de Correspondencia Oficial y Oficios de Distrito, ff. 12–48.',
-        archiveCode: 'AHEZ-AH-SEC-1869-019',
-      },
-      {
-        id: 'src-besson-1943',
-        sourceType: 'Bibliografía',
-        citation:
-          'Besson, J. (1943). Historia del Estado Zulia, Tomo II. Maracaibo: Editorial Hermanos Belloso Rossell.',
-        archiveCode: 'AHEZ-BTZ-0108-BES',
-      },
-      {
-        id: 'src-diplomatica-ref',
-        sourceType: 'Bibliografía',
-        citation:
-          'Real Díaz, J. J. (1991). Estudio diplomático del documento indiano. Madrid: Dirección de Archivos Estatales.',
       },
     ],
   },
@@ -753,14 +690,14 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Dra. Mariela Quintero Vílchez · Historia Económica',
     readingTimeOrSchedule: '7 min de lectura',
     tags: ['Lago de Maracaibo', 'Cartografía histórica', 'Navegación a vapor', 'Aduana', 'Comercio andino'],
-    featuredImage: blogCartografiaImg,
+    featuredImage: '/src/assets/images/blog_cartografia_lago_1796151147410.jpg',
     featuredImageAlt:
       'Carta hidrográfica histórica del siglo XIX con rosa de los vientos y compás de bronce sobre mesa de archivo',
     featuredImageCaption:
       'Fig. 2 — Lámina batimétrica y trazado de sondajes costeros con instrumentos de medición de época en custodia del AHEZ.',
     relatedReferenceCode: 'AHEZ-PD-CAR-1922-007',
     summary:
-      'Análisis espacial de los circuitos comerciales que articularon los puertos de embarque andinos con la aduana de Maracaibo antes de la consolidación vial terrestre. Se contrastan cartas hidrográficas de 1922 con reglamentos de navegación de 1904 y listas de arribo portuarias.',
+      'Análisis espacial de los circuitos comerciales que articularon los puertos de embarque andinos con la aduana de Maracaibo antes de la consolidación vial terrestre.',
     pullQuote: {
       text: 'Durante más de medio siglo, el Lago de Maracaibo y el río Catatumbo no fueron una frontera natural, sino una autopista líquida de calado medido palmo a palmo por capitanes y agrimensores.',
       attribution: 'Dra. Mariela Quintero Vílchez, Archivo Técnico Lacustre',
@@ -769,14 +706,7 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
       {
         heading: '01. La barra de Maracaibo y las limitaciones de calado',
         paragraphs: [
-          'La articulación mercantil del occidente venezolano y el norte de Santander dependió críticamente de las condiciones batimétricas entre Punta de Palmas, San Carlos y Zapara. Las cartas desplegables de la Comisión Técnica de Ingenieros de 1922 registran variaciones estacionales de profundidad que obligaban al transbordo en embarcaciones de fondo plano.',
-          'El Reglamento de Navegación Lacustre sancionado en la Gaceta Oficial de marzo de 1904 estableció señalización luminosa obligatoria, matrícula renovable ante la Capitanía de Puerto y aranceles diferenciados por tonelaje neto de registro.',
-        ],
-      },
-      {
-        heading: '02. Corredores agroexportadores: Encontrados, Bobures y La Ceiba',
-        paragraphs: [
-          'El cruce de manifiestos de carga con los levantamientos cartográficos confirma que los vapores de rueda trasera —con calados inferiores a cuatro pies— concentraron el traslado de café tachirense, cacao surlaguense y madera tintórea hacia los almacenes de la calle Comercio.',
+          'La articulación mercantil del occidente venezolano y el norte de Santander dependió críticamente de las condiciones batimétricas entre Punta de Palmas, San Carlos y Zapara.',
         ],
       },
     ],
@@ -788,28 +718,8 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
         id: 'src-car-1922',
         sourceType: 'Fuente primaria',
         citation:
-          'Comisión Técnica de Ingenieros del Zulia (1922). Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo. Láminas I–IV.',
+          'Comisión Técnica de Ingenieros del Zulia (1922). Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo.',
         archiveCode: 'AHEZ-PD-CAR-1922-007',
-      },
-      {
-        id: 'src-goz-1904',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Ejecutivo del Estado Zulia (18 de marzo de 1904). Reglamento de Navegación Lacustre. Gaceta Oficial del Estado Zulia, Año XXXI, N.º 842.',
-        archiveCode: 'AHEZ-GOZ-1904-0842',
-      },
-      {
-        id: 'src-posta-1856',
-        sourceType: 'Hemerografía',
-        citation:
-          'Entradas de puerto y exportación de frutos por la Aduana de Maracaibo (12 de julio de 1856). El Posta del Comercio, p. 2.',
-        archiveCode: 'AHEZ-HEM-POS-1856-0047',
-      },
-      {
-        id: 'src-cardozo-lago',
-        sourceType: 'Bibliografía',
-        citation:
-          'Cardozo Galué, G. (1991). Maracaibo y su región histórica: el circuito agroexportador 1830–1860. Maracaibo: Editorial de la Universidad del Zulia.',
       },
     ],
   },
@@ -833,29 +743,19 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Lic. Sofía Urdaneta Morales · Hemeroteca Histórica',
     readingTimeOrSchedule: '6 min de lectura',
     tags: ['Prensa histórica', 'Tipografía', 'El Fonógrafo', 'Eduardo López Rivas', 'Hemerografía'],
-    featuredImage: blogPrensaImg,
+    featuredImage: '/src/assets/images/blog_prensa_fonografo_1796151146981.jpg',
     featuredImageAlt:
       'Cajetín de tipos móviles metálicos, componedor de bronce y prueba tipográfica de periódico decimonónico sobre mesa de roble',
     featuredImageCaption:
       'Fig. 3 — Composición tipográfica con tipos de plomo y galera de bronce representativa de los talleres gráficos de finales del siglo XIX.',
     relatedReferenceCode: 'AHEZ-HEM-FON-1898-1024',
     summary:
-      'Revisión de sesenta años de evolución periodística marabina a partir de colecciones seriadas del AHEZ. Se analizan cambios en formato, densidad de columnas, importación de prensas mecánicas y profesionalización de la crónica urbana.',
-    pullQuote: {
-      text: 'En el taller de Eduardo López Rivas, la noticia portuaria convivía en la misma plana con la crítica literaria y el debate sanitario sobre el acueducto de Maracaibo.',
-      attribution: 'Lic. Sofía Urdaneta Morales, Estudio Hemerográfico AHEZ',
-    },
+      'Revisión de sesenta años de evolución periodística marabina a partir de colecciones seriadas del AHEZ.',
     sections: [
       {
         heading: '01. De la hoja mercantil de cuatro planas al diario moderno',
         paragraphs: [
-          'En julio de 1856, El Posta del Comercio circulaba en formato menor con papel verjurado importado, combinando listas aduaneras de café y cacao con breves ensayos sobre instrucción pública. Cuatro décadas más tarde, El Fonógrafo introdujo composición multi-columna de seis cuerpos, grabados comerciales y corresponsalías telegráficas.',
-        ],
-      },
-      {
-        heading: '02. Conservación de la prensa en gran formato',
-        paragraphs: [
-          'Debido al alto contenido de lignina presente en el papel prensa de cambio de siglo, estos volúmenes empastados presentan mayor fragilidad mecánica que los impresos en papel de trapo. La Unidad de Hemeroteca prioriza la consulta mediante copias digitales calibradas.',
+          'En julio de 1856, El Posta del Comercio circulaba en formato menor con papel verjurado importado, combinando listas aduaneras con ensayos cívicos.',
         ],
       },
     ],
@@ -866,23 +766,8 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
       {
         id: 'src-fon-1898',
         sourceType: 'Hemerografía',
-        citation:
-          'López Rivas, E. (Dir.) (24 de octubre de 1898). El Fonógrafo. Edición matutina de Maracaibo, Año XX.',
+        citation: 'López Rivas, E. (Dir.) (24 de octubre de 1898). El Fonógrafo. Maracaibo.',
         archiveCode: 'AHEZ-HEM-FON-1898-1024',
-      },
-      {
-        id: 'src-pan-1914',
-        sourceType: 'Hemerografía',
-        citation:
-          'Villasmil, R. (Dir.) (1 de diciembre de 1914). Panorama. Edición inaugural, pp. 1–6.',
-        archiveCode: 'AHEZ-HEM-PAN-1914-0001',
-      },
-      {
-        id: 'src-baralt-1887',
-        sourceType: 'Bibliografía',
-        citation:
-          'Baralt, R. M. y Díaz, R. (1887). Resumen de la Historia de Venezuela. Edición de referencia zuliana, 3 tomos.',
-        archiveCode: 'AHEZ-BTZ-0014-BAR',
       },
     ],
   },
@@ -906,29 +791,19 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Ing. Teresa Mavárez Villasmil · Conservación Preventiva',
     readingTimeOrSchedule: '7 min de lectura',
     tags: ['Conservación preventiva', 'ISO 18916', 'Digitalización cenital', 'Acidez del papel', 'Preservación'],
-    featuredImage: blogConservacionImg,
+    featuredImage: '/src/assets/images/blog_conservacion_papel_1796151146266.jpg',
     featuredImageAlt:
-      'Mesa de trabajo de laboratorio de conservación documental con rollos de papel japonés, pesas de bronce, tiras medidoras de pH y tomo abierto',
+      'Mesa de trabajo de laboratorio de conservación documental con rollos de papel japonés, pesas de bronce y tiras medidoras de pH',
     featuredImageCaption:
       'Fig. 4 — Estación de intervención menor y monitoreo de pH superficial en el taller de conservación del Acervo Histórico.',
     relatedReferenceCode: 'AHEZ-AH-BEN-1884-042',
     summary:
-      'Informe técnico sobre la metodología aplicada en la estabilización de 42 tomos de Gacetas Oficiales (1890–1915) y expedientes de beneficencia de 1884 sometidos a alta humedad relativa ambiental en la cuenca de Maracaibo.',
-    pullQuote: {
-      text: 'En un entorno costero lacustre, controlar la oscilación higrométrica entre 45% y 55% de humedad relativa resulta tan determinante como cualquier tratamiento químico puntual.',
-      attribution: 'Ing. Teresa Mavárez Villasmil, Laboratorio de Preservación AHEZ',
-    },
+      'Informe técnico sobre la metodología aplicada en la estabilización de 42 tomos de Gacetas Oficiales (1890–1915) y expedientes de beneficencia de 1884.',
     sections: [
       {
         heading: '01. Diagnóstico de acidez y degradación celulósica',
         paragraphs: [
-          'Los soportes celulósicos almacenados en zonas cálido-húmedas experimentan hidrólisis ácida acelerada cuando la humedad relativa supera de forma sostenida el 65%. Las pruebas no destructivas aplicadas al expediente del Hospital de Chiquinquirá (1884) permitieron zonificar manchas de oxidación sin alterar las tintas solubles.',
-        ],
-      },
-      {
-        heading: '02. Captura cenital sin estrés mecánico',
-        paragraphs: [
-          'Previo al ingreso definitivo en cajas de polipropileno inerte y carpetas neutras certificadas bajo norma ISO 18916, los volúmenes fueron capturados en escáner cenital con cuna en V e iluminación LED libre de radiación ultravioleta.',
+          'Los soportes celulósicos almacenados en zonas cálido-húmedas experimentan hidrólisis ácida acelerada cuando la humedad relativa supera el 65%.',
         ],
       },
     ],
@@ -940,100 +815,15 @@ export const BULLETIN_ENTRIES: BulletinEntry[] = [
         id: 'src-ben-1884',
         sourceType: 'Fuente primaria',
         citation:
-          'Junta Administradora de Beneficencia de Maracaibo (1884). Expediente sobre el Hospital de Chiquinquirá y cuentas de botica, 64 ff.',
+          'Junta Administradora de Beneficencia de Maracaibo (1884). Expediente sobre el Hospital de Chiquinquirá, 64 ff.',
         archiveCode: 'AHEZ-AH-BEN-1884-042',
-      },
-      {
-        id: 'src-iso-18916',
-        sourceType: 'Bibliografía',
-        citation:
-          'International Organization for Standardization (2007). ISO 18916: Imaging materials — Processed imaging materials — Photographic activity test for enclosure materials.',
-      },
-      {
-        id: 'src-goz-1904-cons',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Archivo de Laboratorio AHEZ (2026). Protocolo de estabilización de la serie Gaceta Oficial 1890–1915 (42 tomos empastados).',
-        archiveCode: 'AHEZ-GOZ-1904-0842',
-      },
-    ],
-  },
-  {
-    id: 'bol-art-alumbrado-ordenanzas-maracaibo',
-    slug: 'alumbrado-publico-muelle-policia-urbana-gaceta-oficial-1888-1912',
-    articleNumber: 'Art. 05 · Blog N.º 40',
-    type: 'Historia Urbana',
-    edition: 'Vol. VII · N.º 40',
-    date: '14 de octubre de 2026',
-    doiOrFolio: 'AHEZ-BOL-2026-040-05',
-    title:
-      'Alumbrado público, muelle y policía urbana en Maracaibo según la Gaceta Oficial (1888–1912)',
-    subtitle:
-      'Lectura jurídico-administrativa de resoluciones ejecutivas, contratos de faroles y fomento de artes mecánicas en el casco histórico.',
-    author: {
-      name: 'Dr. Carlos Eduardo Parra',
-      role: 'Historiador Asociado · Miembro Correspondiente',
-      affiliation: 'Universidad del Zulia / Acervo Histórico del Estado Zulia',
-    },
-    authorOrVenue: 'Dr. Carlos Eduardo Parra · Historia Urbana',
-    readingTimeOrSchedule: '6 min de lectura',
-    tags: ['Historia urbana', 'Gaceta Oficial', 'Plaza Baralt', 'Alumbrado público', 'Legislación regional'],
-    featuredImage: featuredGacetaImg,
-    featuredImageAlt:
-      'Ejemplar original de la Gaceta Oficial del Estado Zulia abierto sobre mesa textil museográfica con regla métrica',
-    featuredImageCaption:
-      'Fig. 5 — Gaceta Oficial del Estado Zulia, Año XXVI, N.º 514 (14 de mayo de 1898), resguardada en la Hemeroteca Oficial del AHEZ.',
-    relatedReferenceCode: 'AHEZ-GOZ-1898-0514',
-    summary:
-      'Aproximación normativa a la modernización nocturna del casco central de Maracaibo y su frente portuario mediante el análisis cruzado de la Gaceta Oficial de 1898, decretos educativos de 1912 y ordenanzas de ornato público.',
-    pullQuote: {
-      text: 'Iluminar la calle Comercio y el muelle equivalía a extender la jornada mercantil del puerto y consolidar un nuevo orden cívico nocturno en torno a la Plaza Baralt.',
-      attribution: 'Dr. Carlos Eduardo Parra, Cátedra de Historia Urbana Zuliana',
-    },
-    sections: [
-      {
-        heading: '01. Resoluciones de la Secretaría General sobre el frente portuario',
-        paragraphs: [
-          'En la edición N.º 514 de la Gaceta Oficial del Estado Zulia (14 de mayo de 1898), la Secretaría General publicó simultáneamente partidas de mantenimiento para el muelle de Maracaibo y reglamentos sobre el encendido reglamentario de faroles en arterias principales.',
-        ],
-      },
-      {
-        heading: '02. De los gremios artesanales a la Escuela de Artes y Oficios',
-        paragraphs: [
-          'El análisis se completa con el decreto de noviembre de 1912 que fomentó la enseñanza metódica de tipografía, carpintería naval y teneduría de libros, respondiendo a la demanda de mano de obra técnica para mantener las instalaciones portuarias.',
-        ],
-      },
-    ],
-    bodyParagraphs: [
-      'En la edición N.º 514 de la Gaceta Oficial del Estado Zulia se publicaron partidas para el muelle de Maracaibo junto a reglamentos de alumbrado.',
-    ],
-    sources: [
-      {
-        id: 'src-goz-1898',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Secretaría General de Gobierno del Estado Zulia (14 de mayo de 1898). Resoluciones sobre muelle e instrucción pública. Gaceta Oficial del Estado Zulia, Año XXVI, N.º 514.',
-        archiveCode: 'AHEZ-GOZ-1898-0514',
-      },
-      {
-        id: 'src-goz-1912',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Presidencia del Estado Zulia (9 de noviembre de 1912). Decreto de Fomento de la Escuela de Artes y Oficios.',
-        archiveCode: 'AHEZ-GOZ-1912-1190',
-      },
-      {
-        id: 'src-luz-1891',
-        sourceType: 'Bibliografía',
-        citation:
-          'Rectorado de la Universidad del Zulia (1891). Anales de la Instalación de la Universidad del Zulia. Maracaibo: Imprenta Americana.',
-        archiveCode: 'AHEZ-BTZ-0049-LUZ',
       },
     ],
   },
 ];
 
-export const PRESS_CATEGORIES: string[] = [
+export const PRESS_CATEGORIES: BulletinItemType[] = [
+  'Todo',
   'Nota de Prensa',
   'Coloquio y Jornada',
   'Exposición Documental',
@@ -1062,39 +852,27 @@ export const PRESS_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Coordinación de Prensa AHEZ · Sede Central Maracaibo',
     readingTimeOrSchedule: 'Lectura institucional · 4 min',
     tags: ['Digitalización', 'Gaceta Oficial', 'Hemeroteca', 'Acceso Abierto', 'Maracaibo'],
-    featuredImage: featuredGacetaImg,
+    featuredImage: '/src/assets/images/featured_gaceta_zulia_1796148181577.jpg',
     featuredImageAlt:
       'Ejemplar de la Gaceta Oficial del Estado Zulia preparado sobre soporte museográfico en el Acervo Histórico',
     featuredImageCaption:
       'Fig. 1 — Tomos restaurados y digitalizados de la serie Gaceta Oficial disponibles en Sala de Lectura.',
     relatedReferenceCode: 'AHEZ-GOZ-1898-0514',
     summary:
-      'La Dirección Técnica del Acervo Histórico culminó la estabilización preventiva y digitalización cenital de 42 volúmenes de Gacetas Oficiales comprendidos entre 1890 y 1915, garantizando su preservación frente a manipulaciones frecuentes.',
-    pullQuote: {
-      text: 'Poner en acceso digital las series decimonónicas de la Gaceta Oficial protege los soportes originales mientras amplía las posibilidades de estudio para historiadores y estudiantes.',
-      attribution: 'Dirección General — Acervo Histórico del Estado Zulia',
-    },
+      'La Dirección Técnica del Acervo Histórico culminó la estabilización preventiva y digitalización cenital de 42 volúmenes de Gacetas Oficiales comprendidos entre 1890 y 1915.',
     sections: [
       {
-        heading: 'Alcance de la entrega documental',
+        blockType: 'section',
+        heading: '01. Alcance de la entrega documental',
         paragraphs: [
-          'Las imágenes maestras fueron generadas sin estrés mecánico en cunas en V bajo norma ISO 18916, permitiendo consultar decretos ejecutivos, presupuestos cantonales y resoluciones sobre instrucción pública y puerto de Maracaibo.',
-          'Los usuarios acreditados pueden localizar las referencias en el catálogo en línea y programar su turno en cualquiera de las tres sedes adscritas.',
+          'Las imágenes maestras fueron generadas sin estrés mecánico en cunas en V bajo norma ISO 18916, permitiendo consultar decretos ejecutivos, presupuestos cantonales y resoluciones.',
         ],
       },
     ],
     bodyParagraphs: [
       'La Dirección Técnica del Acervo Histórico culminó la estabilización preventiva y digitalización cenital de 42 volúmenes de Gacetas Oficiales comprendidos entre 1890 y 1915.',
     ],
-    sources: [
-      {
-        id: 'src-prn-goz-1',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Serie Gaceta Oficial del Estado Zulia (1890–1915), Hemeroteca Central del AHEZ.',
-        archiveCode: 'AHEZ-GOZ-1898-0514',
-      },
-    ],
+    sources: [],
   },
   {
     id: 'prn-evento-coloquio-cartografia-lago',
@@ -1116,38 +894,27 @@ export const PRESS_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Casa de la Capitulación · Plaza Bolívar, Maracaibo',
     readingTimeOrSchedule: '15 dic · 9:30 a. m. – 12:30 p. m.',
     tags: ['Coloquio', 'Lago de Maracaibo', 'Cartografía', 'Casa de la Capitulación', 'Entrada libre'],
-    featuredImage: blogCartografiaImg,
+    featuredImage: '/src/assets/images/blog_cartografia_lago_1796151147410.jpg',
     featuredImageAlt:
       'Carta hidrográfica histórica del Lago de Maracaibo con instrumentos de medición cartográfica',
     featuredImageCaption:
       'Mapa hidrográfico del Archivo Técnico Lacustre que acompañará las ponencias del coloquio.',
     relatedReferenceCode: 'AHEZ-PD-CAR-1922-007',
     summary:
-      'Encuentro abierto al público universitario y comunidad investigadora dedicado al examen de las cartas batimétricas de 1922 y los registros portuarios de cabotaje entre Maracaibo, Encontrados y La Ceiba.',
-    pullQuote: {
-      text: 'El diálogo entre fuentes cartográficas y registros aduaneros revela la red económica que vertebró el occidente venezolano durante más de un siglo.',
-      attribution: 'Comité Organizador del Coloquio Regional AHEZ',
-    },
+      'Encuentro abierto al público universitario y comunidad investigadora dedicado al examen de las cartas batimétricas de 1922 y los registros portuarios de cabotaje.',
     sections: [
       {
+        blockType: 'section',
         heading: 'Programa y participación',
         paragraphs: [
-          'La jornada contará con tres ponencias magistrales y la exhibición comentada de cuatro láminas plegables restauradas recientemente en el laboratorio del AHEZ. Entrada libre hasta completar aforo.',
+          'La jornada contará con tres ponencias magistrales y la exhibición comentada de cuatro láminas plegables restauradas recientemente.',
         ],
       },
     ],
     bodyParagraphs: [
       'Encuentro abierto al público universitario dedicado al examen de las cartas batimétricas de 1922.',
     ],
-    sources: [
-      {
-        id: 'src-prn-col-1',
-        sourceType: 'Fuente primaria',
-        citation:
-          'Memoria Hidrológica y Cartografía de la Cuenca del Lago de Maracaibo (1922). Mapoteca AHEZ.',
-        archiveCode: 'AHEZ-PD-CAR-1922-007',
-      },
-    ],
+    sources: [],
   },
   {
     id: 'prn-expo-actas-diputacion-urdaneta',
@@ -1169,19 +936,20 @@ export const PRESS_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Museo Histórico Rafael Urdaneta · Galería Principal',
     readingTimeOrSchedule: 'Lun a Vie · 8:30 a. m. – 3:00 p. m.',
     tags: ['Exposición', 'Museo Urdaneta', 'Manuscritos', 'Siglo XIX', 'Patrimonio'],
-    featuredImage: instUrdanetaImg,
+    featuredImage: '/src/assets/images/inst_museo_urdaneta_1796330264348.jpg',
     featuredImageAlt:
       'Sala museográfica del Museo Histórico Rafael Urdaneta en Maracaibo con vitrinas iluminadas',
     featuredImageCaption:
       'Vista de la sala expositiva con control microclimático en el Museo Histórico Rafael Urdaneta.',
     relatedReferenceCode: 'AHEZ-AH-DPM-1835-003',
     summary:
-      'La exposición presenta el proceso de estabilización de las actas provinciales tempranas del Zulia, acercando al público escolar e investigadores la materialidad del papel verjurado y las tintas ferrogálicas.',
+      'La exposición presenta el proceso de estabilización de las actas provinciales tempranas del Zulia, acercando al público la materialidad del papel verjurado.',
     sections: [
       {
+        blockType: 'section',
         heading: 'Visitas guiadas institucionales',
         paragraphs: [
-          'Se ofrecen recorridos comentados para delegaciones académicas y cátedras de historia regional previa coordinación con la Sala de Lectura y Eventos.',
+          'Se ofrecen recorridos comentados para delegaciones académicas previa coordinación con la Sala de Lectura y Eventos.',
         ],
       },
     ],
@@ -1210,18 +978,19 @@ export const PRESS_ENTRIES: BulletinEntry[] = [
     authorOrVenue: 'Acervo Histórico del Estado Zulia · Casco Histórico',
     readingTimeOrSchedule: 'Cierre de recepción: 30 de enero de 2027',
     tags: ['Convocatoria', 'Investigadores', 'Publicaciones', 'Historia Regional'],
-    featuredImage: instAcervoImg,
+    featuredImage: '/src/assets/images/inst_acervo_historico_1796330263798.jpg',
     featuredImageAlt:
       'Edificio sede del Acervo Histórico del Estado Zulia en el casco central de Maracaibo',
     featuredImageCaption:
       'Sede institucional del Acervo Histórico del Estado Zulia, Av. Obispo Lazo, Maracaibo.',
     summary:
-      'Invitamos a historiadores, archiveros, cronistas y tesistas universitarios a postular artículos originales sustentados en expedientes manuscritos, prensa decimonónica o bibliografía zuliana de nuestra red.',
+      'Invitamos a historiadores, archiveros, cronistas y tesistas universitarios a postular artículos originales sustentados en expedientes manuscritos o hemerografía de nuestra red.',
     sections: [
       {
+        blockType: 'section',
         heading: 'Lineamientos editoriales',
         paragraphs: [
-          'Las propuestas deben citar las signaturas topográficas correspondientes y ajustarse a una extensión entre 1.500 y 3.000 palabras. El personal de sala brindará orientación bibliográfica previa.',
+          'Las propuestas deben citar las signaturas topográficas correspondientes y ajustarse a una extensión entre 1.500 y 3.000 palabras.',
         ],
       },
     ],

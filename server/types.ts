@@ -259,6 +259,47 @@ export interface ExternalGazetteSearchResponse {
   configuredSourcesCount: number;
 }
 
+export interface ExternalGazetteAnalyticsBucket {
+  label: string;
+  count: number;
+}
+
+export interface ExternalGazetteSourceAnalytics {
+  sourceId: string;
+  sourceName: string;
+  schemaType: ExternalSheetSchemaType;
+  sheetName: string;
+  configured: boolean;
+  enabledInPublicCatalog: boolean;
+  statsGranularity: 'full' | 'count_only' | 'unconfigured' | 'error';
+  totalRows: number;
+  uniqueGazettesCount: number;
+  ordinaryCount: number;
+  extraordinaryCount: number;
+  otherTypeCount: number;
+  withImageCount: number;
+  yearMin: string;
+  yearMax: string;
+  topYears: ExternalGazetteAnalyticsBucket[];
+  topEntities: ExternalGazetteAnalyticsBucket[];
+  error?: string;
+}
+
+export interface ExternalGazettesAnalyticsResponse {
+  ok: boolean;
+  generatedAt: string;
+  configuredSourcesCount: number;
+  publicEnabledCount: number;
+  totalRecords: number;
+  decreesTotal: number;
+  naturalizationsTotal: number;
+  uniqueGazettesTotal: number;
+  ordinaryTotal: number;
+  extraordinaryTotal: number;
+  withImageTotal: number;
+  sources: ExternalGazetteSourceAnalytics[];
+}
+
 export interface SystemGeneralConfig {
   institutionName: string;
   subtitle: string;
