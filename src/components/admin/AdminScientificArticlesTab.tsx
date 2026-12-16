@@ -165,6 +165,9 @@ export function AdminScientificArticlesTab({
   const sources =
     configuredScientific.length > 0 ? configuredScientific : DEFAULT_SCIENTIFIC_FALLBACK;
   const hasEntryInConfig = configuredScientific.length > 0;
+  const misconfiguredGenericWithUrl = (systemConfig.externalGazetteSources ?? []).filter(
+    (s) => s.schemaType === 'generic' && Boolean(s.sourceUrl?.trim())
+  );
 
   const [selectedSourceId, setSelectedSourceId] = useState<string>(
     () =>
@@ -174,8 +177,16 @@ export function AdminScientificArticlesTab({
   );
 
   useEffect(() => {
-    if (!sources.some((s) => s.id === selectedSourceId)) {
-      setSelectedSourceId(sources[0]?.id || 'ext-articulos-cientificos');
+    const current = sources.find((s) => s.id === selectedSourceId);
+    const firstConnected = sources.find((s) => Boolean(s.sourceUrl?.trim()));
+    if (!current) {
+      setSelectedSourceId(
+        firstConnected?.id || sources[0]?.id || 'ext-articulos-cientificos'
+      );
+      return;
+    }
+    if (!current.sourceUrl?.trim() && firstConnected && firstConnected.id !== current.id) {
+      setSelectedSourceId(firstConnected.id);
     }
   }, [selectedSourceId, sources]);
 
@@ -460,12 +471,25 @@ export function AdminScientificArticlesTab({
           <div className="px-4 py-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#92400E]">
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                Esta base de <strong>Artículos Científicos</strong> aún no tiene un enlace de Google
-                Apps Script configurado. Vaya a <strong>Configuración General → Google Sheets</strong>
-                , agregue o edite la fuente con estructura <em>Artículos Científicos Arbitrados</em>{' '}
-                y pegue su enlace <code>/exec</code> para habilitar la carga y consulta en vivo.
-              </span>
+              <div className="space-y-1">
+                <p>
+                  Esta base de <strong>Artículos Científicos</strong> aún no tiene un enlace de Google
+                  Apps Script configurado o guardado. Vaya a{' '}
+                  <strong>Configuración General → Google Sheets</strong>, agregue o edite la fuente
+                  con estructura <em>Artículos Científicos Arbitrados</em>, pegue su enlace{' '}
+                  <code>/exec</code> y presione <strong>Probar conexión</strong> o{' '}
+                  <strong>Guardar fuentes externas</strong>.
+                </p>
+                {misconfiguredGenericWithUrl.length > 0 && (
+                  <p className="text-xs">
+                    Nota: detectamos hoja(s) conectada(s) como <em>Tabla Genérica</em> (
+                    {misconfiguredGenericWithUrl.map((m) => `«${m.name}»`).join(', ')}). Si una de
+                    ellas es para artículos científicos, cambie su{' '}
+                    <strong>Estructura de columnas</strong> a{' '}
+                    <strong>Artículos Científicos Arbitrados</strong> y guarde.
+                  </p>
+                )}
+              </div>
             </div>
             {canOpenConfig && onOpenSheetsConfig && (
               <button

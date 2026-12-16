@@ -69,7 +69,7 @@ interface AdminSystemConfigTabProps {
     skipPersist?: boolean
   ) => void;
   onChangeSheetsConfig: (next: GoogleSheetsConfig) => void;
-  onSaveSystemConfig: () => Promise<void>;
+  onSaveSystemConfig: (overrideConfig?: SystemGeneralConfig) => Promise<boolean | void>;
   onSaveAvailability: (overrideAvailability?: AvailabilityConfig) => Promise<void>;
   onSaveSheetsConfig: () => Promise<void>;
   onSyncAllSheets: () => Promise<void>;
@@ -579,6 +579,28 @@ function doGet(e) {
   var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
 
   if (!sheet) {
+    var sheetsAll = ss.getSheets();
+    if (sheetsAll.length === 1 && sheetsAll[0].getLastRow() === 0 && sheetsAll[0].getLastColumn() === 0) {
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          infoSupported: true,
+          searchSupported: true,
+          statsSupported: true,
+          sheetName: sheetName || sheetsAll[0].getName(),
+          headers: [],
+          totalRows: 0,
+          totalMatched: 0,
+          sampleRows: [],
+          rows: [],
+          topYears: [],
+          topEntities: [],
+          topPublications: [],
+          topSubjects: [],
+          publicationTypeBreakdown: []
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     return ContentService
       .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -961,22 +983,102 @@ function doGet(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function resolveOrCreateExternalTargetSheet_(ss, sheetName) {
+  var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
+  var createdSheet = false;
+  if (!sheet && sheetName) {
+    var allSheets = ss.getSheets();
+    if (allSheets.length === 1 && allSheets[0].getLastRow() === 0 && allSheets[0].getLastColumn() === 0) {
+      allSheets[0].setName(sheetName);
+      sheet = allSheets[0];
+      createdSheet = true;
+    } else {
+      sheet = ss.insertSheet(sheetName);
+      createdSheet = true;
+    }
+  }
+  return { sheet: sheet, createdSheet: createdSheet };
+}
+
 function doPost(e) {
   try {
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var action = String(payload.action || 'append_rows');
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetName = String(payload.sheetName || '').trim();
+
+    if (action === 'init_sheet') {
+      var resolvedInit = resolveOrCreateExternalTargetSheet_(ss, sheetName);
+      var initSheet = resolvedInit.sheet;
+      if (!initSheet) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var expectedHeaders = Array.isArray(payload.headers)
+        ? payload.headers.map(function(h) { return String(h || '').trim(); }).filter(Boolean)
+        : [];
+      var createdHeaders = false;
+      var addedHeadersCount = 0;
+
+      var initLastCol = initSheet.getLastColumn();
+      var initLastRow = initSheet.getLastRow();
+      if ((initLastCol === 0 || initLastRow === 0) && expectedHeaders.length > 0) {
+        initSheet.getRange(1, 1, 1, expectedHeaders.length).setValues([expectedHeaders]).setFontWeight('bold');
+        initSheet.setFrozenRows(1);
+        createdHeaders = true;
+        initLastCol = expectedHeaders.length;
+        initLastRow = 1;
+      } else if (initLastCol > 0 && expectedHeaders.length > 0) {
+        var existingHeaders = initSheet.getRange(1, 1, 1, initLastCol).getDisplayValues()[0]
+          .map(function(h) { return String(h || '').trim(); });
+        var existingNorms = existingHeaders.map(function(h) {
+          return normExtText_(h).replace(/[^a-z0-9]/g, '');
+        });
+        var extraHeaders = [];
+        for (var eh = 0; eh < expectedHeaders.length; eh++) {
+          var cand = expectedHeaders[eh];
+          var candNorm = normExtText_(cand).replace(/[^a-z0-9]/g, '');
+          if (candNorm && existingNorms.indexOf(candNorm) === -1) {
+            extraHeaders.push(cand);
+            existingNorms.push(candNorm);
+          }
+        }
+        if (extraHeaders.length > 0) {
+          initSheet.getRange(1, initLastCol + 1, 1, extraHeaders.length).setValues([extraHeaders]).setFontWeight('bold');
+          addedHeadersCount = extraHeaders.length;
+          initLastCol += extraHeaders.length;
+        }
+      }
+
+      SpreadsheetApp.flush();
+      var finalHeaders = initLastCol > 0
+        ? initSheet.getRange(1, 1, 1, initLastCol).getDisplayValues()[0].map(function(h) { return String(h || '').trim(); }).filter(Boolean)
+        : [];
+
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          initSupported: true,
+          createdSheet: resolvedInit.createdSheet,
+          createdHeaders: createdHeaders,
+          addedHeadersCount: addedHeadersCount,
+          sheetName: initSheet.getName(),
+          headers: finalHeaders,
+          totalRows: Math.max(0, initSheet.getLastRow() - 1)
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (action !== 'append_rows') {
       return ContentService
         .createTextOutput(JSON.stringify({ ok: false, error: 'Acción no soportada: ' + action }))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheetName = String(payload.sheetName || '').trim();
-    var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
-    if (!sheet && sheetName) {
-      sheet = ss.insertSheet(sheetName);
-    }
+    var resolvedWrite = resolveOrCreateExternalTargetSheet_(ss, sheetName);
+    var sheet = resolvedWrite.sheet;
     if (!sheet) {
       return ContentService
         .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
@@ -2666,6 +2768,10 @@ export function AdminSystemConfigTab({
   const [copiedExternalScript, setCopiedExternalScript] = useState<boolean>(false);
   const [showExternalScript, setShowExternalScript] = useState<boolean>(false);
   const [testingExternalId, setTestingExternalId] = useState<string | null>(null);
+  const [externalSaveFeedback, setExternalSaveFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [externalTestFeedback, setExternalTestFeedback] = useState<
     Record<
       string,
@@ -2676,6 +2782,27 @@ export function AdminSystemConfigTab({
       }
     >
   >({});
+
+  const persistExternalSourcesConfig = async (
+    nextConfig: SystemGeneralConfig,
+    successMessage = 'Fuentes externas de Google Sheets guardadas correctamente.'
+  ) => {
+    setExternalSaveFeedback(null);
+    const saved = await onSaveSystemConfig(nextConfig);
+    if (saved === false) {
+      setExternalSaveFeedback({
+        ok: false,
+        message:
+          'No se pudieron guardar los enlaces. Verifique que las URLs empiecen por https://docs.google.com/spreadsheets o https://script.google.com y vuelva a intentarlo.',
+      });
+      return false;
+    }
+    setExternalSaveFeedback({
+      ok: true,
+      message: successMessage,
+    });
+    return true;
+  };
 
   useEffect(() => {
     if (!requestedSubTab) return;
@@ -4037,7 +4164,7 @@ export function AdminSystemConfigTab({
               <div className="max-w-3xl">
                 <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#B48A3E]">
                   <Database className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Bases de Datos Externas Conectadas (Solo Lectura y Búsqueda)</span>
+                  <span>Bases de Datos Externas Conectadas (Consulta y Registro en Google Sheets)</span>
                 </div>
                 <h3 className="mt-1 font-serif text-xl font-semibold text-[#1A1A1A]">
                   Google Sheets Adicionales: Gacetas Oficiales, Artículos Científicos y Futuras Colecciones
@@ -4045,7 +4172,7 @@ export function AdminSystemConfigTab({
                 <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
                   Conecte hojas de cálculo independientes (como <strong>Gacetas Oficiales - Decretos</strong>,{' '}
                   <strong>Gacetas Oficiales - Nacionalización</strong> o <strong>Artículos Científicos</strong> de revistas arbitradas) para que el{' '}
-                  <strong>Catálogo Digital público</strong> y los módulos administrativos consulten y guarden registros directamente sin duplicar la plataforma. Puede pegar el enlace de Google Sheets (compartido en modo <em>Cualquier persona con el enlace: Lector</em>) o el enlace de un Web App de Apps Script (necesario para escribir desde el sistema).
+                  <strong>Catálogo Digital público</strong> y los módulos administrativos consulten y guarden registros directamente sin duplicar la plataforma. Para poder registrar artículos o gacetas desde la plataforma y crear la pestaña/columnas automáticamente, pegue el enlace de un Web App de Apps Script (<code>/exec</code>) y pulse <strong>Probar y guardar conexión</strong>.
                 </p>
               </div>
 
@@ -4071,10 +4198,15 @@ export function AdminSystemConfigTab({
                             description:
                               'Índice hemerográfico de artículos científicos publicados en revistas arbitradas, boletines y anuarios.',
                           };
-                          onChangeSystemConfig({
+                          const nextConfig: SystemGeneralConfig = {
                             ...systemConfig,
                             externalGazetteSources: [...currentSources, sciSource],
-                          });
+                          };
+                          onChangeSystemConfig(nextConfig);
+                          void persistExternalSourcesConfig(
+                            nextConfig,
+                            'Se agregó la ficha de Artículos Científicos. Ahora pegue su enlace /exec y pulse «Probar y guardar conexión».'
+                          );
                         }}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#FFFBEB] border border-[#F59E0B] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
@@ -4098,6 +4230,7 @@ export function AdminSystemConfigTab({
                           enabledInPublicCatalog: true,
                           description: '',
                         };
+                        setExternalSaveFeedback(null);
                         onChangeSystemConfig({
                           ...systemConfig,
                           externalGazetteSources: [...currentSources, newSource],
@@ -4112,7 +4245,7 @@ export function AdminSystemConfigTab({
                     <button
                       type="button"
                       disabled={savingSystem}
-                      onClick={() => void onSaveSystemConfig()}
+                      onClick={() => void persistExternalSourcesConfig(systemConfig)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
@@ -4123,6 +4256,20 @@ export function AdminSystemConfigTab({
               </div>
             </div>
 
+            {externalSaveFeedback && (
+              <div
+                role={externalSaveFeedback.ok ? 'status' : 'alert'}
+                className={`px-4 py-2.5 rounded-md border text-xs flex items-center gap-2 ${
+                  externalSaveFeedback.ok
+                    ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                }`}
+              >
+                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{externalSaveFeedback.message}</span>
+              </div>
+            )}
+
             <div className="space-y-4">
               {(systemConfig.externalGazetteSources ?? []).map((src, index) => {
                 const testState = externalTestFeedback[src.id];
@@ -4130,15 +4277,23 @@ export function AdminSystemConfigTab({
                 const updateSourceField = (patch: Partial<ExternalSheetSourceConfig>) => {
                   const list = [...(systemConfig.externalGazetteSources ?? [])];
                   list[index] = { ...src, ...patch };
+                  setExternalSaveFeedback(null);
                   onChangeSystemConfig({
                     ...systemConfig,
                     externalGazetteSources: list,
                   });
                 };
 
+                const looksLikeScientificButGeneric =
+                  src.schemaType === 'generic' &&
+                  /art[ií]cul|cient[ií]f|revista|bolet[ií]n|publicaci[oó]n/i.test(
+                    `${src.name} ${src.sheetName}`
+                  );
+
                 const handleTestSource = async () => {
                   if (!authToken) return;
                   setTestingExternalId(src.id);
+                  setExternalSaveFeedback(null);
                   try {
                     const res = await fetch('/api/admin/external-sheets/test', {
                       method: 'POST',
@@ -4167,11 +4322,24 @@ export function AdminSystemConfigTab({
                       },
                     }));
                     if (data.ok) {
-                      updateSourceField({
+                      const updatedPatch: Partial<ExternalSheetSourceConfig> = {
                         lastRowCount: data.totalRows ?? src.lastRowCount,
                         lastStatus: (data.message || '').slice(0, 200),
                         lastTestedAt: new Date().toISOString(),
-                      });
+                      };
+                      const list = [...(systemConfig.externalGazetteSources ?? [])];
+                      list[index] = { ...src, ...updatedPatch };
+                      const nextConfig: SystemGeneralConfig = {
+                        ...systemConfig,
+                        externalGazetteSources: list,
+                      };
+                      onChangeSystemConfig(nextConfig);
+                      if (canCreateEditSystem) {
+                        await persistExternalSourcesConfig(
+                          nextConfig,
+                          `«${src.name}» verificada y guardada correctamente en la plataforma.`
+                        );
+                      }
                     }
                   } catch {
                     setExternalTestFeedback((prev) => ({
@@ -4211,11 +4379,15 @@ export function AdminSystemConfigTab({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          disabled={isTesting || !src.sourceUrl.trim()}
+                          disabled={isTesting || savingSystem || !src.sourceUrl.trim()}
                           onClick={() => void handleTestSource()}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-white border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          <span>{isTesting ? 'Probando...' : 'Probar conexión'}</span>
+                          <span>
+                            {isTesting
+                              ? 'Conectando y preparando hoja...'
+                              : 'Probar y guardar conexión'}
+                          </span>
                         </button>
 
                         {canCreateEditSystem && (
@@ -4225,6 +4397,7 @@ export function AdminSystemConfigTab({
                               const nextList = (
                                 systemConfig.externalGazetteSources ?? []
                               ).filter((item) => item.id !== src.id);
+                              setExternalSaveFeedback(null);
                               onChangeSystemConfig({
                                 ...systemConfig,
                                 externalGazetteSources: nextList,
@@ -4239,6 +4412,37 @@ export function AdminSystemConfigTab({
                         )}
                       </div>
                     </div>
+
+                    {looksLikeScientificButGeneric && canCreateEditSystem && (
+                      <div className="px-3.5 py-2.5 bg-[#FFFBEB] border border-[#FDE68A] rounded-md flex flex-wrap items-center justify-between gap-2 text-xs text-[#92400E]">
+                        <span>
+                          Esta fuente está en <strong>Tabla Genérica</strong>. Para que aparezca en el módulo <strong>Artículos Científicos</strong>, cambie su estructura a <strong>Artículos Científicos Arbitrados</strong>.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const list = [...(systemConfig.externalGazetteSources ?? [])];
+                            list[index] = {
+                              ...src,
+                              schemaType: 'scientific_articles',
+                              sheetName: src.sheetName.trim() || 'Artículos Científicos',
+                            };
+                            const nextConfig: SystemGeneralConfig = {
+                              ...systemConfig,
+                              externalGazetteSources: list,
+                            };
+                            onChangeSystemConfig(nextConfig);
+                            void persistExternalSourcesConfig(
+                              nextConfig,
+                              `«${src.name}» configurada como Artículos Científicos Arbitrados y guardada.`
+                            );
+                          }}
+                          className="px-2.5 py-1 bg-white border border-[#F59E0B] text-[#92400E] font-medium rounded hover:bg-[#FEF3C7] cursor-pointer"
+                        >
+                          Cambiar a Artículos Científicos y guardar
+                        </button>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                       <div className="md:col-span-4">
@@ -4293,7 +4497,7 @@ export function AdminSystemConfigTab({
                           value={src.sheetName}
                           disabled={!canCreateEditSystem}
                           onChange={(e) => updateSourceField({ sheetName: e.target.value })}
-                          placeholder="Ej. DATA o Gacetas Oficiales - Nacionalización"
+                          placeholder="Ej. Artículos Científicos o DATA"
                           className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A] font-mono"
                         />
                       </div>
@@ -4307,7 +4511,21 @@ export function AdminSystemConfigTab({
                           value={src.sourceUrl}
                           disabled={!canCreateEditSystem}
                           onChange={(e) => updateSourceField({ sourceUrl: e.target.value })}
-                          placeholder="https://docs.google.com/spreadsheets/d/.../edit o https://script.google.com/macros/s/.../exec"
+                          onBlur={(e) => {
+                            const val = e.target.value.trim();
+                            if (
+                              canCreateEditSystem &&
+                              /^https:\/\/(docs\.google\.com\/spreadsheets|script\.google\.com|script\.googleusercontent\.com)\//i.test(
+                                val
+                              )
+                            ) {
+                              void persistExternalSourcesConfig(
+                                systemConfig,
+                                `Enlace de «${src.name}» guardado automáticamente.`
+                              );
+                            }
+                          }}
+                          placeholder="https://script.google.com/macros/s/.../exec o https://docs.google.com/spreadsheets/d/.../edit"
                           className="w-full px-3 py-2 text-xs font-mono bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                         />
                       </div>
@@ -4353,6 +4571,20 @@ export function AdminSystemConfigTab({
               })}
             </div>
 
+            {canCreateEditSystem && (
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingSystem}
+                  onClick={() => void persistExternalSourcesConfig(systemConfig)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                  <span>{savingSystem ? 'Guardando...' : 'Guardar fuentes externas'}</span>
+                </button>
+              </div>
+            )}
+
             {/* Optional Scalable Apps Script Helper for 60k+ row spreadsheets */}
             <div className="pt-2 border-t border-[#E2E8F0]">
               <button
@@ -4361,15 +4593,15 @@ export function AdminSystemConfigTab({
                 className="text-xs font-medium text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-4 cursor-pointer"
               >
                 {showExternalScript
-                  ? 'Ocultar código Apps Script opcional para hojas de 60.000+ filas'
-                  : 'Ver código Google Apps Script opcional para bases masivas (60.000+ filas o hojas privadas)'}
+                  ? 'Ocultar código Apps Script para bases externas (Gacetas y Artículos Científicos)'
+                  : 'Ver código Google Apps Script para conectar bases externas (Gacetas y Artículos Científicos)'}
               </button>
 
               {showExternalScript && (
                 <div className="mt-3 p-4 bg-[#F9F9F7] border border-[#E2E8F0] rounded-md space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-[#4A5568] max-w-3xl">
-                      Si prefiere no compartir la hoja públicamente como <em>Lector</em> o si supera las 50.000 filas (como Nacionalización), pegue este script en <strong>Extensiones → Apps Script</strong> dentro de ese Google Sheet, impleméntelo como <strong>Aplicación web (Cualquier persona)</strong> y pegue su URL <code>/exec</code> arriba. Si ya tenía una versión anterior implementada, al pegar el nuevo código haga clic en <strong>Implementar → Gestionar implementaciones → Editar (lápiz) → Versión: Nueva versión → Implementar</strong>.
+                      En un Google Sheet nuevo (o existente), abra <strong>Extensiones → Apps Script</strong>, pegue este código, impleméntelo como <strong>Aplicación web (Acceso: Cualquier persona)</strong> y pegue su URL <code>/exec</code> arriba. Al pulsar <strong>Probar y guardar conexión</strong>, la plataforma creará automáticamente la pestaña y todas sus columnas. Si ya tenía una versión anterior implementada, vaya a <strong>Implementar → Gestionar implementaciones → Editar (lápiz) → Versión: Nueva versión → Implementar</strong>.
                     </p>
                     <button
                       type="button"
@@ -4394,7 +4626,7 @@ export function AdminSystemConfigTab({
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Copiar script de Gacetas</span>
+                          <span>Copiar script para Google Sheets</span>
                         </>
                       )}
                     </button>

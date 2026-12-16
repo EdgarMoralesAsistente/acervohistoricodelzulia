@@ -2234,7 +2234,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   // --- Handlers: System Config, Calendar Availability & Google Sheets ---
   const persistSystemConfig = useCallback(
-    async (targetConfig: SystemGeneralConfig, silent = false) => {
+    async (targetConfig: SystemGeneralConfig, silent = false): Promise<boolean> => {
       setSavingSystem(true);
       if (!silent) {
         setStatusFeedback('');
@@ -2251,7 +2251,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         });
         if (res.status === 401) {
           setAuthToken('');
-          return;
+          return false;
         }
         const data = (await res.json()) as {
           systemConfig?: SystemGeneralConfig;
@@ -2260,7 +2260,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         };
         if (!res.ok || !data.systemConfig) {
           setStatusError(data.error || 'No se pudo guardar la configuración general.');
-          return;
+          return false;
         }
         setSystemConfig({
           ...DEFAULT_SYSTEM_CONFIG_FALLBACK,
@@ -2275,8 +2275,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         }
         setStatusFeedback('Configuración general institucional guardada.');
         notifySyncChange('admin');
+        return true;
       } catch {
         setStatusError('Error de conexión al guardar la configuración general.');
+        return false;
       } finally {
         setSavingSystem(false);
       }
@@ -2298,12 +2300,14 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
-  const handleSaveSystemConfig = async () => {
+  const handleSaveSystemConfig = async (
+    overrideConfig?: SystemGeneralConfig
+  ): Promise<boolean> => {
     if (systemConfigSaveTimerRef.current !== null) {
       window.clearTimeout(systemConfigSaveTimerRef.current);
       systemConfigSaveTimerRef.current = null;
     }
-    await persistSystemConfig(systemConfig, false);
+    return persistSystemConfig(overrideConfig ?? systemConfig, false);
   };
 
   const persistAvailability = useCallback(

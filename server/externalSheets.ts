@@ -1123,6 +1123,71 @@ function filterIndexedRecords(
   });
 }
 
+export function getExpectedExternalSheetHeaders(
+  schemaType: ExternalSheetSchemaType
+): string[] {
+  if (schemaType === 'decrees') {
+    return [
+      'FECHA',
+      'DIA',
+      'MES',
+      'AÑO',
+      'N° GACETA',
+      'ORDINARIA / EXTRAORDINARIA',
+      'DECRETO N°',
+      'ENTE',
+      'SUMARIO',
+      'Imagen de la Gaceta',
+    ];
+  }
+  if (schemaType === 'naturalizations') {
+    return [
+      'N° de Gaceta Oficial',
+      'Tipo de Gaceta Oficial',
+      'Año de la Gaceta Oficial',
+      'Fecha de la Gaceta Oficial',
+      'Página',
+      'Columna',
+      'Línea',
+      'Expediente',
+      'Nombre de la Persona',
+      'Cédula',
+      'Fecha de Transcripción',
+      'Transcriptor',
+      'Imagen de la Gaceta Oficial',
+    ];
+  }
+  if (schemaType === 'scientific_articles') {
+    return [
+      'Tipo de Publicación',
+      'Nombre de la Publicación',
+      'Institución Editora',
+      'ISSN',
+      'Volumen',
+      'Número / Edición',
+      'Año',
+      'Fecha de Publicación',
+      'Título del Artículo',
+      'Autor(es)',
+      'Filiación / Institución del Autor',
+      'Área Temática / Disciplina',
+      'Palabras Clave',
+      'Resumen',
+      'Abstract',
+      'Artículo',
+      'Páginas',
+      'DOI / Código de Referencia',
+      'Bibliografía',
+      'Idioma',
+      'URL de la Imagen',
+      'URL del Artículo / PDF',
+      'Catalogador',
+      'Fecha de Registro',
+    ];
+  }
+  return [];
+}
+
 export async function testExternalSheetSource(
   source: ExternalSheetSourceConfig
 ): Promise<{
@@ -1146,6 +1211,53 @@ export async function testExternalSheetSource(
   }
 
   if (validated.kind === 'apps_script') {
+    const expectedHeaders = getExpectedExternalSheetHeaders(source.schemaType);
+    const initRes = await postExternalAppsScriptJson(validated.normalizedUrl, {
+      action: 'init_sheet',
+      sheetName: source.sheetName.trim(),
+      schemaType: source.schemaType,
+      headers: expectedHeaders,
+    });
+
+    if (initRes.ok && initRes.json?.ok === true && initRes.json?.initSupported === true) {
+      const totalRows =
+        typeof initRes.json.totalRows === 'number' && Number.isFinite(initRes.json.totalRows)
+          ? initRes.json.totalRows
+          : 0;
+      const headers = Array.isArray(initRes.json.headers)
+        ? initRes.json.headers.map((h) => String(h || '').trim()).filter(Boolean)
+        : expectedHeaders;
+      const activeTabName =
+        typeof initRes.json.sheetName === 'string' && initRes.json.sheetName.trim()
+          ? initRes.json.sheetName.trim()
+          : source.sheetName || 'hoja activa';
+      const createdSheet = initRes.json.createdSheet === true;
+      const createdHeaders = initRes.json.createdHeaders === true;
+      const addedHeadersCount =
+        typeof initRes.json.addedHeadersCount === 'number' ? initRes.json.addedHeadersCount : 0;
+
+      let statusNote = `Conexión exitosa (Apps Script escalable): ${totalRows.toLocaleString(
+        'es-VE'
+      )} registros detectados en «${activeTabName}».`;
+      if (createdSheet || createdHeaders) {
+        statusNote = `Conexión exitosa: se preparó automáticamente la pestaña «${activeTabName}» con ${headers.length} columnas listas en Google Sheets (${totalRows.toLocaleString(
+          'es-VE'
+        )} registros).`;
+      } else if (addedHeadersCount > 0) {
+        statusNote = `Conexión exitosa: se sincronizó la pestaña «${activeTabName}» y se agregaron ${addedHeadersCount} columna(s) nueva(s) (${totalRows.toLocaleString(
+          'es-VE'
+        )} registros).`;
+      }
+
+      return {
+        ok: true,
+        totalRows,
+        headers,
+        sampleRecords: [],
+        message: statusNote,
+      };
+    }
+
     const infoUrl = new URL(validated.normalizedUrl);
     infoUrl.searchParams.set('action', 'info');
     if (source.sheetName.trim()) {
