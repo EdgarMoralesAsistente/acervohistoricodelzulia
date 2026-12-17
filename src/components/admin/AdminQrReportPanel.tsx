@@ -30,6 +30,7 @@ import {
 import type { GeneratedReportPdf } from '../../utils/reportPdf';
 import { InstitutionMultiSelect } from './InstitutionMultiSelect';
 import { QrScannerBox } from './QrScannerBox';
+import { AuthorAttributionLink } from '../AuthorContactModal';
 
 interface AdminQrReportPanelProps {
   inventory: InventoryRecord[];
@@ -1486,13 +1487,7 @@ export function AdminQrReportPanel({
         <div className="pt-3 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
           <span>Reporte de etiquetas QR · {systemConfig.institutionName}</span>
           <span>
-            Diseño y desarrollo de la plataforma:{' '}
-            <a
-              href="mailto:edgarmorales.asistente@gmail.com"
-              className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
-            >
-              Lcdo. Edgar Morales
-            </a>
+            <AuthorAttributionLink linkClassName="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2 cursor-pointer" />
           </span>
         </div>
       </div>

@@ -243,3 +243,46 @@ export async function sendTestEmailViaDirectSmtp(params: {
     };
   }
 }
+
+export async function sendSingleEmailViaDirectSmtp(params: {
+  recipientEmail: string;
+  senderName: string;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+}): Promise<{ ok: boolean; message: string; senderEmail?: string }> {
+  const cfg = resolveDirectSmtpConfig();
+  if (!cfg) {
+    return {
+      ok: false,
+      message: 'El envío directo por Gmail/SMTP no está configurado.',
+    };
+  }
+
+  const transporter = nodemailer.createTransport(cfg.transporterOptions);
+  const safeSenderName = (params.senderName || 'Acervo Histórico del Estado Zulia')
+    .replace(/["\r\n]/g, '')
+    .trim();
+
+  try {
+    await transporter.sendMail({
+      from: `"${safeSenderName}" <${cfg.senderEmail}>`,
+      to: params.recipientEmail,
+      subject: params.subject,
+      text: params.textBody,
+      html: params.htmlBody,
+    });
+    return {
+      ok: true,
+      senderEmail: cfg.senderEmail,
+      message: `Mensaje enviado exitosamente hacia ${params.recipientEmail}.`,
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Error SMTP';
+    return {
+      ok: false,
+      senderEmail: cfg.senderEmail,
+      message: `No se pudo enviar el correo desde ${cfg.senderEmail}: ${detail}`,
+    };
+  }
+}

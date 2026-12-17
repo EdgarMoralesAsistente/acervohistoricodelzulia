@@ -14,6 +14,7 @@ import {
   downloadGeneratedPdf,
   type GeneratedReportPdf,
 } from '../../utils/reportPdf';
+import { AuthorAttributionLink } from '../AuthorContactModal';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -249,13 +250,7 @@ export function ReportPdfPreviewModal({
         <div className="px-5 py-2 bg-white border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] shrink-0">
           <span>Documento institucional · Vista previa</span>
           <span>
-            Diseño y desarrollo de la plataforma:{' '}
-            <a
-              href="mailto:edgarmorales.asistente@gmail.com"
-              className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
-            >
-              Lcdo. Edgar Morales
-            </a>
+            <AuthorAttributionLink linkClassName="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2 cursor-pointer" />
           </span>
         </div>
       </div>

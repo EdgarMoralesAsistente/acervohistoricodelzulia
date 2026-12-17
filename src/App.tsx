@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CalendarCheck, CheckCircle2, MailX, RotateCcw, X } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { ArchiveNetworkSection } from './components/ArchiveNetworkSection';
+import { AuthorContactModal } from './components/AuthorContactModal';
 import { BulletinModal } from './components/BulletinModal';
 import { CatalogSearchSubpage } from './components/CatalogSearchSubpage';
 import { CollectionsSection } from './components/CollectionsSection';
@@ -966,7 +967,12 @@ export default function App() {
   };
 
   if (viewMode === 'admin') {
-    return <AdminPortal onExitAdmin={handleExitAdmin} />;
+    return (
+      <>
+        <AdminPortal onExitAdmin={handleExitAdmin} />
+        <AuthorContactModal />
+      </>
+    );
   }
 
   return (
@@ -1359,6 +1365,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <AuthorContactModal />
     </div>
   );
 }

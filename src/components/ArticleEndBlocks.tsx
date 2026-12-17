@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Link2, Mail, Share2 } from 'lucide-react';
+import { AuthorAttributionLink } from './AuthorContactModal';
 
 export interface ArticleFooterInstitution {
   name: string;
@@ -256,13 +257,7 @@ export function ArticleInstitutionalFooter({
           </a>
         </div>
         <p className="text-[10px] text-[#CBD5E1]/75">
-          Diseño y desarrollo de la plataforma:{' '}
-          <a
-            href="mailto:edgarmorales.asistente@gmail.com"
-            className="text-[#E6C98F]/90 hover:text-white underline underline-offset-2 transition-colors"
-          >
-            Lcdo. Edgar Morales
-          </a>
+          <AuthorAttributionLink linkClassName="text-[#E6C98F]/90 hover:text-white underline underline-offset-2 transition-colors cursor-pointer" />
         </p>
       </div>
     </footer>

@@ -58,6 +58,7 @@ import {
   ArticleShareSection,
 } from '../ArticleEndBlocks';
 import { ArticleSectionRenderer } from '../ArticleSectionRenderer';
+import { AuthorAttributionLink } from '../AuthorContactModal';
 
 interface CampaignComposerPayload {
   id?: string;
@@ -4767,13 +4768,7 @@ export function AdminBlogTab({
                         </a>
                       </div>
                       <p className="text-[9.5px] text-[#94A3B8]">
-                        Diseño y desarrollo de la plataforma:{' '}
-                        <a
-                          href="mailto:edgarmorales.asistente@gmail.com"
-                          className="text-[#E6C98F] hover:text-white underline"
-                        >
-                          Lcdo. Edgar Morales
-                        </a>
+                        <AuthorAttributionLink linkClassName="text-[#E6C98F] hover:text-white underline cursor-pointer" />
                       </p>
                     </div>
 

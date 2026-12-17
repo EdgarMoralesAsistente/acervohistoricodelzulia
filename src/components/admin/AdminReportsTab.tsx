@@ -29,6 +29,7 @@ import { AdminQrReportPanel } from './AdminQrReportPanel';
 import { InstitutionMultiSelect } from './InstitutionMultiSelect';
 import { ReportChartsSection } from './ReportChartsSection';
 import { ReportPdfPreviewModal } from './ReportPdfPreviewModal';
+import { AuthorAttributionLink } from '../AuthorContactModal';
 
 interface AdminReportsTabProps {
   reservations: ReadingRoomReservation[];
@@ -2023,13 +2024,7 @@ export function AdminReportsTab({
             <div className="pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4A5568]">
               <p>{signerNote}</p>
               <p className="text-[11px] text-[#64748B] shrink-0">
-                Diseño y desarrollo de la plataforma:{' '}
-                <a
-                  href="mailto:edgarmorales.asistente@gmail.com"
-                  className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
-                >
-                  Lcdo. Edgar Morales
-                </a>
+                <AuthorAttributionLink linkClassName="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2 cursor-pointer" />
               </p>
             </div>
           </div>

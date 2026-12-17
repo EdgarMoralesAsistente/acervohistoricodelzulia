@@ -1,6 +1,7 @@
 import { Mail, MapPin, Clock } from 'lucide-react';
 import { INSTITUTION_INFO } from '../data/collections';
 import type { InstitutionInfo } from '../types/archive';
+import { AuthorAttributionLink } from './AuthorContactModal';
 
 interface FooterProps {
   institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
@@ -167,13 +168,7 @@ export function Footer({
             <p>Acceso público a la memoria documental y patrimonio bibliográfico regional.</p>
           </div>
           <p className="text-[11px] text-[#CBD5E1]/75 sm:text-right">
-            Diseño y desarrollo de la plataforma:{' '}
-            <a
-              href="mailto:edgarmorales.asistente@gmail.com"
-              className="text-[#E6C98F]/90 hover:text-white underline underline-offset-2 transition-colors"
-            >
-              Lcdo. Edgar Morales
-            </a>
+            <AuthorAttributionLink linkClassName="text-[#E6C98F]/90 hover:text-white underline underline-offset-2 transition-colors cursor-pointer" />
           </p>
         </div>
       </div>

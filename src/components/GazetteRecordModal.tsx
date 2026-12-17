@@ -282,6 +282,28 @@ export function GazetteRecordModal({
                 </dd>
               </div>
 
+              {(record.transcriptor || record.transcriptionDate) && (
+                <>
+                  <div>
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                      Transcriptor
+                    </dt>
+                    <dd className="mt-1 text-sm text-[#1A1A1A]">
+                      {record.transcriptor || 'No especificado'}
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
+                      Fecha de Transcripción
+                    </dt>
+                    <dd className="mt-1 text-sm font-mono tabular-nums text-[#1A1A1A]">
+                      {record.transcriptionDate || 'No especificada'}
+                    </dd>
+                  </div>
+                </>
+              )}
+
               <div className="md:col-span-2 pt-3 border-t border-[#E2E8F0]">
                 <dt className="text-[11px] font-medium uppercase tracking-wider text-[#4A5568]">
                   Sumario

@@ -4611,7 +4611,7 @@ export function AdminSystemConfigTab({
                           className="w-full px-3 py-2 text-xs sm:text-sm bg-white border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                         >
                           <option value="decrees">
-                            Gacetas Oficiales - Decretos (10 col.: FECHA, DIA, MES, AÑO, N° GACETA, DECRETO N°, ENTE, SUMARIO, Imagen)
+                            Gacetas Oficiales - Decretos (12 col.: FECHA, DIA, MES, AÑO, N° GACETA, DECRETO N°, ENTE, SUMARIO, Transcriptor, Fecha de Transcripción, Imagen)
                           </option>
                           <option value="naturalizations">
                             Gacetas Oficiales - Nacionalización (13 col.: N° Gaceta, Tipo, Año, Fecha, Pág/Col/Lín, Expediente, Persona, Cédula, Imagen)

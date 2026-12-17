@@ -454,6 +454,8 @@ export interface GazetteDecreeRecord {
   decreeNumber: string;
   ente: string;
   sumario: string;
+  transcriptionDate?: string;
+  transcriptor?: string;
   imageUrl: string;
 }
 

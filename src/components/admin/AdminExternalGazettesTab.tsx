@@ -93,6 +93,8 @@ interface DecreeCommonState {
   fechaYear: string;
   gazetteRomanYear: string;
   imageUrl: string;
+  transcriptor: string;
+  transcriptionDate: string;
 }
 
 interface DecreeItemDraft {
@@ -122,7 +124,7 @@ interface NaturalizationPersonDraft {
   expediente: string;
 }
 
-function createEmptyDecreeCommon(): DecreeCommonState {
+function createEmptyDecreeCommon(staffName = ''): DecreeCommonState {
   return {
     gazetteNumber: '',
     gazetteType: 'Ordinaria',
@@ -131,6 +133,8 @@ function createEmptyDecreeCommon(): DecreeCommonState {
     fechaYear: '',
     gazetteRomanYear: '',
     imageUrl: '',
+    transcriptor: staffName.trim(),
+    transcriptionDate: getTodayTranscriptionDate(),
   };
 }
 
@@ -210,8 +214,8 @@ export function AdminExternalGazettesTab({
     sources.find((s) => s.id === selectedSourceId) ?? sources[0] ?? null;
 
   // Decrees form state
-  const [decreeCommon, setDecreeCommon] = useState<DecreeCommonState>(
-    createEmptyDecreeCommon
+  const [decreeCommon, setDecreeCommon] = useState<DecreeCommonState>(() =>
+    createEmptyDecreeCommon(currentStaffName)
   );
   const [decreeItems, setDecreeItems] = useState<DecreeItemDraft[]>(() => [
     createEmptyDecreeItem(),
@@ -228,6 +232,15 @@ export function AdminExternalGazettesTab({
   ]);
   const [keepNatGazetteOnSave, setKeepNatGazetteOnSave] =
     useState<boolean>(true);
+
+  useEffect(() => {
+    if (currentStaffName && !decreeCommon.transcriptor.trim()) {
+      setDecreeCommon((prev) => ({
+        ...prev,
+        transcriptor: currentStaffName.trim(),
+      }));
+    }
+  }, [currentStaffName, decreeCommon.transcriptor]);
 
   useEffect(() => {
     if (currentStaffName && !natCommon.transcriptor.trim()) {
@@ -297,7 +310,7 @@ export function AdminExternalGazettesTab({
     setSubmitFeedback(null);
     if (!selectedSource) return;
     if (selectedSource.schemaType === 'decrees') {
-      setDecreeCommon(createEmptyDecreeCommon());
+      setDecreeCommon(createEmptyDecreeCommon(currentStaffName));
       setDecreeItems([createEmptyDecreeItem()]);
       return;
     }
@@ -345,6 +358,8 @@ export function AdminExternalGazettesTab({
         decreeNumber: item.decreeNumber.trim(),
         ente: item.ente.trim(),
         sumario: item.sumario.trim(),
+        transcriptionDate: decreeCommon.transcriptionDate.trim(),
+        transcriptor: decreeCommon.transcriptor.trim(),
         imageUrl: decreeCommon.imageUrl.trim(),
       }));
     } else if (selectedSource.schemaType === 'naturalizations') {
@@ -448,7 +463,7 @@ export function AdminExternalGazettesTab({
           createEmptyDecreeItem(keepDecreeGazetteOnSave ? lastEnte : ''),
         ]);
         if (!keepDecreeGazetteOnSave) {
-          setDecreeCommon(createEmptyDecreeCommon());
+          setDecreeCommon(createEmptyDecreeCommon(currentStaffName));
         }
       } else if (selectedSource.schemaType === 'naturalizations') {
         const lastPerson = natPersons[natPersons.length - 1];
@@ -552,7 +567,7 @@ export function AdminExternalGazettesTab({
                     Esquema:{' '}
                     <span className="font-medium">
                       {src.schemaType === 'decrees'
-                        ? 'Decretos (10 col.)'
+                        ? 'Decretos (12 col.)'
                         : src.schemaType === 'naturalizations'
                           ? 'Nacionalización (13 col.)'
                           : 'Tabla Genérica'}
@@ -672,19 +687,19 @@ export function AdminExternalGazettesTab({
             {/* =================================================================== */}
             {selectedSource.schemaType === 'decrees' && (
               <>
-                {/* Paso 1: Datos comunes de la Gaceta */}
+                {/* Paso 1: Datos comunes de la Gaceta y Transcripción */}
                 <fieldset className="space-y-4">
                   <div className="pb-2 border-b border-[#E2E8F0]">
                     <legend className="text-sm font-semibold text-[#0F2C59]">
-                      1. Datos comunes de la Gaceta Oficial
+                      1. Datos comunes de la Gaceta Oficial y Transcripción
                     </legend>
                     <p className="text-xs text-[#4A5568] mt-0.5">
                       Estos datos se aplicarán automáticamente a todos los decretos que agregue en esta misma Gaceta.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-                    <div className="lg:col-span-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
+                    <div className="lg:col-span-4">
                       <label
                         htmlFor="dec-gaceta-num"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -707,7 +722,7 @@ export function AdminExternalGazettesTab({
                       />
                     </div>
 
-                    <div className="lg:col-span-2">
+                    <div className="lg:col-span-4">
                       <label
                         htmlFor="dec-tipo"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -733,7 +748,7 @@ export function AdminExternalGazettesTab({
                       </select>
                     </div>
 
-                    <div className="lg:col-span-2">
+                    <div className="lg:col-span-4">
                       <label
                         htmlFor="dec-ano-romano"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -755,7 +770,7 @@ export function AdminExternalGazettesTab({
                       />
                     </div>
 
-                    <div className="lg:col-span-1">
+                    <div className="lg:col-span-3">
                       <label
                         htmlFor="dec-dia"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -775,7 +790,7 @@ export function AdminExternalGazettesTab({
                       />
                     </div>
 
-                    <div className="lg:col-span-2">
+                    <div className="lg:col-span-5">
                       <label
                         htmlFor="dec-mes"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -798,7 +813,7 @@ export function AdminExternalGazettesTab({
                       </select>
                     </div>
 
-                    <div className="lg:col-span-1">
+                    <div className="lg:col-span-4">
                       <label
                         htmlFor="dec-fecha-anio"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -821,7 +836,7 @@ export function AdminExternalGazettesTab({
                       />
                     </div>
 
-                    <div className="sm:col-span-2 lg:col-span-2">
+                    <div className="sm:col-span-2 lg:col-span-6">
                       <label
                         htmlFor="dec-imagen"
                         className="block text-xs font-medium text-[#1A1A1A] mb-1"
@@ -840,6 +855,50 @@ export function AdminExternalGazettesTab({
                         }
                         placeholder="https://drive.google.com/file/d/..."
                         className="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label
+                        htmlFor="dec-transcriptor"
+                        className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                      >
+                        Transcriptor
+                      </label>
+                      <input
+                        id="dec-transcriptor"
+                        type="text"
+                        value={decreeCommon.transcriptor}
+                        onChange={(e) =>
+                          setDecreeCommon((prev) => ({
+                            ...prev,
+                            transcriptor: e.target.value,
+                          }))
+                        }
+                        placeholder="Ej. Edgar Morales"
+                        className="w-full px-3 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label
+                        htmlFor="dec-fecha-trans"
+                        className="block text-xs font-medium text-[#1A1A1A] mb-1"
+                      >
+                        Fecha de Transcripción
+                      </label>
+                      <input
+                        id="dec-fecha-trans"
+                        type="text"
+                        value={decreeCommon.transcriptionDate}
+                        onChange={(e) =>
+                          setDecreeCommon((prev) => ({
+                            ...prev,
+                            transcriptionDate: e.target.value,
+                          }))
+                        }
+                        placeholder="Ej. 15-dic-2026"
+                        className="w-full px-3 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59]"
                       />
                     </div>
                   </div>

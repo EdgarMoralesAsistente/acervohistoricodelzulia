@@ -60,6 +60,7 @@ import {
   AdminSystemConfigTab,
   type ConfigSection,
 } from './admin/AdminSystemConfigTab';
+import { AuthorAttributionLink } from './AuthorContactModal';
 
 interface AdminPortalProps {
   onExitAdmin: () => void;
@@ -2712,13 +2713,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             © {new Date().getFullYear()} {systemConfig.institutionName}
           </span>
           <span>
-            Diseño y desarrollo de la plataforma:{' '}
-            <a
-              href="mailto:edgarmorales.asistente@gmail.com"
-              className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
-            >
-              Lcdo. Edgar Morales
-            </a>
+            <AuthorAttributionLink linkClassName="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2 cursor-pointer" />
           </span>
         </footer>
       </div>
@@ -3452,13 +3447,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             © {new Date().getFullYear()} {systemConfig.institutionName} · Consola de Administración
           </span>
           <span>
-            Diseño y desarrollo de la plataforma:{' '}
-            <a
-              href="mailto:edgarmorales.asistente@gmail.com"
-              className="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2"
-            >
-              Lcdo. Edgar Morales
-            </a>
+            <AuthorAttributionLink linkClassName="text-[#0F2C59] hover:text-[#B48A3E] underline underline-offset-2 cursor-pointer" />
           </span>
         </footer>
       </div>

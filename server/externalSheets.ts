@@ -387,6 +387,11 @@ function mapRawRowToExternalRecord(
     ]);
     const ente = pickCell(cellMap, ['ENTE', 'Institución', 'Organismo']);
     const sumario = pickCell(cellMap, ['SUMARIO', 'Resumen', 'Descripción']);
+    const transcriptionDate = pickCell(cellMap, [
+      'Fecha de Transcripción',
+      'Fecha Transcripción',
+    ]);
+    const transcriptor = pickCell(cellMap, ['Transcriptor', 'Analista']);
     const imageUrl = pickCell(cellMap, [
       'Imagen de la Gaceta',
       'Imagen de la Cageta',
@@ -410,6 +415,8 @@ function mapRawRowToExternalRecord(
       decreeNumber,
       ente,
       sumario,
+      transcriptionDate,
+      transcriptor,
       imageUrl,
     };
 
@@ -1182,6 +1189,8 @@ export function getExpectedExternalSheetHeaders(
       'DECRETO N°',
       'ENTE',
       'SUMARIO',
+      'Fecha de Transcripción',
+      'Transcriptor',
       'Imagen de la Gaceta',
     ];
   }
@@ -1595,6 +1604,12 @@ function buildSanitizedExternalRows(
       const decreto = sanitizeExternalSheetCell(raw.decreeNumber ?? raw['DECRETO N°'] ?? '');
       const ente = sanitizeExternalSheetCell(raw.ente ?? raw.ENTE ?? '');
       const sumario = sanitizeExternalSheetCell(raw.sumario ?? raw.SUMARIO ?? '');
+      const fechaTrans = sanitizeExternalSheetCell(
+        raw.transcriptionDate ?? raw['Fecha de Transcripción'] ?? ''
+      );
+      const transcriptor = sanitizeExternalSheetCell(
+        raw.transcriptor ?? raw['Transcriptor'] ?? ''
+      );
       const imagen = sanitizeExternalSheetCell(raw.imageUrl ?? raw['Imagen de la Gaceta'] ?? '');
 
       if (!gaceta) {
@@ -1620,6 +1635,8 @@ function buildSanitizedExternalRows(
         'DECRETO N°': decreto,
         ENTE: ente,
         SUMARIO: sumario,
+        'Fecha de Transcripción': fechaTrans,
+        Transcriptor: transcriptor,
         'Imagen de la Gaceta': imagen,
       });
       continue;

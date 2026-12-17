@@ -26,6 +26,7 @@ import {
 import {
   getDirectMailConfigStatus,
   sendNewsletterViaDirectSmtp,
+  sendSingleEmailViaDirectSmtp,
   sendTestEmailViaDirectSmtp,
 } from './mailer.ts';
 import {
@@ -470,6 +471,16 @@ export function buildNewsletterEmailContent(params: {
     sanitizeOptionalCtaUrl(process.env.APP_URL) ||
     `https://acervohistoricozulia.gob.ve/${isPressKind ? '#prensa' : '#blog'}`;
 
+  let authorContactUrl = 'mailto:edgarmorales.asistente@gmail.com';
+  try {
+    const shareOrigin = new URL(resolvedShareUrl).origin;
+    if (shareOrigin && /^https?:\/\//i.test(shareOrigin)) {
+      authorContactUrl = `${shareOrigin}/?contacto=autor`;
+    }
+  } catch {
+    // Keep mailto fallback
+  }
+
   const shareText = `${params.subject} — ${params.institutionName}`;
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
     `${shareText}\n${resolvedShareUrl}`
@@ -687,7 +698,7 @@ export function buildNewsletterEmailContent(params: {
           <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.18);font-size:11px;color:#CBD5E1;">
             © ${new Date().getFullYear()} ${safeInst} · <a href="${escapeHtml(resolvedShareUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">${isPressKind ? 'Consultar Prensa y Eventos Digitales' : 'Consultar Blog y Catálogo Digital'}</a>
             <div style="margin-top:6px;font-size:10px;color:#94A3B8;">
-              Diseño y desarrollo de la plataforma: <a href="mailto:edgarmorales.asistente@gmail.com" style="color:#E6C98F;text-decoration:underline;">Lcdo. Edgar Morales</a>
+              Diseño y desarrollo de la plataforma: <a href="${escapeHtml(authorContactUrl)}" target="_blank" rel="noopener noreferrer" style="color:#E6C98F;text-decoration:underline;">Lcdo. Edgar Morales</a>
             </div>
           </div>
           ${unsubscribeHtml}
@@ -2234,6 +2245,209 @@ export function createApiApp(): express.Express {
 
     res.status(201).json({
       reservation: newReservation,
+    });
+  });
+
+  const authorContactRateMap = new Map<string, number[]>();
+  const ALLOWED_AUTHOR_SUBJECTS = new Set([
+    'Felicitar por la plataforma',
+    'Quiero una plataforma parecida',
+    'Otro',
+  ]);
+
+  // Public: Author contact form (routes directly to edgarmorales.asistente@gmail.com)
+  app.post('/api/public/author-contact', async (req, res) => {
+    const clientIp =
+      String(req.headers['x-forwarded-for'] || req.ip || 'unknown')
+        .split(',')[0]
+        .trim() || 'unknown';
+    const now = Date.now();
+    const recentHits = (authorContactRateMap.get(clientIp) || []).filter(
+      (ts) => now - ts < 10 * 60 * 1000
+    );
+    if (recentHits.length >= 5) {
+      res.status(429).json({
+        ok: false,
+        error:
+          'Ha realizado varios envíos seguidos. Por favor, espere unos minutos antes de enviar otra consulta.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const firstName = sanitizeText(body.firstName, 100).replace(/[\r\n]+/g, ' ');
+    const lastName = sanitizeText(body.lastName, 100).replace(/[\r\n]+/g, ' ');
+    const subjectOption = sanitizeText(body.subjectOption, 80);
+    const customSubject = sanitizeText(body.customSubject, 140).replace(/[\r\n]+/g, ' ');
+    const message = sanitizeText(body.message, 4000);
+
+    if (!firstName) {
+      res.status(400).json({ ok: false, error: 'El campo Nombre es obligatorio.' });
+      return;
+    }
+    if (!lastName) {
+      res.status(400).json({ ok: false, error: 'El campo Apellido es obligatorio.' });
+      return;
+    }
+    if (!ALLOWED_AUTHOR_SUBJECTS.has(subjectOption)) {
+      res.status(400).json({ ok: false, error: 'Seleccione un Asunto válido.' });
+      return;
+    }
+    if (subjectOption === 'Otro' && !customSubject) {
+      res.status(400).json({
+        ok: false,
+        error: 'Especifique cuál es el asunto cuando seleccione «Otro».',
+      });
+      return;
+    }
+    if (!message) {
+      res.status(400).json({ ok: false, error: 'El campo Consulta es obligatorio.' });
+      return;
+    }
+
+    const resolvedSubject =
+      subjectOption === 'Otro' ? `Otro: ${customSubject}` : subjectOption;
+
+    const store = await ensureConfigOnlyHydratedFromSheets();
+    const institutionName =
+      store.systemConfig.institutionName || 'Acervo Histórico del Estado Zulia';
+    const fullName = `${firstName} ${lastName}`.trim();
+    const portalOrigin = resolvePortalBaseUrl(req);
+    const sentAt = new Date().toLocaleString('es-VE', {
+      timeZone: 'America/Caracas',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+
+    const emailSubject = `[Contacto Plataforma] ${resolvedSubject} — ${fullName}`.slice(0, 180);
+    const textBody = [
+      `Nueva consulta desde la plataforma: ${institutionName}`,
+      `Fecha y hora: ${sentAt}`,
+      `Origen: ${portalOrigin}`,
+      '',
+      `Nombre: ${firstName}`,
+      `Apellido: ${lastName}`,
+      `Asunto: ${resolvedSubject}`,
+      '',
+      'Consulta:',
+      message,
+    ].join('\n');
+
+    const htmlBody = `
+      <div style="background:#F9F9F7;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1A1A1A;">
+        <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden;">
+          <div style="background:#0F2C59;padding:20px 24px;color:#FFFFFF;border-bottom:3px solid #B48A3E;">
+            <p style="margin:0;font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:#E6C98F;font-weight:700;">
+              Contacto · Diseño y Desarrollo de la Plataforma
+            </p>
+            <h1 style="margin:6px 0 0 0;font-family:Georgia,serif;font-size:20px;font-weight:600;color:#FFFFFF;">
+              ${escapeHtml(institutionName)}
+            </h1>
+          </div>
+          <div style="padding:22px 24px;">
+            <p style="margin:0 0 14px 0;font-size:13px;color:#4A5568;">
+              Un visitante ha enviado una consulta mediante el formulario de contacto de autoría de la plataforma:
+            </p>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;">
+              <tr>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;width:130px;color:#0F2C59;">Nombre</td>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;">${escapeHtml(firstName)}</td>
+              </tr>
+              <tr>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;color:#0F2C59;">Apellido</td>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;">${escapeHtml(lastName)}</td>
+              </tr>
+              <tr>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;color:#0F2C59;">Asunto</td>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;font-weight:600;">${escapeHtml(resolvedSubject)}</td>
+              </tr>
+              <tr>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;color:#0F2C59;">Fecha</td>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;">${escapeHtml(sentAt)}</td>
+              </tr>
+            </table>
+            <div style="padding:14px 16px;background:#F9F9F7;border:1px solid #E2E8F0;border-left:4px solid #B48A3E;border-radius:6px;">
+              <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1px;font-weight:700;color:#0F2C59;">
+                Consulta
+              </p>
+              <p style="margin:0;font-size:14px;line-height:1.65;color:#1A1A1A;white-space:pre-line;">
+                ${escapeHtml(message)}
+              </p>
+            </div>
+            <p style="margin:14px 0 0 0;font-size:11px;color:#64748B;">
+              Enviado desde: <a href="${escapeHtml(portalOrigin)}" style="color:#0F2C59;">${escapeHtml(portalOrigin)}</a>
+            </p>
+          </div>
+        </div>
+      </div>
+    `.trim();
+
+    const AUTHOR_RECIPIENT = 'edgarmorales.asistente@gmail.com';
+    const directStatus = getDirectMailConfigStatus();
+
+    if (directStatus.configured) {
+      const smtpRes = await sendSingleEmailViaDirectSmtp({
+        recipientEmail: AUTHOR_RECIPIENT,
+        senderName: institutionName,
+        subject: emailSubject,
+        textBody,
+        htmlBody,
+      });
+      if (!smtpRes.ok) {
+        res.status(502).json({ ok: false, error: smtpRes.message });
+        return;
+      }
+      authorContactRateMap.set(clientIp, [...recentHits, now]);
+      res.json({
+        ok: true,
+        message: 'Su consulta ha sido enviada correctamente al correo edgarmorales.asistente@gmail.com.',
+      });
+      return;
+    }
+
+    if (store.googleSheets.webhookUrl) {
+      const scriptRes = await sendNewsletterViaGoogleAppsScript(
+        store.googleSheets.webhookUrl,
+        {
+          subject: emailSubject,
+          htmlBody,
+          textBody,
+          senderName: institutionName,
+          recipients: [
+            {
+              email: AUTHOR_RECIPIENT,
+              name: 'Lcdo. Edgar Morales',
+              subject: emailSubject,
+              htmlBody,
+              textBody,
+            },
+          ],
+        }
+      );
+
+      if (scriptRes.ok && scriptRes.mailSupported === true) {
+        authorContactRateMap.set(clientIp, [...recentHits, now]);
+        res.json({
+          ok: true,
+          message:
+            'Su consulta ha sido enviada correctamente al correo edgarmorales.asistente@gmail.com.',
+        });
+        return;
+      }
+
+      res.status(502).json({
+        ok: false,
+        error:
+          scriptRes.message ||
+          'No se pudo enviar el correo mediante el Web App de Google Apps Script configurado.',
+      });
+      return;
+    }
+
+    res.status(503).json({
+      ok: false,
+      error:
+        'El servicio de envío de correos aún no está configurado en el servidor (Gmail SMTP o Google Apps Script).',
     });
   });
 
