@@ -3292,6 +3292,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 systemConfig={systemConfig}
                 currentStaffName={currentUser?.fullName || ''}
                 canCreateEdit={hasModulePermission('inventory', 'createEdit')}
+                canDeleteExport={hasModulePermission('inventory', 'exportDelete')}
                 canOpenConfig={hasModulePermission('config', 'view')}
                 onOpenSheetsConfig={() => {
                   setConfigSubTabRequest('sheets');

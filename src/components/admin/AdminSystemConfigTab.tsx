@@ -857,6 +857,8 @@ function doGet(e) {
   if (action === 'search') {
     var qTokens = normExtText_(p.q || '').split(/\\s+/).filter(Boolean);
     var schemaType = String(p.schemaType || '').trim();
+    var searchMode = String(p.searchMode || '').trim();
+    var isAdminSciFullSearch = schemaType === 'scientific_articles' && searchMode === 'admin_all';
     var typeNorm = normExtText_(p.gazetteType || '');
     var pubTypeNorm = normExtText_(p.publicationType || '');
     var pubNameNorm = normExtText_(p.publicationName || '');
@@ -874,6 +876,14 @@ function doGet(e) {
     var pubNameCol = findCol_(['nombredelapublicacion', 'publicacion', 'revista', 'boletin']);
     var subjectCol = findCol_(['areatematicadisciplina', 'areatematica', 'disciplina', 'tema']);
     var editorialCol = findCol_(['institucioneditora', 'editorial', 'institucion']);
+    var titleCol = findCol_(['titulodelarticulo', 'tituloarticulo', 'titulo']);
+    var authorsCol = findCol_(['autores', 'autor', 'autoresdelarticulo']);
+    var affiliationCol = findCol_(['filiacioninstituciondelautor', 'filiacion', 'afiliacion']);
+    var keywordsCol = findCol_(['palabrasclave', 'descriptores', 'etiquetas']);
+    var summaryCol = findCol_(['resumen', 'sumario']);
+    var abstractCol = findCol_(['abstract']);
+    var doiCol = findCol_(['doicodigodereferencia', 'doi', 'codigodereferencia']);
+    var issnCol = findCol_(['issn']);
 
     var targetTextCol = -1;
     if (schemaType === 'decrees' || (schemaType === '' && sumarioCol !== -1 && personCol === -1 && pubNameCol === -1 && articleCol === -1)) {
@@ -884,7 +894,7 @@ function doGet(e) {
       targetTextCol = articleCol;
     }
 
-    if ((schemaType === 'naturalizations' || schemaType === 'decrees' || schemaType === 'scientific_articles') && targetTextCol === -1) {
+    if ((schemaType === 'naturalizations' || schemaType === 'decrees' || (schemaType === 'scientific_articles' && !isAdminSciFullSearch)) && targetTextCol === -1) {
       return ContentService
         .createTextOutput(JSON.stringify({
           ok: false,
@@ -933,7 +943,15 @@ function doGet(e) {
 
       if (qTokens.length > 0) {
         var textHay = '';
-        if (targetTextCol !== -1) {
+        if (isAdminSciFullSearch) {
+          var sciCols = [titleCol, authorsCol, affiliationCol, pubNameCol, pubTypeCol, editorialCol, issnCol, subjectCol, keywordsCol, summaryCol, abstractCol, articleCol, doiCol, fechaCol];
+          var sciParts = [];
+          for (var sc = 0; sc < sciCols.length; sc++) {
+            var ci = sciCols[sc];
+            if (ci !== -1 && rowArr[ci]) sciParts.push(rowArr[ci]);
+          }
+          textHay = sciParts.length > 0 ? normExtText_(sciParts.join(' ')) : normExtText_(rowArr.join(' '));
+        } else if (targetTextCol !== -1) {
           textHay = normExtText_(rowArr[targetTextCol]);
         } else {
           var genericParts = [];
@@ -970,6 +988,7 @@ function doGet(e) {
         searchSupported: true,
         fieldScopedSearch: true,
         articleScopedSearch: schemaType === 'scientific_articles' && targetTextCol !== -1,
+        adminFullSearchSupported: isAdminSciFullSearch,
         sheetName: sheet.getName(),
         totalRows: values.length,
         totalMatched: matched.length,
@@ -998,6 +1017,111 @@ function resolveOrCreateExternalTargetSheet_(ss, sheetName) {
     }
   }
   return { sheet: sheet, createdSheet: createdSheet };
+}
+
+function prepareSheetHeadersAndMap_(sheet, sampleObj) {
+  var lastCol = sheet.getLastColumn();
+  if (lastCol === 0 || sheet.getLastRow() === 0) {
+    var initialHeaders = Object.keys(sampleObj || {});
+    if (initialHeaders.length === 0) {
+      return { ok: false, error: 'La hoja no tiene encabezados en la fila 1.' };
+    }
+    sheet.getRange(1, 1, 1, initialHeaders.length).setValues([initialHeaders]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    lastCol = initialHeaders.length;
+  }
+
+  var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
+    .map(function(h) { return String(h || '').trim(); });
+  var headerNorms = headers.map(function(h) {
+    return normExtText_(h).replace(/[^a-z0-9]/g, '');
+  });
+
+  var aliasMap = {
+    imagendelacagetaoficial: ['imagendelagacetaoficial', 'imagendelagaceta'],
+    imagendelagacetaoficial: ['imagendelacagetaoficial', 'imagendelagaceta'],
+    imagendelagaceta: ['imagendelacagetaoficial', 'imagendelagacetaoficial']
+  };
+
+  var sampleKeys = Object.keys(sampleObj || {});
+  var missingHeaders = [];
+  for (var sk = 0; sk < sampleKeys.length; sk++) {
+    var rawKey = String(sampleKeys[sk] || '').trim();
+    if (!rawKey) continue;
+    var normKey = normExtText_(rawKey).replace(/[^a-z0-9]/g, '');
+    if (!normKey) continue;
+    var existsInHeaders = headerNorms.indexOf(normKey) !== -1;
+    if (!existsInHeaders) {
+      var keyAlts = aliasMap[normKey] || [];
+      for (var ka = 0; ka < keyAlts.length; ka++) {
+        if (headerNorms.indexOf(keyAlts[ka]) !== -1) {
+          existsInHeaders = true;
+          break;
+        }
+      }
+    }
+    if (!existsInHeaders) {
+      missingHeaders.push(rawKey);
+      headers.push(rawKey);
+      headerNorms.push(normKey);
+    }
+  }
+  if (missingHeaders.length > 0) {
+    sheet.getRange(1, lastCol + 1, 1, missingHeaders.length).setValues([missingHeaders]).setFontWeight('bold');
+  }
+
+  return {
+    ok: true,
+    headers: headers,
+    headerNorms: headerNorms,
+    aliasMap: aliasMap
+  };
+}
+
+function mapRowObjToSheetArray_(rowObj, headers, headerNorms, aliasMap) {
+  var objNorm = {};
+  var keys = Object.keys(rowObj || {});
+  for (var k = 0; k < keys.length; k++) {
+    var nk = normExtText_(keys[k]).replace(/[^a-z0-9]/g, '');
+    if (nk) objNorm[nk] = String(rowObj[keys[k]] == null ? '' : rowObj[keys[k]]);
+  }
+  return headers.map(function(h, idx) {
+    if (rowObj && Object.prototype.hasOwnProperty.call(rowObj, h)) {
+      return String(rowObj[h] == null ? '' : rowObj[h]);
+    }
+    var hn = headerNorms[idx];
+    if (hn && Object.prototype.hasOwnProperty.call(objNorm, hn)) {
+      return objNorm[hn];
+    }
+    var alts = aliasMap[hn] || [];
+    for (var a = 0; a < alts.length; a++) {
+      if (Object.prototype.hasOwnProperty.call(objNorm, alts[a])) {
+        return objNorm[alts[a]];
+      }
+    }
+    return '';
+  });
+}
+
+function verifyExpectedRowTitle_(sheet, rowNumber, expectedTitle) {
+  var expectedNorm = normExtText_(expectedTitle || '');
+  if (!expectedNorm) return true;
+  var lastCol = sheet.getLastColumn();
+  if (lastCol <= 0) return true;
+  var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
+    .map(function(h) { return normExtText_(h).replace(/[^a-z0-9]/g, ''); });
+  var candidateNames = ['titulodelarticulo', 'tituloarticulo', 'titulo', 'nombredelapersona', 'sumario', 'decreton'];
+  var matchCol = -1;
+  for (var i = 0; i < candidateNames.length; i++) {
+    var idx = headers.indexOf(candidateNames[i]);
+    if (idx !== -1) {
+      matchCol = idx;
+      break;
+    }
+  }
+  if (matchCol === -1) return true;
+  var currentVal = String(sheet.getRange(rowNumber, matchCol + 1).getDisplayValue() || '');
+  return normExtText_(currentVal) === expectedNorm;
 }
 
 function doPost(e) {
@@ -1071,6 +1195,85 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (action === 'update_row') {
+      var targetSheetUpd = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
+      if (!targetSheetUpd) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var rowNumUpd = Number(payload.rowNumber || 0);
+      var lastRowUpd = targetSheetUpd.getLastRow();
+      if (!rowNumUpd || rowNumUpd < 2 || rowNumUpd > lastRowUpd) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'La fila #' + rowNumUpd + ' no existe en la hoja.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      if (payload.expectedTitle && !verifyExpectedRowTitle_(targetSheetUpd, rowNumUpd, payload.expectedTitle)) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'La fila #' + rowNumUpd + ' cambió de posición en Google Sheets. Actualice el inventario e intente nuevamente.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var rowObjUpd = payload.row || (Array.isArray(payload.rows) && payload.rows[0]) || null;
+      if (!rowObjUpd || typeof rowObjUpd !== 'object') {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'No se recibieron los datos actualizados del registro.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var prepUpd = prepareSheetHeadersAndMap_(targetSheetUpd, rowObjUpd);
+      if (!prepUpd.ok) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: prepUpd.error }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var updValues = mapRowObjToSheetArray_(rowObjUpd, prepUpd.headers, prepUpd.headerNorms, prepUpd.aliasMap);
+      targetSheetUpd.getRange(rowNumUpd, 1, 1, prepUpd.headers.length).setValues([updValues]);
+      SpreadsheetApp.flush();
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          writeSupported: true,
+          updateSupported: true,
+          sheetName: targetSheetUpd.getName(),
+          rowNumber: rowNumUpd,
+          totalRows: Math.max(0, targetSheetUpd.getLastRow() - 1)
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'delete_row') {
+      var targetSheetDel = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
+      if (!targetSheetDel) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'Pestaña no encontrada: ' + sheetName }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      var rowNumDel = Number(payload.rowNumber || 0);
+      var lastRowDel = targetSheetDel.getLastRow();
+      if (!rowNumDel || rowNumDel < 2 || rowNumDel > lastRowDel) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'La fila #' + rowNumDel + ' no existe en la hoja.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      if (payload.expectedTitle && !verifyExpectedRowTitle_(targetSheetDel, rowNumDel, payload.expectedTitle)) {
+        return ContentService
+          .createTextOutput(JSON.stringify({ ok: false, error: 'La fila #' + rowNumDel + ' cambió de posición en Google Sheets. Actualice el inventario antes de eliminar.' }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+      targetSheetDel.deleteRow(rowNumDel);
+      SpreadsheetApp.flush();
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: true,
+          writeSupported: true,
+          deleteSupported: true,
+          sheetName: targetSheetDel.getName(),
+          deletedRowNumber: rowNumDel,
+          totalRows: Math.max(0, targetSheetDel.getLastRow() - 1)
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (action !== 'append_rows') {
       return ContentService
         .createTextOutput(JSON.stringify({ ok: false, error: 'Acción no soportada: ' + action }))
@@ -1092,85 +1295,19 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    var lastCol = sheet.getLastColumn();
-    if (lastCol === 0 || sheet.getLastRow() === 0) {
-      var initialHeaders = Object.keys(incomingRows[0] || {});
-      if (initialHeaders.length === 0) {
-        return ContentService
-          .createTextOutput(JSON.stringify({ ok: false, error: 'La hoja no tiene encabezados en la fila 1.' }))
-          .setMimeType(ContentService.MimeType.JSON);
-      }
-      sheet.getRange(1, 1, 1, initialHeaders.length).setValues([initialHeaders]).setFontWeight('bold');
-      sheet.setFrozenRows(1);
-      lastCol = initialHeaders.length;
-    }
-
-    var headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0]
-      .map(function(h) { return String(h || '').trim(); });
-    var headerNorms = headers.map(function(h) {
-      return normExtText_(h).replace(/[^a-z0-9]/g, '');
-    });
-
-    var aliasMap = {
-      imagendelacagetaoficial: ['imagendelagacetaoficial', 'imagendelagaceta'],
-      imagendelagacetaoficial: ['imagendelacagetaoficial', 'imagendelagaceta'],
-      imagendelagaceta: ['imagendelacagetaoficial', 'imagendelagacetaoficial']
-    };
-
-    var sampleKeys = Object.keys(incomingRows[0] || {});
-    var missingHeaders = [];
-    for (var sk = 0; sk < sampleKeys.length; sk++) {
-      var rawKey = String(sampleKeys[sk] || '').trim();
-      if (!rawKey) continue;
-      var normKey = normExtText_(rawKey).replace(/[^a-z0-9]/g, '');
-      if (!normKey) continue;
-      var existsInHeaders = headerNorms.indexOf(normKey) !== -1;
-      if (!existsInHeaders) {
-        var keyAlts = aliasMap[normKey] || [];
-        for (var ka = 0; ka < keyAlts.length; ka++) {
-          if (headerNorms.indexOf(keyAlts[ka]) !== -1) {
-            existsInHeaders = true;
-            break;
-          }
-        }
-      }
-      if (!existsInHeaders) {
-        missingHeaders.push(rawKey);
-        headers.push(rawKey);
-        headerNorms.push(normKey);
-      }
-    }
-    if (missingHeaders.length > 0) {
-      sheet.getRange(1, lastCol + 1, 1, missingHeaders.length).setValues([missingHeaders]).setFontWeight('bold');
+    var prepAppend = prepareSheetHeadersAndMap_(sheet, incomingRows[0]);
+    if (!prepAppend.ok) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: prepAppend.error }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
 
     var matrix = incomingRows.map(function(rowObj) {
-      var objNorm = {};
-      var keys = Object.keys(rowObj || {});
-      for (var k = 0; k < keys.length; k++) {
-        var nk = normExtText_(keys[k]).replace(/[^a-z0-9]/g, '');
-        if (nk) objNorm[nk] = String(rowObj[keys[k]] == null ? '' : rowObj[keys[k]]);
-      }
-      return headers.map(function(h, idx) {
-        if (rowObj && Object.prototype.hasOwnProperty.call(rowObj, h)) {
-          return String(rowObj[h] == null ? '' : rowObj[h]);
-        }
-        var hn = headerNorms[idx];
-        if (hn && Object.prototype.hasOwnProperty.call(objNorm, hn)) {
-          return objNorm[hn];
-        }
-        var alts = aliasMap[hn] || [];
-        for (var a = 0; a < alts.length; a++) {
-          if (Object.prototype.hasOwnProperty.call(objNorm, alts[a])) {
-            return objNorm[alts[a]];
-          }
-        }
-        return '';
-      });
+      return mapRowObjToSheetArray_(rowObj, prepAppend.headers, prepAppend.headerNorms, prepAppend.aliasMap);
     });
 
     var startRow = Math.max(2, sheet.getLastRow() + 1);
-    sheet.getRange(startRow, 1, matrix.length, headers.length).setValues(matrix);
+    sheet.getRange(startRow, 1, matrix.length, prepAppend.headers.length).setValues(matrix);
     SpreadsheetApp.flush();
 
     return ContentService

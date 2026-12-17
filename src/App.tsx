@@ -64,6 +64,36 @@ function toReservedItem(doc: ArchivalDocument): ReservedItem {
 
 type AppViewMode = 'public' | 'search' | 'admin';
 
+export interface CommittedCatalogSearchCriteria {
+  searchQuery: string;
+  catalogScope: string;
+  gazetteTypeFilter: string;
+  gazetteYearFilter: string;
+  articleTypeFilter: string;
+  articlePublicationFilter: string;
+  articleYearFilter: string;
+  selectedInstitution: string;
+  selectedCategory: string;
+  selectedRecordType: string;
+  selectedFundId: FundId | null;
+  searchNonce: number;
+}
+
+const INITIAL_COMMITTED_CATALOG_CRITERIA: CommittedCatalogSearchCriteria = {
+  searchQuery: '',
+  catalogScope: 'all',
+  gazetteTypeFilter: '',
+  gazetteYearFilter: '',
+  articleTypeFilter: '',
+  articlePublicationFilter: '',
+  articleYearFilter: '',
+  selectedInstitution: 'Todas',
+  selectedCategory: 'Todo',
+  selectedRecordType: 'Todos',
+  selectedFundId: null,
+  searchNonce: 0,
+};
+
 function resolveViewModeFromHash(hash: string): AppViewMode {
   if (hash === '#admin') return 'admin';
   if (hash === '#catalogo' || hash === '#buscador') return 'search';
@@ -112,6 +142,8 @@ export default function App() {
   const [articlePublicationFilter, setArticlePublicationFilter] = useState<string>('');
   const [articleYearFilter, setArticleYearFilter] = useState<string>('');
   const [gazettePage, setGazettePage] = useState<number>(1);
+  const [appliedCatalogCriteria, setAppliedCatalogCriteria] =
+    useState<CommittedCatalogSearchCriteria>(INITIAL_COMMITTED_CATALOG_CRITERIA);
   const [gazetteSearchResult, setGazetteSearchResult] =
     useState<ExternalGazetteSearchResponse | null>(null);
   const [gazetteLoading, setGazetteLoading] = useState<boolean>(false);
@@ -401,22 +433,38 @@ export default function App() {
   }, [catalogScope, publicExternalSources]);
 
   useEffect(() => {
-    if (viewMode !== 'search' || catalogScope === 'inventory') {
+    if (
+      appliedCatalogCriteria.catalogScope !== 'all' &&
+      appliedCatalogCriteria.catalogScope !== 'inventory' &&
+      !publicExternalSources.some(
+        (src) => src.id === appliedCatalogCriteria.catalogScope
+      )
+    ) {
+      setAppliedCatalogCriteria((prev) => ({ ...prev, catalogScope: 'all' }));
+      setGazettePage(1);
+    }
+  }, [appliedCatalogCriteria.catalogScope, publicExternalSources]);
+
+  useEffect(() => {
+    if (
+      viewMode !== 'search' ||
+      appliedCatalogCriteria.catalogScope === 'inventory'
+    ) {
       setGazetteLoading(false);
       return;
     }
 
     const selectedSource = publicExternalSources.find(
-      (src) => src.id === catalogScope
+      (src) => src.id === appliedCatalogCriteria.catalogScope
     );
     const isSpecificSource = Boolean(selectedSource);
     const hasQueryOrGazetteFilter =
-      searchQuery.trim().length > 0 ||
-      gazetteTypeFilter.trim().length > 0 ||
-      gazetteYearFilter.trim().length > 0 ||
-      articleTypeFilter.trim().length > 0 ||
-      articlePublicationFilter.trim().length > 0 ||
-      articleYearFilter.trim().length > 0;
+      appliedCatalogCriteria.searchQuery.trim().length > 0 ||
+      appliedCatalogCriteria.gazetteTypeFilter.trim().length > 0 ||
+      appliedCatalogCriteria.gazetteYearFilter.trim().length > 0 ||
+      appliedCatalogCriteria.articleTypeFilter.trim().length > 0 ||
+      appliedCatalogCriteria.articlePublicationFilter.trim().length > 0 ||
+      appliedCatalogCriteria.articleYearFilter.trim().length > 0;
 
     if (!isSpecificSource && !hasQueryOrGazetteFilter) {
       setGazetteSearchResult(null);
@@ -441,77 +489,74 @@ export default function App() {
     }
 
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        setGazetteLoading(true);
-        setGazetteError('');
-        try {
-          const params = new URLSearchParams();
-          if (searchQuery.trim()) params.set('q', searchQuery.trim());
-          if (isSpecificSource && selectedSource) {
-            params.set('sourceId', selectedSource.id);
-          }
-          if (gazetteTypeFilter.trim()) {
-            params.set('gazetteType', gazetteTypeFilter.trim());
-          }
-          if (articleTypeFilter.trim()) {
-            params.set('publicationType', articleTypeFilter.trim());
-          }
-          if (articlePublicationFilter.trim()) {
-            params.set('publicationName', articlePublicationFilter.trim());
-          }
-          const effectiveYear =
-            selectedSource?.schemaType === 'scientific_articles'
-              ? articleYearFilter.trim()
-              : articleYearFilter.trim() || gazetteYearFilter.trim();
-          if (effectiveYear) {
-            params.set('year', effectiveYear);
-          }
-          params.set('page', String(gazettePage));
-          params.set('pageSize', '20');
-
-          const res = await fetch(`/api/public/gazettes/search?${params.toString()}`, {
-            signal: controller.signal,
-            cache: 'no-store',
-          });
-          const data = (await res.json()) as ExternalGazetteSearchResponse & {
-            error?: string;
-          };
-          if (!res.ok) {
-            throw new Error(
-              data.error || 'No se pudo consultar la base externa de Google Sheets.'
-            );
-          }
-          setGazetteSearchResult(data);
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') return;
-          setGazetteError(
-            err instanceof Error
-              ? err.message
-              : 'Error de conexión al consultar las bases externas.'
-          );
-        } finally {
-          if (!controller.signal.aborted) {
-            setGazetteLoading(false);
-          }
+    void (async () => {
+      setGazetteLoading(true);
+      setGazetteError('');
+      try {
+        const params = new URLSearchParams();
+        if (appliedCatalogCriteria.searchQuery.trim()) {
+          params.set('q', appliedCatalogCriteria.searchQuery.trim());
         }
-      })();
-    }, 250);
+        if (isSpecificSource && selectedSource) {
+          params.set('sourceId', selectedSource.id);
+        }
+        if (appliedCatalogCriteria.gazetteTypeFilter.trim()) {
+          params.set('gazetteType', appliedCatalogCriteria.gazetteTypeFilter.trim());
+        }
+        if (appliedCatalogCriteria.articleTypeFilter.trim()) {
+          params.set('publicationType', appliedCatalogCriteria.articleTypeFilter.trim());
+        }
+        if (appliedCatalogCriteria.articlePublicationFilter.trim()) {
+          params.set(
+            'publicationName',
+            appliedCatalogCriteria.articlePublicationFilter.trim()
+          );
+        }
+        const effectiveYear =
+          selectedSource?.schemaType === 'scientific_articles'
+            ? appliedCatalogCriteria.articleYearFilter.trim()
+            : appliedCatalogCriteria.articleYearFilter.trim() ||
+              appliedCatalogCriteria.gazetteYearFilter.trim();
+        if (effectiveYear) {
+          params.set('year', effectiveYear);
+        }
+        params.set('page', String(gazettePage));
+        params.set('pageSize', '20');
+
+        const res = await fetch(`/api/public/gazettes/search?${params.toString()}`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        const data = (await res.json()) as ExternalGazetteSearchResponse & {
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(
+            data.error || 'No se pudo consultar la base externa de Google Sheets.'
+          );
+        }
+        setGazetteSearchResult(data);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setGazetteError(
+          err instanceof Error
+            ? err.message
+            : 'Error de conexión al consultar las bases externas.'
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setGazetteLoading(false);
+        }
+      }
+    })();
 
     return () => {
-      window.clearTimeout(timer);
       controller.abort();
     };
   }, [
     viewMode,
-    catalogScope,
     publicExternalSources,
-    searchQuery,
-    gazetteTypeFilter,
-    gazetteYearFilter,
-    articleTypeFilter,
-    articlePublicationFilter,
-    articleYearFilter,
+    appliedCatalogCriteria,
     gazettePage,
   ]);
 
@@ -641,7 +686,7 @@ export default function App() {
   }, [availableRecordTypes, selectedRecordType]);
 
   const filteredDocuments = useMemo(() => {
-    const query = normalizeText(searchQuery.trim());
+    const query = normalizeText(appliedCatalogCriteria.searchQuery.trim());
 
     return catalogDocuments.filter((doc) => {
       const docInstitution =
@@ -653,16 +698,28 @@ export default function App() {
       ).trim();
       const docBookCollection = (doc.collection || '').trim();
       const docRecordType = (doc.recordClass || '').trim();
-      if (selectedInstitution !== 'Todas' && docInstitution !== selectedInstitution) {
+      if (
+        appliedCatalogCriteria.selectedInstitution !== 'Todas' &&
+        docInstitution !== appliedCatalogCriteria.selectedInstitution
+      ) {
         return false;
       }
-      if (selectedCategory !== 'Todo' && docSubFondo !== selectedCategory) {
+      if (
+        appliedCatalogCriteria.selectedCategory !== 'Todo' &&
+        docSubFondo !== appliedCatalogCriteria.selectedCategory
+      ) {
         return false;
       }
-      if (selectedRecordType !== 'Todos' && docRecordType !== selectedRecordType) {
+      if (
+        appliedCatalogCriteria.selectedRecordType !== 'Todos' &&
+        docRecordType !== appliedCatalogCriteria.selectedRecordType
+      ) {
         return false;
       }
-      if (selectedFundId && doc.fundId !== selectedFundId) {
+      if (
+        appliedCatalogCriteria.selectedFundId &&
+        doc.fundId !== appliedCatalogCriteria.selectedFundId
+      ) {
         return false;
       }
       if (!query) {
@@ -687,14 +744,7 @@ export default function App() {
       );
       return searchable.includes(query);
     });
-  }, [
-    catalogDocuments,
-    searchQuery,
-    selectedInstitution,
-    selectedCategory,
-    selectedRecordType,
-    selectedFundId,
-  ]);
+  }, [catalogDocuments, appliedCatalogCriteria]);
 
   const handleOpenSearchSubpage = () => {
     window.history.replaceState(null, '', '#catalogo');
@@ -729,6 +779,42 @@ export default function App() {
     }
   };
 
+  const handleExecuteCatalogSearch = () => {
+    setGazettePage(1);
+    setAppliedCatalogCriteria((prev) => ({
+      searchQuery,
+      catalogScope,
+      gazetteTypeFilter,
+      gazetteYearFilter,
+      articleTypeFilter,
+      articlePublicationFilter,
+      articleYearFilter,
+      selectedInstitution,
+      selectedCategory,
+      selectedRecordType,
+      selectedFundId,
+      searchNonce: prev.searchNonce + 1,
+    }));
+  };
+
+  const handleResetCatalogFilters = () => {
+    setSearchQuery('');
+    setCatalogScope('all');
+    setGazetteTypeFilter('');
+    setGazetteYearFilter('');
+    setArticleTypeFilter('');
+    setArticlePublicationFilter('');
+    setArticleYearFilter('');
+    setSelectedInstitution('Todas');
+    setSelectedCategory('Todo');
+    setSelectedRecordType('Todos');
+    setSelectedFundId(null);
+    setGazettePage(1);
+    setGazetteSearchResult(null);
+    setGazetteError('');
+    setAppliedCatalogCriteria(INITIAL_COMMITTED_CATALOG_CRITERIA);
+  };
+
   const handleExploreFund = (fund: CollectionFund) => {
     setSelectedFundId(fund.id);
     setSelectedInstitution('Todas');
@@ -737,8 +823,16 @@ export default function App() {
     setCatalogScope('all');
     setGazetteTypeFilter('');
     setGazetteYearFilter('');
+    setArticleTypeFilter('');
+    setArticlePublicationFilter('');
+    setArticleYearFilter('');
     setGazettePage(1);
     setSearchQuery('');
+    setAppliedCatalogCriteria((prev) => ({
+      ...INITIAL_COMMITTED_CATALOG_CRITERIA,
+      selectedFundId: fund.id,
+      searchNonce: prev.searchNonce + 1,
+    }));
     handleOpenSearchSubpage();
   };
 
@@ -746,15 +840,24 @@ export default function App() {
     const matched = availableInstitutions.find(
       (inst) => inst.toLowerCase() === institutionName.trim().toLowerCase()
     );
-    setSelectedInstitution(matched ?? 'Todas');
+    const nextInstitution = matched ?? 'Todas';
+    setSelectedInstitution(nextInstitution);
     setSelectedFundId(null);
     setSelectedCategory('Todo');
     setSelectedRecordType('Todos');
     setCatalogScope('all');
     setGazetteTypeFilter('');
     setGazetteYearFilter('');
+    setArticleTypeFilter('');
+    setArticlePublicationFilter('');
+    setArticleYearFilter('');
     setGazettePage(1);
     setSearchQuery('');
+    setAppliedCatalogCriteria((prev) => ({
+      ...INITIAL_COMMITTED_CATALOG_CRITERIA,
+      selectedInstitution: nextInstitution,
+      searchNonce: prev.searchNonce + 1,
+    }));
     handleOpenSearchSubpage();
   };
 
@@ -886,41 +989,23 @@ export default function App() {
         {viewMode === 'search' ? (
           <CatalogSearchSubpage
             searchQuery={searchQuery}
-            onSearchChange={(val) => {
-              setSearchQuery(val);
-              setGazettePage(1);
-            }}
+            onSearchChange={setSearchQuery}
             catalogScope={catalogScope}
-            onSelectCatalogScope={(scope) => {
-              setCatalogScope(scope);
-              setGazettePage(1);
-            }}
+            onSelectCatalogScope={setCatalogScope}
             publicExternalSources={publicExternalSources}
             gazetteTypeFilter={gazetteTypeFilter}
-            onSelectGazetteType={(typeVal) => {
-              setGazetteTypeFilter(typeVal);
-              setGazettePage(1);
-            }}
+            onSelectGazetteType={setGazetteTypeFilter}
             gazetteYearFilter={gazetteYearFilter}
-            onSelectGazetteYear={(yearVal) => {
-              setGazetteYearFilter(yearVal);
-              setGazettePage(1);
-            }}
+            onSelectGazetteYear={setGazetteYearFilter}
             articleTypeFilter={articleTypeFilter}
-            onSelectArticleType={(val) => {
-              setArticleTypeFilter(val);
-              setGazettePage(1);
-            }}
+            onSelectArticleType={setArticleTypeFilter}
             articlePublicationFilter={articlePublicationFilter}
-            onSelectArticlePublication={(val) => {
-              setArticlePublicationFilter(val);
-              setGazettePage(1);
-            }}
+            onSelectArticlePublication={setArticlePublicationFilter}
             articleYearFilter={articleYearFilter}
-            onSelectArticleYear={(val) => {
-              setArticleYearFilter(val);
-              setGazettePage(1);
-            }}
+            onSelectArticleYear={setArticleYearFilter}
+            appliedCriteria={appliedCatalogCriteria}
+            onExecuteSearch={handleExecuteCatalogSearch}
+            onResetAllFilters={handleResetCatalogFilters}
             gazettePage={gazettePage}
             onChangeGazettePage={setGazettePage}
             gazetteSearchResult={gazetteSearchResult}

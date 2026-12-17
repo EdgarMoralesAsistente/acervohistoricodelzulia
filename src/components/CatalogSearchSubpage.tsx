@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -10,7 +10,6 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
-  Loader2,
   Plus,
   ScrollText,
   Search,
@@ -25,6 +24,8 @@ import type {
   PublicExternalGazetteSource,
   ReservedItem,
 } from '../types/archive';
+
+import type { CommittedCatalogSearchCriteria } from '../App';
 
 interface CatalogSearchSubpageProps {
   searchQuery: string;
@@ -42,6 +43,9 @@ interface CatalogSearchSubpageProps {
   onSelectArticlePublication: (publication: string) => void;
   articleYearFilter: string;
   onSelectArticleYear: (year: string) => void;
+  appliedCriteria: CommittedCatalogSearchCriteria;
+  onExecuteSearch: () => void;
+  onResetAllFilters: () => void;
   gazettePage: number;
   onChangeGazettePage: (page: number) => void;
   gazetteSearchResult: ExternalGazetteSearchResponse | null;
@@ -101,6 +105,9 @@ export function CatalogSearchSubpage({
   onSelectArticlePublication,
   articleYearFilter,
   onSelectArticleYear,
+  appliedCriteria,
+  onExecuteSearch,
+  onResetAllFilters,
   gazettePage,
   onChangeGazettePage,
   gazetteSearchResult,
@@ -118,7 +125,7 @@ export function CatalogSearchSubpage({
   availableRecordTypes,
   onSelectRecordType,
   selectedFundId,
-  onClearFundFilter,
+  onClearFundFilter: _onClearFundFilter,
   filteredDocuments,
   totalCount,
   onSelectDocument,
@@ -133,6 +140,10 @@ export function CatalogSearchSubpage({
   const filterOptions = ['Todo', ...availableCollections];
   const recordTypeFilterOptions = ['Todos', ...availableRecordTypes];
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [searchProgress, setSearchProgress] = useState<number>(0);
+  const [showProgressBar, setShowProgressBar] = useState<boolean>(false);
+  const [animatedDots, setAnimatedDots] = useState<string>('...');
+  const wasLoadingRef = useRef<boolean>(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -141,14 +152,67 @@ export function CatalogSearchSubpage({
     return () => window.clearTimeout(timer);
   }, []);
 
-  const activeFund = selectedFundId
-    ? COLLECTION_FUNDS.find((f) => f.id === selectedFundId)
+  useEffect(() => {
+    if (gazetteLoading) {
+      wasLoadingRef.current = true;
+      setShowProgressBar(true);
+      setSearchProgress((prev) => (prev > 8 && prev < 95 ? prev : 8));
+
+      const progressTimer = window.setInterval(() => {
+        setSearchProgress((prev) => {
+          if (prev >= 94) return 94;
+          if (prev < 35) return Math.min(94, prev + 8);
+          if (prev < 65) return Math.min(94, prev + 4.5);
+          if (prev < 82) return Math.min(94, prev + 2.2);
+          return Math.min(94, prev + 0.8);
+        });
+      }, 120);
+
+      const dotsTimer = window.setInterval(() => {
+        setAnimatedDots((prev) =>
+          prev === '.' ? '..' : prev === '..' ? '...' : '.'
+        );
+      }, 340);
+
+      return () => {
+        window.clearInterval(progressTimer);
+        window.clearInterval(dotsTimer);
+      };
+    }
+
+    if (wasLoadingRef.current) {
+      wasLoadingRef.current = false;
+      setSearchProgress(100);
+      const hideTimer = window.setTimeout(() => {
+        setShowProgressBar(false);
+        setSearchProgress(0);
+      }, 360);
+      return () => window.clearTimeout(hideTimer);
+    }
+
+    setShowProgressBar(false);
+    setSearchProgress(0);
+    return undefined;
+  }, [gazetteLoading]);
+
+  const activeFund = appliedCriteria.selectedFundId
+    ? COLLECTION_FUNDS.find((f) => f.id === appliedCriteria.selectedFundId)
     : undefined;
 
   const selectedExternalSource = publicExternalSources.find(
     (src) => src.id === catalogScope
   );
-  const isSpecificExternalScope = Boolean(selectedExternalSource);
+  const appliedExternalSource = publicExternalSources.find(
+    (src) => src.id === appliedCriteria.catalogScope
+  );
+  const isAppliedSpecificExternalScope = Boolean(appliedExternalSource);
+  const appliedIncludesInventory =
+    appliedCriteria.catalogScope === 'all' ||
+    appliedCriteria.catalogScope === 'inventory';
+  const appliedIncludesGazettes =
+    appliedCriteria.catalogScope !== 'inventory' &&
+    publicExternalSources.length > 0;
+
   const includesInventory = catalogScope === 'all' || catalogScope === 'inventory';
   const includesGazettes =
     catalogScope !== 'inventory' && publicExternalSources.length > 0;
@@ -173,25 +237,69 @@ export function CatalogSearchSubpage({
       : hasConfiguredScientificSource);
 
   const hasSearchText = searchQuery.trim().length > 0;
+  const hasAppliedSearchText = appliedCriteria.searchQuery.trim().length > 0;
   const hasGazetteFacetFilter =
     gazetteTypeFilter.trim().length > 0 ||
     gazetteYearFilter.trim().length > 0 ||
     articleTypeFilter.trim().length > 0 ||
     articlePublicationFilter.trim().length > 0 ||
     articleYearFilter.trim().length > 0;
+  const hasAppliedGazetteFacetFilter =
+    appliedCriteria.gazetteTypeFilter.trim().length > 0 ||
+    appliedCriteria.gazetteYearFilter.trim().length > 0 ||
+    appliedCriteria.articleTypeFilter.trim().length > 0 ||
+    appliedCriteria.articlePublicationFilter.trim().length > 0 ||
+    appliedCriteria.articleYearFilter.trim().length > 0;
   const hasInventoryFacetFilter =
     selectedInstitution !== 'Todas' ||
     selectedCategory !== 'Todo' ||
     selectedRecordType !== 'Todos' ||
     selectedFundId !== null;
+  const hasAppliedInventoryFacetFilter =
+    appliedCriteria.selectedInstitution !== 'Todas' ||
+    appliedCriteria.selectedCategory !== 'Todo' ||
+    appliedCriteria.selectedRecordType !== 'Todos' ||
+    appliedCriteria.selectedFundId !== null;
   const hasActiveFilter =
     hasSearchText ||
     hasInventoryFacetFilter ||
     hasGazetteFacetFilter ||
-    catalogScope !== 'all';
+    catalogScope !== 'all' ||
+    appliedCriteria.searchNonce > 0;
 
+  const hasPendingDraftChanges =
+    searchQuery.trim() !== appliedCriteria.searchQuery.trim() ||
+    catalogScope !== appliedCriteria.catalogScope ||
+    gazetteTypeFilter.trim() !== appliedCriteria.gazetteTypeFilter.trim() ||
+    gazetteYearFilter.trim() !== appliedCriteria.gazetteYearFilter.trim() ||
+    articleTypeFilter.trim() !== appliedCriteria.articleTypeFilter.trim() ||
+    articlePublicationFilter.trim() !==
+      appliedCriteria.articlePublicationFilter.trim() ||
+    articleYearFilter.trim() !== appliedCriteria.articleYearFilter.trim() ||
+    selectedInstitution !== appliedCriteria.selectedInstitution ||
+    selectedCategory !== appliedCriteria.selectedCategory ||
+    selectedRecordType !== appliedCriteria.selectedRecordType ||
+    selectedFundId !== appliedCriteria.selectedFundId;
+
+  const hasExecutedSearch = appliedCriteria.searchNonce > 0;
   const shouldShowResultsPanel =
-    isSpecificExternalScope || hasSearchText || hasGazetteFacetFilter;
+    hasExecutedSearch ||
+    isAppliedSpecificExternalScope ||
+    hasAppliedSearchText ||
+    hasAppliedGazetteFacetFilter ||
+    hasAppliedInventoryFacetFilter;
+  const shouldShowInventoryResults =
+    appliedIncludesInventory &&
+    (hasAppliedSearchText ||
+      hasAppliedInventoryFacetFilter ||
+      (appliedCriteria.catalogScope === 'inventory' && hasExecutedSearch));
+  const shouldShowGazetteResults =
+    appliedIncludesGazettes &&
+    (!appliedExternalSource || appliedExternalSource.configured) &&
+    (hasConfiguredGazetteSource || gazetteLoading || Boolean(gazetteError)) &&
+    (isAppliedSpecificExternalScope ||
+      hasAppliedSearchText ||
+      hasAppliedGazetteFacetFilter);
 
   const gazetteRecords = gazetteSearchResult?.records ?? [];
   const totalGazetteMatched = gazetteSearchResult?.totalMatched ?? 0;
@@ -202,17 +310,7 @@ export function CatalogSearchSubpage({
   );
 
   const handleResetFilters = () => {
-    onSearchChange('');
-    onSelectCatalogScope('all');
-    onSelectGazetteType('');
-    onSelectGazetteYear('');
-    onSelectArticleType('');
-    onSelectArticlePublication('');
-    onSelectArticleYear('');
-    onSelectInstitution('Todas');
-    onSelectCategory('Todo');
-    onSelectRecordType('Todos');
-    onClearFundFilter();
+    onResetAllFilters();
   };
 
   const searchPlaceholder =
@@ -303,13 +401,19 @@ export function CatalogSearchSubpage({
         </div>
 
         {/* Search & Faceted Filters Panel */}
-        <div className="mt-8 bg-white border border-[#E2E8F0] rounded-lg p-5 sm:p-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onExecuteSearch();
+          }}
+          className="mt-8 bg-white border border-[#E2E8F0] rounded-lg p-5 sm:p-6"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <label
               htmlFor="buscador-documental-subpagina"
               className="block text-xs font-semibold uppercase tracking-[0.12em] text-[#4A5568]"
             >
-              Búsqueda en catálogo e índice de Gacetas (Nombre de la persona / Sumario)
+              Búsqueda en catálogo, Gacetas Oficiales y Artículos Científicos
             </label>
             {hasActiveFilter && (
               <button
@@ -322,30 +426,41 @@ export function CatalogSearchSubpage({
             )}
           </div>
 
-          <div className="relative flex items-center">
-            <Search
-              className="w-4 h-4 text-[#4A5568] absolute left-3.5 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              ref={searchInputRef}
-              id="buscador-documental-subpagina"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="w-full pl-10 pr-10 py-3 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59] transition-colors"
-            />
-            {hasSearchText && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                aria-label="Limpiar búsqueda"
-                className="absolute right-2.5 p-1 text-[#4A5568] hover:text-[#1A1A1A] rounded cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="relative flex-1 flex items-center">
+              <Search
+                className="w-4 h-4 text-[#4A5568] absolute left-3.5 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                id="buscador-documental-subpagina"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder={searchPlaceholder}
+                className="w-full pl-10 pr-10 py-3 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] placeholder:text-[#64748B] focus:bg-white focus:border-[#0F2C59] transition-colors"
+              />
+              {hasSearchText && (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  aria-label="Limpiar texto de búsqueda"
+                  className="absolute right-2.5 p-1 text-[#4A5568] hover:text-[#1A1A1A] rounded cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={gazetteLoading}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-75"
+            >
+              <Search className="w-4 h-4 text-[#E6C98F]" aria-hidden="true" />
+              <span>{gazetteLoading ? 'Buscando...' : 'Buscar'}</span>
+            </button>
           </div>
 
           {/* Database / Collection Scope Selector */}
@@ -652,7 +767,79 @@ export function CatalogSearchSubpage({
               </div>
             </div>
           )}
-        </div>
+          {/* Pending Draft Filters Confirmation Footer */}
+          <div className="mt-5 pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-[#4A5568]">
+              {hasPendingDraftChanges ? (
+                <span className="font-medium text-[#0F2C59]">
+                  Tiene cambios pendientes en el texto o los filtros. Presione «Buscar» para ejecutar la consulta.
+                </span>
+              ) : (
+                <span>
+                  Escriba su término, seleccione la base de datos o filtros y presione{' '}
+                  <strong className="font-medium text-[#1A1A1A]">Buscar</strong> (o Enter).
+                </span>
+              )}
+            </p>
+
+            <div className="flex items-center gap-2 self-end sm:self-auto">
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="px-3.5 py-2 text-xs font-medium text-[#4A5568] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] hover:text-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={gazetteLoading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-75"
+              >
+                <Search className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                <span>{gazetteLoading ? 'Buscando...' : 'Buscar'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Animated Left-to-Right Search Progress Bar */}
+        {showProgressBar && (
+          <div
+            role="progressbar"
+            aria-label="Progreso de búsqueda en el catálogo"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(searchProgress)}
+            className="mt-6 bg-white border border-[#E2E8F0] rounded-lg px-5 py-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-sm font-semibold text-[#0F2C59] animate-pulse tracking-wide">
+                  Buscando{gazetteLoading ? animatedDots : ''}
+                </span>
+                <span className="text-xs text-[#4A5568] truncate">
+                  {searchProgress >= 100
+                    ? 'Consulta completada.'
+                    : 'Consultando registros en las bases documentales conectadas'}
+                </span>
+              </div>
+              <span className="font-mono text-sm font-semibold tabular-nums text-[#0F2C59] shrink-0">
+                {Math.round(searchProgress)}%
+              </span>
+            </div>
+
+            <div className="w-full h-3 bg-[#E2E8F0] rounded-full overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#0F2C59] via-[#1B4587] to-[#B48A3E] transition-all duration-150 ease-out"
+                style={{
+                  width: `${Math.min(100, Math.max(0, searchProgress))}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Basket Warning */}
         {basketWarning && (
@@ -664,28 +851,42 @@ export function CatalogSearchSubpage({
           </div>
         )}
 
+        {/* Initial Ready State before first search */}
+        {!shouldShowResultsPanel && (
+          <div className="mt-6 bg-white border border-[#E2E8F0] rounded-lg px-6 py-10 text-center">
+            <Search className="w-7 h-7 text-[#B48A3E] mx-auto mb-2.5" aria-hidden="true" />
+            <h2 className="font-serif text-lg sm:text-xl font-medium text-[#1A1A1A]">
+              Listo para consultar el Catálogo Digital
+            </h2>
+            <p className="mt-1.5 text-xs sm:text-sm text-[#4A5568] max-w-2xl mx-auto leading-relaxed">
+              Complete el término de búsqueda y active los filtros de base de datos, tipo, revista o año que necesite. La consulta se ejecutará al presionar el botón{' '}
+              <strong className="font-medium text-[#0F2C59]">Buscar</strong>.
+            </p>
+          </div>
+        )}
+
         {/* Search Results */}
         {shouldShowResultsPanel && (
           <div aria-live="polite" className="mt-6 space-y-6">
             {/* Unconfigured Notice when user explicitly selects an external sheet without URL */}
-            {selectedExternalSource && !selectedExternalSource.configured && (
+            {appliedExternalSource && !appliedExternalSource.configured && (
               <div className="bg-white border border-[#E2E8F0] rounded-lg px-6 py-10 text-center">
                 <ScrollText
                   className="w-8 h-8 text-[#B48A3E] mx-auto mb-3"
                   aria-hidden="true"
                 />
                 <h2 className="font-serif text-xl font-medium text-[#1A1A1A]">
-                  {selectedExternalSource.name} aún no ha sido vinculada
+                  {appliedExternalSource.name} aún no ha sido vinculada
                 </h2>
                 <p className="mt-2 text-sm text-[#4A5568] max-w-xl mx-auto leading-relaxed">
-                  {selectedExternalSource.description ||
+                  {appliedExternalSource.description ||
                     'Esta base de datos externa está registrada en la estructura de la plataforma, pero su enlace a Google Sheets todavía no ha sido configurado desde el Panel de Administración.'}
                 </p>
               </div>
             )}
 
             {/* INVENTORY RESULTS SECTION */}
-            {includesInventory && hasSearchText && (
+            {shouldShowInventoryResults && (
               <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
                 <div className="px-4 sm:px-6 py-3.5 bg-[#F1F0EC]/70 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#1A1A1A]">
@@ -698,7 +899,7 @@ export function CatalogSearchSubpage({
                     <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
                       {filteredDocuments.length} de {totalCount} registros encontrados
                     </span>
-                    {selectedInstitution !== 'Todas' && (
+                    {appliedCriteria.selectedInstitution !== 'Todas' && (
                       <>
                         <span aria-hidden="true" className="text-[#4A5568]">
                           ·
@@ -706,7 +907,7 @@ export function CatalogSearchSubpage({
                         <span className="text-[#4A5568]">
                           Institución:{' '}
                           <strong className="font-medium text-[#1A1A1A]">
-                            {selectedInstitution}
+                            {appliedCriteria.selectedInstitution}
                           </strong>
                         </span>
                       </>
@@ -740,12 +941,13 @@ export function CatalogSearchSubpage({
                 {filteredDocuments.length === 0 ? (
                   <div className="px-6 py-8 text-center">
                     <p className="font-serif text-lg text-[#1A1A1A]">
-                      No se encontraron libros o documentos en el inventario general para «
-                      {searchQuery.trim()}»
+                      {hasAppliedSearchText
+                        ? `No se encontraron libros o documentos en el inventario general para «${appliedCriteria.searchQuery.trim()}»`
+                        : 'No se encontraron libros o documentos en el inventario general con los filtros aplicados'}
                     </p>
-                    {includesGazettes && totalGazetteMatched > 0 && (
+                    {appliedIncludesGazettes && totalGazetteMatched > 0 && (
                       <p className="mt-1.5 text-xs text-[#4A5568]">
-                        Revise a continuación las coincidencias encontradas en Gacetas Oficiales.
+                        Revise a continuación las coincidencias encontradas en Gacetas Oficiales o Artículos Científicos.
                       </p>
                     )}
                   </div>
@@ -876,24 +1078,21 @@ export function CatalogSearchSubpage({
             )}
 
             {/* EXTERNAL GAZETTES & BASES RESULTS SECTION */}
-            {includesGazettes &&
-              (!selectedExternalSource || selectedExternalSource.configured) &&
-              (hasConfiguredGazetteSource || gazetteLoading || Boolean(gazetteError)) && (
+            {shouldShowGazetteResults && (
                 <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
                   <div className="px-4 sm:px-6 py-3.5 bg-[#F1F0EC]/70 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#1A1A1A]">
                       <span className="font-semibold">
-                        {selectedExternalSource
-                          ? selectedExternalSource.name
-                          : 'Gacetas Oficiales y Bases Externas'}
+                        {appliedExternalSource
+                          ? appliedExternalSource.name
+                          : 'Gacetas Oficiales, Artículos Científicos y Bases Externas'}
                       </span>
                       <span aria-hidden="true" className="text-[#4A5568]">
                         ·
                       </span>
                       {gazetteLoading ? (
-                        <span className="inline-flex items-center gap-1.5 text-[#0F2C59] font-medium">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                          <span>Consultando Google Sheets...</span>
+                        <span className="font-mono tabular-nums text-[#0F2C59] font-medium animate-pulse">
+                          Buscando{animatedDots} ({Math.round(searchProgress)}%)
                         </span>
                       ) : (
                         <span className="font-mono tabular-nums text-[#0F2C59] font-medium">
@@ -949,12 +1148,26 @@ export function CatalogSearchSubpage({
                   )}
 
                   {gazetteLoading && gazetteRecords.length === 0 ? (
-                    <div className="px-6 py-12 text-center text-sm text-[#4A5568]">
-                      <Loader2
-                        className="w-6 h-6 animate-spin text-[#0F2C59] mx-auto mb-2.5"
-                        aria-hidden="true"
-                      />
-                      <p>Buscando en las bases externas conectadas...</p>
+                    <div className="px-6 py-10 max-w-lg mx-auto space-y-2.5">
+                      <div className="flex items-center justify-between text-xs sm:text-sm">
+                        <span className="font-semibold text-[#0F2C59] animate-pulse">
+                          Buscando{animatedDots}
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums text-[#0F2C59]">
+                          {Math.round(searchProgress)}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 bg-[#E2E8F0] rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#0F2C59] via-[#1B4587] to-[#B48A3E] transition-all duration-150 ease-out"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, searchProgress))}%`,
+                          }}
+                        />
+                      </div>
+                      <p className="text-xs text-center text-[#4A5568]">
+                        Procesando resultados en las bases externas conectadas...
+                      </p>
                     </div>
                   ) : gazetteRecords.length === 0 ? (
                     <div className="px-6 py-10 text-center">
@@ -962,8 +1175,8 @@ export function CatalogSearchSubpage({
                         No se encontraron registros con esos criterios en las bases conectadas
                       </p>
                       <p className="mt-1.5 text-xs text-[#4A5568] max-w-xl mx-auto">
-                        {selectedExternalSource?.schemaType === 'scientific_articles' ||
-                        catalogScope === 'scientific_articles' ? (
+                        {appliedExternalSource?.schemaType === 'scientific_articles' ||
+                        appliedCriteria.catalogScope === 'scientific_articles' ? (
                           <>
                             En Artículos Científicos la búsqueda por texto consulta únicamente el
                             campo <strong>Artículo</strong>, y puede combinarla con los filtros de

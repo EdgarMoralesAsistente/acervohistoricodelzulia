@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Database,
   FilePlus2,
+  ListChecks,
   Loader2,
   Plus,
   RotateCcw,
@@ -15,12 +16,14 @@ import type {
   ExternalSheetSourceConfig,
   SystemGeneralConfig,
 } from '../../types/archive';
+import { AdminScientificArticlesInventoryPanel } from './AdminScientificArticlesInventoryPanel';
 
 interface AdminScientificArticlesTabProps {
   authToken: string;
   systemConfig: SystemGeneralConfig;
   currentStaffName?: string;
   canCreateEdit?: boolean;
+  canDeleteExport?: boolean;
   canOpenConfig?: boolean;
   onOpenSheetsConfig?: () => void;
   onExternalSourcesUpdated?: (sources: ExternalSheetSourceConfig[]) => void;
@@ -155,6 +158,7 @@ export function AdminScientificArticlesTab({
   systemConfig,
   currentStaffName = '',
   canCreateEdit = true,
+  canDeleteExport = true,
   canOpenConfig = false,
   onOpenSheetsConfig,
   onExternalSourcesUpdated,
@@ -206,6 +210,9 @@ export function AdminScientificArticlesTab({
       setPubCommon((prev) => ({ ...prev, cataloger: currentStaffName.trim() }));
     }
   }, [currentStaffName, pubCommon.cataloger]);
+
+  const [activeSubTab, setActiveSubTab] = useState<'register' | 'inventory'>('register');
+  const [inventoryRefreshTrigger, setInventoryRefreshTrigger] = useState(0);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitFeedback, setSubmitFeedback] = useState<{
@@ -334,6 +341,7 @@ export function AdminScientificArticlesTab({
         message?: string;
         error?: string;
         updatedSource?: ExternalSheetSourceConfig;
+        externalGazetteSources?: ExternalSheetSourceConfig[];
       };
 
       if (!res.ok || !data.ok) {
@@ -347,12 +355,16 @@ export function AdminScientificArticlesTab({
         return;
       }
 
-      if (data.updatedSource && onExternalSourcesUpdated) {
+      if (data.externalGazetteSources && onExternalSourcesUpdated) {
+        onExternalSourcesUpdated(data.externalGazetteSources);
+      } else if (data.updatedSource && onExternalSourcesUpdated) {
         const updatedList = (systemConfig.externalGazetteSources ?? []).map((src) =>
           src.id === data.updatedSource!.id ? data.updatedSource! : src
         );
         onExternalSourcesUpdated(updatedList);
       }
+
+      setInventoryRefreshTrigger((prev) => prev + 1);
 
       setSubmitFeedback({
         type: 'success',
@@ -502,9 +514,80 @@ export function AdminScientificArticlesTab({
             )}
           </div>
         )}
+
+        {/* Sub-module Tabs: Registro de Artículos & Inventario de Artículos */}
+        <div
+          role="tablist"
+          aria-label="Vistas de Artículos Científicos"
+          className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'register'}
+            onClick={() => setActiveSubTab('register')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSubTab === 'register'
+                ? 'bg-[#0F2C59] border-[#0F2C59] text-white'
+                : 'bg-[#F9F9F7] border-[#CBD5E1] text-[#1A1A1A] hover:border-[#0F2C59]'
+            }`}
+          >
+            <FilePlus2
+              className={`w-4 h-4 ${
+                activeSubTab === 'register' ? 'text-[#E6C98F]' : 'text-[#B48A3E]'
+              }`}
+              aria-hidden="true"
+            />
+            <span>Registro de Artículos</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === 'inventory'}
+            onClick={() => setActiveSubTab('inventory')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSubTab === 'inventory'
+                ? 'bg-[#0F2C59] border-[#0F2C59] text-white'
+                : 'bg-[#F9F9F7] border-[#CBD5E1] text-[#1A1A1A] hover:border-[#0F2C59]'
+            }`}
+          >
+            <ListChecks
+              className={`w-4 h-4 ${
+                activeSubTab === 'inventory' ? 'text-[#E6C98F]' : 'text-[#0F2C59]'
+              }`}
+              aria-hidden="true"
+            />
+            <span>Inventario de Artículos</span>
+            {typeof selectedSource?.lastRowCount === 'number' && (
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  activeSubTab === 'inventory' ? 'text-[#E6C98F]' : 'text-[#4A5568]'
+                }`}
+              >
+                ({selectedSource.lastRowCount.toLocaleString('es-VE')})
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
-      {/* Registration Form */}
+      {activeSubTab === 'inventory' ? (
+        <AdminScientificArticlesInventoryPanel
+          authToken={authToken}
+          selectedSource={selectedSource}
+          systemSources={systemConfig.externalGazetteSources ?? []}
+          isSourceConnected={isSourceConnected}
+          canCreateEdit={canCreateEdit}
+          canDeleteExport={canDeleteExport}
+          canOpenConfig={canOpenConfig}
+          refreshTrigger={inventoryRefreshTrigger}
+          onSwitchToRegister={() => setActiveSubTab('register')}
+          onOpenSheetsConfig={onOpenSheetsConfig}
+          onExternalSourcesUpdated={onExternalSourcesUpdated}
+        />
+      ) : (
+      /* Registration Form */
       <form
         onSubmit={handleSubmit}
         className="bg-white border border-[#E2E8F0] rounded-lg p-5 sm:p-6 space-y-6"
@@ -1080,6 +1163,7 @@ export function AdminScientificArticlesTab({
           </div>
         </div>
       </form>
+      )}
     </div>
   );
 }

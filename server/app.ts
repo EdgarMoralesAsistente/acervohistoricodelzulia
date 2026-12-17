@@ -42,10 +42,12 @@ import {
 } from './institutionIds.ts';
 import {
   appendRowsToExternalSheet,
+  deleteExternalSheetRow,
   getExternalGazettesAnalytics,
   invalidateExternalSheetCache,
   searchExternalGazettes,
   testExternalSheetSource,
+  updateExternalSheetRow,
   validateExternalSheetSourceUrl,
 } from './externalSheets.ts';
 import {
@@ -4310,6 +4312,12 @@ export function createApiApp(): express.Express {
       const publicationType = sanitizeText(req.query.publicationType, 80);
       const publicationName = sanitizeText(req.query.publicationName, 140);
       const year = sanitizeText(req.query.year, 20);
+      const adminFullSearch =
+        req.query.adminFullSearch === '1' || req.query.adminFullSearch === 'true';
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      if (forceRefresh) {
+        invalidateExternalSheetCache(sourceId || undefined);
+      }
       const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
       const pageSize = Math.max(
         1,
@@ -4328,6 +4336,7 @@ export function createApiApp(): express.Express {
         page,
         pageSize,
         includeDisabledInPublic: true,
+        adminFullSearch,
       });
       res.json(result);
     }
@@ -4365,11 +4374,11 @@ export function createApiApp(): express.Express {
     }
   );
 
-  // Admin: Aggregated analytics for Gacetas Oficiales (Decretos & Nacionalización) on Dashboard
+  // Admin: Aggregated analytics for Gacetas Oficiales & Artículos Científicos on Dashboard & Inventory
   app.get(
     '/api/admin/external-sheets/analytics',
     requireAdminAuth,
-    requirePermission('dashboard', 'view'),
+    requireAnyPermission(['dashboard', 'inventory'], 'view'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const sources = getConfiguredExternalGazetteSources(store);
@@ -4379,7 +4388,7 @@ export function createApiApp(): express.Express {
     }
   );
 
-  // Admin: Append one or multiple gazette records to a configured external Google Sheet
+  // Admin: Append one or multiple gazette/article records to a configured external Google Sheet
   app.post(
     '/api/admin/external-sheets/append',
     requireAdminAuth,
@@ -4391,7 +4400,7 @@ export function createApiApp(): express.Express {
       if (!sourceId) {
         res.status(400).json({
           ok: false,
-          error: 'Seleccione a cuál base de Gacetas Oficiales desea enviar los registros.',
+          error: 'Seleccione a cuál base de Google Sheets desea enviar los registros.',
         });
         return;
       }
@@ -4473,6 +4482,152 @@ export function createApiApp(): express.Express {
       res.json({
         ...writeResult,
         totalRows: nextCount,
+        externalGazetteSources: updatedSources,
+      });
+    }
+  );
+
+  // Admin: Update a specific row in a configured external Google Sheet
+  app.put(
+    '/api/admin/external-sheets/row',
+    requireAdminAuth,
+    requirePermission('inventory', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = req.body as Record<string, unknown>;
+      const sourceId = sanitizeText(body.sourceId, 80);
+      const rowNumber = Number(body.rowNumber);
+      const expectedTitle = sanitizeText(body.expectedTitle, 240);
+
+      if (!sourceId) {
+        res.status(400).json({ ok: false, error: 'Indique el identificador de la hoja.' });
+        return;
+      }
+      const source = getConfiguredExternalGazetteSources(store).find(
+        (s) => s.id === sourceId
+      );
+      if (!source) {
+        res.status(404).json({ ok: false, error: 'No se encontró la hoja externa configurada.' });
+        return;
+      }
+      if (!body.row || typeof body.row !== 'object' || Array.isArray(body.row)) {
+        res.status(400).json({ ok: false, error: 'Faltan los datos del registro a actualizar.' });
+        return;
+      }
+
+      const updateResult = await updateExternalSheetRow({
+        source,
+        rowNumber,
+        rawRow: body.row as Record<string, unknown>,
+        expectedTitle: expectedTitle || undefined,
+      });
+
+      if (!updateResult.ok) {
+        res.status(400).json(updateResult);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedSources = getConfiguredExternalGazetteSources(store).map((src) =>
+        src.id === source.id
+          ? {
+              ...src,
+              ...(updateResult.totalRows !== undefined
+                ? { lastRowCount: updateResult.totalRows }
+                : {}),
+              lastTestedAt: nowIso,
+              lastStatus: updateResult.message.slice(0, 200),
+            }
+          : src
+      );
+      store.systemConfig = {
+        ...store.systemConfig,
+        externalGazetteSources: updatedSources,
+      };
+      writeStore(store);
+
+      const updatedSource = updatedSources.find((s) => s.id === source.id);
+      res.json({
+        ...updateResult,
+        updatedSource,
+        externalGazetteSources: updatedSources,
+      });
+    }
+  );
+
+  // Admin: Delete a specific row from a configured external Google Sheet
+  app.delete(
+    '/api/admin/external-sheets/row',
+    requireAdminAuth,
+    requirePermission('inventory', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = (req.body || {}) as Record<string, unknown>;
+      const sourceId = sanitizeText(body.sourceId ?? req.query.sourceId, 80);
+      const rowNumber = Number(body.rowNumber ?? req.query.rowNumber);
+      const expectedTitle = sanitizeText(
+        body.expectedTitle ?? req.query.expectedTitle,
+        240
+      );
+
+      if (!sourceId) {
+        res.status(400).json({ ok: false, error: 'Indique el identificador de la hoja.' });
+        return;
+      }
+      const source = getConfiguredExternalGazetteSources(store).find(
+        (s) => s.id === sourceId
+      );
+      if (!source) {
+        res.status(404).json({ ok: false, error: 'No se encontró la hoja externa configurada.' });
+        return;
+      }
+
+      const deleteResult = await deleteExternalSheetRow({
+        source,
+        rowNumber,
+        expectedTitle: expectedTitle || undefined,
+      });
+
+      if (!deleteResult.ok) {
+        res.status(400).json(deleteResult);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextCount =
+        deleteResult.totalRows !== undefined
+          ? deleteResult.totalRows
+          : typeof source.lastRowCount === 'number'
+            ? Math.max(0, source.lastRowCount - 1)
+            : undefined;
+
+      const updatedSources = getConfiguredExternalGazetteSources(store).map((src) =>
+        src.id === source.id
+          ? {
+              ...src,
+              ...(nextCount !== undefined ? { lastRowCount: nextCount } : {}),
+              lastTestedAt: nowIso,
+              lastStatus: deleteResult.message.slice(0, 200),
+            }
+          : src
+      );
+      store.systemConfig = {
+        ...store.systemConfig,
+        externalGazetteSources: updatedSources,
+      };
+      writeStore(store);
+
+      void syncSheetsIfAutoEnabled(store, [
+        buildConfigSheet(store.systemConfig, store.availability),
+      ]).catch(() => {
+        // Non-blocking
+      });
+
+      const updatedSource = updatedSources.find((s) => s.id === source.id);
+      res.json({
+        ...deleteResult,
+        totalRows: nextCount,
+        updatedSource,
         externalGazetteSources: updatedSources,
       });
     }

@@ -27,6 +27,7 @@ const FETCH_TIMEOUT_MS = 25_000;
 interface IndexedExternalRecord {
   record: ExternalGazetteRecord;
   searchText: string;
+  adminSearchText?: string;
   gazetteTypeNorm: string;
   publicationTypeNorm?: string;
   publicationSubjectText?: string;
@@ -661,10 +662,33 @@ function mapRawRowToExternalRecord(
     };
 
     const searchText = normalizeExternalSearchText(articleText);
+    const adminSearchText = normalizeExternalSearchText(
+      [
+        articleTitle,
+        authors,
+        authorAffiliation,
+        publicationName,
+        publicationType,
+        publisherInstitution,
+        issn,
+        subjectArea,
+        keywords,
+        summary,
+        abstractText,
+        articleText,
+        doiOrCode,
+        bibliography,
+        publicationYear,
+        publicationDate,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    );
 
     return {
       record,
       searchText,
+      adminSearchText,
       gazetteTypeNorm: '',
       publicationTypeNorm: normalizeExternalSearchText(publicationType),
       publicationSubjectText: normalizeExternalSearchText(
@@ -865,6 +889,7 @@ async function tryAppsScriptDirectSearch(
     year: string;
     limit: number;
     offset: number;
+    adminFullSearch?: boolean;
   }
 ): Promise<
   | {
@@ -884,6 +909,9 @@ async function tryAppsScriptDirectSearch(
   const url = new URL(source.sourceUrl);
   url.searchParams.set('action', 'search');
   url.searchParams.set('schemaType', source.schemaType);
+  if (params.adminFullSearch && source.schemaType === 'scientific_articles') {
+    url.searchParams.set('searchMode', 'admin_all');
+  }
   if (source.sheetName.trim()) {
     url.searchParams.set('sheetName', source.sheetName.trim());
   }
@@ -911,14 +939,27 @@ async function tryAppsScriptDirectSearch(
     return { supported: false };
   }
 
-  const fieldScopedSearch = json.fieldScopedSearch === true;
-  const articleScopedSearch = json.articleScopedSearch === true;
-  const needsClientSearchRescope =
-    !fieldScopedSearch ||
-    (source.schemaType === 'scientific_articles' && !articleScopedSearch);
   const queryTokens = normalizeExternalSearchText(params.query)
     .split(/\s+/)
     .filter(Boolean);
+  const adminFullSearchSupported = json.adminFullSearchSupported === true;
+
+  // If admin inventory requested full-field search with a query, fall back cleanly to dataset read + adminSearchText if script is older
+  if (
+    params.adminFullSearch &&
+    source.schemaType === 'scientific_articles' &&
+    queryTokens.length > 0 &&
+    !adminFullSearchSupported
+  ) {
+    return { supported: false };
+  }
+
+  const fieldScopedSearch = json.fieldScopedSearch === true;
+  const articleScopedSearch = json.articleScopedSearch === true;
+  const needsClientSearchRescope =
+    !params.adminFullSearch &&
+    (!fieldScopedSearch ||
+      (source.schemaType === 'scientific_articles' && !articleScopedSearch));
   const gazetteTypeNorm = normalizeExternalSearchText(params.gazetteType);
   const publicationTypeNorm = normalizeExternalSearchText(params.publicationType);
   const publicationNameNorm = normalizeExternalSearchText(params.publicationName);
@@ -956,7 +997,8 @@ async function tryAppsScriptDirectSearch(
       gazetteTypeNorm,
       yearNorm,
       publicationTypeNorm,
-      publicationNameNorm
+      publicationNameNorm,
+      false
     );
     records = filtered.map((m) => m.record);
     if (records.length < indexedItems.length) {
@@ -1093,7 +1135,8 @@ function filterIndexedRecords(
   gazetteTypeNorm: string,
   yearNorm: string,
   publicationTypeNorm = '',
-  publicationNameNorm = ''
+  publicationNameNorm = '',
+  adminFullSearch = false
 ): IndexedExternalRecord[] {
   return rows.filter((item) => {
     if (gazetteTypeNorm && !item.gazetteTypeNorm.includes(gazetteTypeNorm)) {
@@ -1114,8 +1157,10 @@ function filterIndexedRecords(
     if (yearNorm && !item.yearText.includes(yearNorm)) {
       return false;
     }
+    const haystack =
+      adminFullSearch && item.adminSearchText ? item.adminSearchText : item.searchText;
     for (const token of tokens) {
-      if (!item.searchText.includes(token)) {
+      if (!haystack.includes(token)) {
         return false;
       }
     }
@@ -1343,6 +1388,7 @@ export async function searchExternalGazettes(params: {
   page?: number;
   pageSize?: number;
   includeDisabledInPublic?: boolean;
+  adminFullSearch?: boolean;
 }): Promise<ExternalGazetteSearchResponse> {
   const cleanQuery = String(params.query || '').trim();
   const queryTokens = normalizeExternalSearchText(cleanQuery)
@@ -1390,6 +1436,7 @@ export async function searchExternalGazettes(params: {
         year: params.year || '',
         limit: pageSize,
         offset,
+        adminFullSearch: params.adminFullSearch,
       });
       if (direct.supported) {
         return {
@@ -1429,6 +1476,7 @@ export async function searchExternalGazettes(params: {
           year: params.year || '',
           limit: pageSize + offset,
           offset: 0,
+          adminFullSearch: params.adminFullSearch,
         });
         if (direct.supported) {
           return {
@@ -1458,7 +1506,8 @@ export async function searchExternalGazettes(params: {
         gazetteTypeNorm,
         yearNorm,
         publicationTypeNorm,
-        publicationNameNorm
+        publicationNameNorm,
+        Boolean(params.adminFullSearch)
       );
       return {
         source: src,
@@ -2002,6 +2051,146 @@ export async function appendRowsToExternalSheet(params: {
     appendedCount: 0,
     message: readOnlyNotice,
     error: readOnlyNotice,
+  };
+}
+
+export async function updateExternalSheetRow(params: {
+  source: ExternalSheetSourceConfig;
+  rowNumber: number;
+  rawRow: Record<string, unknown>;
+  expectedTitle?: string;
+}): Promise<{
+  ok: boolean;
+  rowNumber: number;
+  totalRows?: number;
+  message: string;
+  error?: string;
+}> {
+  const { source, rowNumber, rawRow, expectedTitle } = params;
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    return {
+      ok: false,
+      rowNumber,
+      message: 'Número de fila inválido para actualizar.',
+      error: 'Número de fila inválido.',
+    };
+  }
+
+  const validated = validateExternalSheetSourceUrl(source.sourceUrl);
+  if (!validated.valid || !validated.normalizedUrl || validated.kind !== 'apps_script') {
+    const msg =
+      'Para editar registros directamente desde el inventario, la hoja debe estar conectada mediante Google Apps Script (/exec).';
+    return { ok: false, rowNumber, message: msg, error: msg };
+  }
+
+  const sanitized = buildSanitizedExternalRows(source.schemaType, [rawRow]);
+  if ('error' in sanitized) {
+    return {
+      ok: false,
+      rowNumber,
+      message: sanitized.error,
+      error: sanitized.error,
+    };
+  }
+
+  const postRes = await postExternalAppsScriptJson(validated.normalizedUrl, {
+    action: 'update_row',
+    sheetName: source.sheetName.trim(),
+    schemaType: source.schemaType,
+    rowNumber,
+    expectedTitle: expectedTitle ? String(expectedTitle).trim() : '',
+    row: sanitized.rows[0],
+  });
+
+  if (!postRes.ok || !postRes.json) {
+    const msg = postRes.error || 'No se pudo actualizar el registro en Google Sheets.';
+    return { ok: false, rowNumber, message: msg, error: msg };
+  }
+
+  if (postRes.json.ok !== true || postRes.json.updateSupported !== true) {
+    const rawErr =
+      typeof postRes.json.error === 'string' && postRes.json.error
+        ? postRes.json.error
+        : '';
+    const errMsg = rawErr.includes('Acción no soportada') || !rawErr
+      ? 'El Apps Script de esta hoja aún tiene una versión anterior sin edición directa. Copie el script actualizado en Configuración General → Google Sheets y cree una «Nueva versión» en Apps Script.'
+      : rawErr;
+    return { ok: false, rowNumber, message: errMsg, error: errMsg };
+  }
+
+  invalidateExternalSheetCache(source.id);
+  const totalRows =
+    typeof postRes.json.totalRows === 'number' ? postRes.json.totalRows : undefined;
+
+  return {
+    ok: true,
+    rowNumber,
+    ...(totalRows !== undefined ? { totalRows } : {}),
+    message: `Se actualizó el registro (fila ${rowNumber}) directamente en «${source.name}».`,
+  };
+}
+
+export async function deleteExternalSheetRow(params: {
+  source: ExternalSheetSourceConfig;
+  rowNumber: number;
+  expectedTitle?: string;
+}): Promise<{
+  ok: boolean;
+  rowNumber: number;
+  totalRows?: number;
+  message: string;
+  error?: string;
+}> {
+  const { source, rowNumber, expectedTitle } = params;
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    return {
+      ok: false,
+      rowNumber,
+      message: 'Número de fila inválido para eliminar.',
+      error: 'Número de fila inválido.',
+    };
+  }
+
+  const validated = validateExternalSheetSourceUrl(source.sourceUrl);
+  if (!validated.valid || !validated.normalizedUrl || validated.kind !== 'apps_script') {
+    const msg =
+      'Para borrar registros directamente desde el inventario, la hoja debe estar conectada mediante Google Apps Script (/exec).';
+    return { ok: false, rowNumber, message: msg, error: msg };
+  }
+
+  const postRes = await postExternalAppsScriptJson(validated.normalizedUrl, {
+    action: 'delete_row',
+    sheetName: source.sheetName.trim(),
+    schemaType: source.schemaType,
+    rowNumber,
+    expectedTitle: expectedTitle ? String(expectedTitle).trim() : '',
+  });
+
+  if (!postRes.ok || !postRes.json) {
+    const msg = postRes.error || 'No se pudo eliminar el registro en Google Sheets.';
+    return { ok: false, rowNumber, message: msg, error: msg };
+  }
+
+  if (postRes.json.ok !== true || postRes.json.deleteSupported !== true) {
+    const rawErr =
+      typeof postRes.json.error === 'string' && postRes.json.error
+        ? postRes.json.error
+        : '';
+    const errMsg = rawErr.includes('Acción no soportada') || !rawErr
+      ? 'El Apps Script de esta hoja aún tiene una versión anterior sin borrado directo. Copie el script actualizado en Configuración General → Google Sheets y cree una «Nueva versión» en Apps Script.'
+      : rawErr;
+    return { ok: false, rowNumber, message: errMsg, error: errMsg };
+  }
+
+  invalidateExternalSheetCache(source.id);
+  const totalRows =
+    typeof postRes.json.totalRows === 'number' ? postRes.json.totalRows : undefined;
+
+  return {
+    ok: true,
+    rowNumber,
+    ...(totalRows !== undefined ? { totalRows } : {}),
+    message: `Se eliminó el registro (fila ${rowNumber}) directamente de «${source.name}».`,
   };
 }
 
