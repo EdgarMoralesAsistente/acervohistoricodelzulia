@@ -2277,6 +2277,19 @@ export function createApiApp(): express.Express {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const firstName = sanitizeText(body.firstName, 100).replace(/[\r\n]+/g, ' ');
     const lastName = sanitizeText(body.lastName, 100).replace(/[\r\n]+/g, ' ');
+    const rawCountryDigits = sanitizeText(body.whatsappCountryCode, 10).replace(/\D/g, '');
+    const whatsappCountryCode = rawCountryDigits ? `+${rawCountryDigits}` : '';
+    let whatsappLocalDigits = sanitizeText(body.whatsappNumber, 30).replace(/\D/g, '');
+    if (
+      whatsappCountryCode === '+58' &&
+      whatsappLocalDigits.startsWith('58') &&
+      whatsappLocalDigits.length >= 12
+    ) {
+      whatsappLocalDigits = whatsappLocalDigits.slice(2);
+    }
+    if (whatsappCountryCode === '+58' && whatsappLocalDigits.startsWith('0')) {
+      whatsappLocalDigits = whatsappLocalDigits.slice(1);
+    }
     const subjectOption = sanitizeText(body.subjectOption, 80);
     const customSubject = sanitizeText(body.customSubject, 140).replace(/[\r\n]+/g, ' ');
     const message = sanitizeText(body.message, 4000);
@@ -2289,6 +2302,52 @@ export function createApiApp(): express.Express {
       res.status(400).json({ ok: false, error: 'El campo Apellido es obligatorio.' });
       return;
     }
+    if (!/^\+[1-9]\d{0,3}$/.test(whatsappCountryCode)) {
+      res.status(400).json({
+        ok: false,
+        error: 'El código de país del WhatsApp no es válido.',
+      });
+      return;
+    }
+    if (!whatsappLocalDigits) {
+      res.status(400).json({ ok: false, error: 'El campo WhatsApp es obligatorio.' });
+      return;
+    }
+    if (whatsappCountryCode === '+58' && !/^[24]\d{9}$/.test(whatsappLocalDigits)) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Para Venezuela (+58), ingrese un número de WhatsApp válido de 10 dígitos (ej. 414 123 4567).',
+      });
+      return;
+    }
+    if (
+      whatsappCountryCode !== '+58' &&
+      (whatsappLocalDigits.length < 7 || whatsappLocalDigits.length > 14)
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'Ingrese un número de WhatsApp válido (entre 7 y 14 dígitos).',
+      });
+      return;
+    }
+    const whatsappDigitsOnly = `${rawCountryDigits}${whatsappLocalDigits}`;
+    if (
+      !/^\d{8,15}$/.test(whatsappDigitsOnly) ||
+      /^(\d)\1{6,}$/.test(whatsappLocalDigits)
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'El número internacional de WhatsApp ingresado no es válido.',
+      });
+      return;
+    }
+    const whatsappFormatted =
+      whatsappCountryCode === '+58' && whatsappLocalDigits.length === 10
+        ? `+58 ${whatsappLocalDigits.slice(0, 3)}-${whatsappLocalDigits.slice(3, 6)}-${whatsappLocalDigits.slice(6)}`
+        : `${whatsappCountryCode} ${whatsappLocalDigits}`;
+    const whatsappChatUrl = `https://wa.me/${whatsappDigitsOnly}`;
+
     if (!ALLOWED_AUTHOR_SUBJECTS.has(subjectOption)) {
       res.status(400).json({ ok: false, error: 'Seleccione un Asunto válido.' });
       return;
@@ -2327,6 +2386,7 @@ export function createApiApp(): express.Express {
       '',
       `Nombre: ${firstName}`,
       `Apellido: ${lastName}`,
+      `WhatsApp: ${whatsappFormatted} (${whatsappChatUrl})`,
       `Asunto: ${resolvedSubject}`,
       '',
       'Consulta:',
@@ -2356,6 +2416,12 @@ export function createApiApp(): express.Express {
               <tr>
                 <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;color:#0F2C59;">Apellido</td>
                 <td style="padding:7px 10px;border:1px solid #E2E8F0;">${escapeHtml(lastName)}</td>
+              </tr>
+              <tr>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;color:#0F2C59;">WhatsApp</td>
+                <td style="padding:7px 10px;border:1px solid #E2E8F0;">
+                  <a href="${whatsappChatUrl}" target="_blank" rel="noopener noreferrer" style="color:#0F2C59;font-weight:600;text-decoration:underline;">${escapeHtml(whatsappFormatted)}</a>
+                </td>
               </tr>
               <tr>
                 <td style="padding:7px 10px;border:1px solid #E2E8F0;background:#F9F9F7;font-weight:600;color:#0F2C59;">Asunto</td>

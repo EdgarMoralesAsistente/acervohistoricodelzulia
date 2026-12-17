@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Loader2,
   Mail,
+  Phone,
   Send,
   X,
 } from 'lucide-react';
@@ -56,10 +57,161 @@ const SUBJECT_OPTIONS: Array<Exclude<SubjectChoice, ''>> = [
   'Otro',
 ];
 
+interface CountryDialOption {
+  code: string;
+  label: string;
+}
+
+const COUNTRY_DIAL_OPTIONS: CountryDialOption[] = [
+  { code: '+58', label: 'Venezuela (+58)' },
+  { code: '+57', label: 'Colombia (+57)' },
+  { code: '+34', label: 'España (+34)' },
+  { code: '+1', label: 'EE. UU. / Canadá (+1)' },
+  { code: '+54', label: 'Argentina (+54)' },
+  { code: '+591', label: 'Bolivia (+591)' },
+  { code: '+55', label: 'Brasil (+55)' },
+  { code: '+56', label: 'Chile (+56)' },
+  { code: '+506', label: 'Costa Rica (+506)' },
+  { code: '+53', label: 'Cuba (+53)' },
+  { code: '+593', label: 'Ecuador (+593)' },
+  { code: '+503', label: 'El Salvador (+503)' },
+  { code: '+502', label: 'Guatemala (+502)' },
+  { code: '+504', label: 'Honduras (+504)' },
+  { code: '+52', label: 'México (+52)' },
+  { code: '+505', label: 'Nicaragua (+505)' },
+  { code: '+507', label: 'Panamá (+507)' },
+  { code: '+595', label: 'Paraguay (+595)' },
+  { code: '+51', label: 'Perú (+51)' },
+  { code: '+598', label: 'Uruguay (+598)' },
+  { code: '+49', label: 'Alemania (+49)' },
+  { code: '+33', label: 'Francia (+33)' },
+  { code: '+39', label: 'Italia (+39)' },
+  { code: '+351', label: 'Portugal (+351)' },
+  { code: '+44', label: 'Reino Unido (+44)' },
+  { code: '+41', label: 'Suiza (+41)' },
+  { code: 'OTHER', label: 'Otro país (+)' },
+];
+
+function normalizeWhatsAppParts(
+  dialCodeRaw: string,
+  localRaw: string
+): {
+  valid: boolean;
+  error?: string;
+  countryCode: string;
+  localDigits: string;
+  e164: string;
+  display: string;
+} {
+  const cleanCodeDigits = dialCodeRaw.replace(/\D/g, '');
+  const countryCode = cleanCodeDigits ? `+${cleanCodeDigits}` : '';
+  if (!/^\+[1-9]\d{0,3}$/.test(countryCode)) {
+    return {
+      valid: false,
+      error: 'Seleccione o ingrese un código de país válido (ejemplo: +58).',
+      countryCode,
+      localDigits: '',
+      e164: '',
+      display: '',
+    };
+  }
+
+  let localDigits = localRaw.replace(/\D/g, '');
+  // If user pasted the country code at the start of the local box, avoid duplicating it
+  if (
+    countryCode === '+58' &&
+    localDigits.startsWith('58') &&
+    localDigits.length >= 12
+  ) {
+    localDigits = localDigits.slice(2);
+  }
+  // Strip trunk leading 0 for Venezuela (+58) e.g. 04141234567 -> 4141234567
+  if (countryCode === '+58' && localDigits.startsWith('0')) {
+    localDigits = localDigits.slice(1);
+  }
+
+  if (!localDigits) {
+    return {
+      valid: false,
+      error: 'El campo WhatsApp es obligatorio.',
+      countryCode,
+      localDigits,
+      e164: '',
+      display: '',
+    };
+  }
+
+  if (countryCode === '+58') {
+    if (!/^[24]\d{9}$/.test(localDigits)) {
+      return {
+        valid: false,
+        error:
+          'Para Venezuela (+58), ingrese un número válido de 10 dígitos (ej. 414 123 4567).',
+        countryCode,
+        localDigits,
+        e164: '',
+        display: '',
+      };
+    }
+  } else {
+    if (localDigits.length < 7 || localDigits.length > 14) {
+      return {
+        valid: false,
+        error: 'Ingrese un número de WhatsApp válido (entre 7 y 14 dígitos).',
+        countryCode,
+        localDigits,
+        e164: '',
+        display: '',
+      };
+    }
+  }
+
+  const totalDigits = cleanCodeDigits + localDigits;
+  if (totalDigits.length < 8 || totalDigits.length > 15) {
+    return {
+      valid: false,
+      error:
+        'El número internacional completo debe tener entre 8 y 15 dígitos en formato E.164.',
+      countryCode,
+      localDigits,
+      e164: '',
+      display: '',
+    };
+  }
+
+  if (/^(\d)\1{6,}$/.test(localDigits)) {
+    return {
+      valid: false,
+      error: 'El número de WhatsApp ingresado no parece válido.',
+      countryCode,
+      localDigits,
+      e164: '',
+      display: '',
+    };
+  }
+
+  const e164 = `${countryCode}${localDigits}`;
+  const formattedLocal =
+    countryCode === '+58' && localDigits.length === 10
+      ? `${localDigits.slice(0, 3)}-${localDigits.slice(3, 6)}-${localDigits.slice(6)}`
+      : localDigits;
+
+  return {
+    valid: true,
+    countryCode,
+    localDigits,
+    e164,
+    display: `${countryCode} ${formattedLocal}`,
+  };
+}
+
 export function AuthorContactModal() {
   const [isOpen, setIsOpen] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [countryCodeSelect, setCountryCodeSelect] = useState('+58');
+  const [customCountryCode, setCustomCountryCode] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [subjectOption, setSubjectOption] = useState<SubjectChoice>('');
   const [customSubject, setCustomSubject] = useState('');
   const [message, setMessage] = useState('');
@@ -67,9 +219,28 @@ export function AuthorContactModal() {
   const [error, setError] = useState('');
   const [sentSuccess, setSentSuccess] = useState(false);
 
+  const activeCountryCode =
+    countryCodeSelect === 'OTHER' ? customCountryCode : countryCodeSelect;
+
+  const whatsappPreview = useMemo(() => {
+    if (!whatsappNumber.trim()) return '';
+    const parsed = normalizeWhatsAppParts(activeCountryCode, whatsappNumber);
+    if (parsed.valid) return parsed.display;
+    const digits = whatsappNumber.replace(/\D/g, '');
+    const code = activeCountryCode.trim()
+      ? activeCountryCode.startsWith('+')
+        ? activeCountryCode.trim()
+        : `+${activeCountryCode.replace(/\D/g, '')}`
+      : '';
+    return code && digits ? `${code} ${digits}` : '';
+  }, [activeCountryCode, whatsappNumber]);
+
   const resetForm = () => {
     setFirstName('');
     setLastName('');
+    setCountryCodeSelect('+58');
+    setCustomCountryCode('');
+    setWhatsappNumber('');
     setSubjectOption('');
     setCustomSubject('');
     setMessage('');
@@ -141,6 +312,16 @@ export function AuthorContactModal() {
       setError('El campo Apellido es obligatorio.');
       return;
     }
+
+    const parsedWhatsapp = normalizeWhatsAppParts(
+      activeCountryCode,
+      whatsappNumber
+    );
+    if (!parsedWhatsapp.valid) {
+      setError(parsedWhatsapp.error || 'Ingrese un número de WhatsApp válido.');
+      return;
+    }
+
     if (!subjectOption) {
       setError('Seleccione un Asunto de la lista.');
       return;
@@ -162,6 +343,8 @@ export function AuthorContactModal() {
         body: JSON.stringify({
           firstName: cleanFirst,
           lastName: cleanLast,
+          whatsappCountryCode: parsedWhatsapp.countryCode,
+          whatsappNumber: parsedWhatsapp.localDigits,
           subjectOption,
           customSubject: subjectOption === 'Otro' ? cleanCustom : '',
           message: cleanMessage,
@@ -316,6 +499,85 @@ export function AuthorContactModal() {
                   className="w-full px-3 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59] focus:outline-none"
                 />
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="author-contact-whatsapp"
+                className="flex items-center gap-1.5 text-xs font-medium text-[#1A1A1A] mb-1"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#0F2C59]" aria-hidden="true" />
+                <span>
+                  WhatsApp <span className="text-[#991B1B]">*</span>
+                </span>
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  id="author-contact-country-code"
+                  aria-label="Código de país para WhatsApp"
+                  value={countryCodeSelect}
+                  onChange={(e) => {
+                    const nextCode = e.target.value;
+                    setCountryCodeSelect(nextCode);
+                    if (nextCode !== 'OTHER') {
+                      setCustomCountryCode('');
+                    }
+                  }}
+                  className="sm:w-52 shrink-0 px-3 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59] focus:outline-none"
+                >
+                  {COUNTRY_DIAL_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                {countryCodeSelect === 'OTHER' && (
+                  <input
+                    id="author-contact-custom-code"
+                    type="text"
+                    required
+                    maxLength={5}
+                    aria-label="Código telefónico de otro país"
+                    value={customCountryCode}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                      setCustomCountryCode(digits ? `+${digits}` : '');
+                    }}
+                    placeholder="+Código"
+                    className="sm:w-24 shrink-0 px-3 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59] focus:outline-none"
+                  />
+                )}
+
+                <input
+                  id="author-contact-whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel-national"
+                  required
+                  maxLength={20}
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  placeholder={
+                    countryCodeSelect === '+58'
+                      ? 'Ej: 414 123 4567'
+                      : 'Número sin código de país'
+                  }
+                  className="flex-1 px-3 py-2 text-sm bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] focus:bg-white focus:border-[#0F2C59] focus:outline-none"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                {whatsappPreview ? (
+                  <>
+                    Formato internacional:{' '}
+                    <span className="font-mono font-medium text-[#0F2C59]">
+                      {whatsappPreview}
+                    </span>
+                  </>
+                ) : (
+                  'Formato internacional obligatorio (código de país Venezuela +58 seleccionado por defecto).'
+                )}
+              </p>
             </div>
 
             <div>
