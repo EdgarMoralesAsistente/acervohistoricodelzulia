@@ -618,6 +618,7 @@ export interface ExternalGazettesAnalyticsResponse {
   scientificWithImageTotal: number;
   scientificWithPdfTotal: number;
   sources: ExternalGazetteSourceAnalytics[];
+  externalGazetteSources?: ExternalSheetSourceConfig[];
 }
 
 export interface SystemGeneralConfig {

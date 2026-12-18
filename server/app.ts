@@ -1805,6 +1805,11 @@ export function createApiApp(): express.Express {
       Math.min(50, Number.parseInt(String(req.query.pageSize || '25'), 10) || 25)
     );
 
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    if (forceRefresh) {
+      invalidateExternalSheetCache(sourceId || undefined);
+    }
+
     const result = await searchExternalGazettes({
       sources,
       query: q,
@@ -1817,7 +1822,40 @@ export function createApiApp(): express.Express {
       page,
       pageSize,
       includeDisabledInPublic: false,
+      forceRefresh,
     });
+
+    const liveCountsById = new Map<string, number>();
+    for (const stat of result.sourceStats || []) {
+      if (!stat.error && typeof stat.totalSourceRows === 'number') {
+        liveCountsById.set(stat.sourceId, stat.totalSourceRows);
+      }
+    }
+    if (liveCountsById.size > 0) {
+      let countsChanged = false;
+      const nowIso = new Date().toISOString();
+      const reconciledSources = sources.map((src) => {
+        const liveCount = liveCountsById.get(src.id);
+        if (liveCount !== undefined && src.lastRowCount !== liveCount) {
+          countsChanged = true;
+          return {
+            ...src,
+            lastRowCount: liveCount,
+            lastTestedAt: nowIso,
+            lastStatus: `Conexión activa: ${liveCount.toLocaleString('es-VE')} registros reales detectados en «${src.sheetName || src.name}».`,
+          };
+        }
+        return src;
+      });
+      if (countsChanged) {
+        store.systemConfig = {
+          ...store.systemConfig,
+          externalGazetteSources: reconciledSources,
+        };
+        writeStore(store);
+      }
+    }
+
     res.json(result);
   });
 
@@ -4541,6 +4579,7 @@ export function createApiApp(): express.Express {
             : existing?.enabledInPublicCatalog !== false,
       };
 
+      invalidateExternalSheetCache(sourceId);
       const testResult = await testExternalSheetSource(sourceToTest);
 
       if (existing && testResult.ok) {
@@ -4617,7 +4656,40 @@ export function createApiApp(): express.Express {
         pageSize,
         includeDisabledInPublic: true,
         adminFullSearch,
+        forceRefresh,
       });
+
+      const liveCountsById = new Map<string, number>();
+      for (const stat of result.sourceStats || []) {
+        if (!stat.error && typeof stat.totalSourceRows === 'number') {
+          liveCountsById.set(stat.sourceId, stat.totalSourceRows);
+        }
+      }
+      if (liveCountsById.size > 0) {
+        let countsChanged = false;
+        const nowIso = new Date().toISOString();
+        const reconciledSources = sources.map((src) => {
+          const liveCount = liveCountsById.get(src.id);
+          if (liveCount !== undefined && src.lastRowCount !== liveCount) {
+            countsChanged = true;
+            return {
+              ...src,
+              lastRowCount: liveCount,
+              lastTestedAt: nowIso,
+              lastStatus: `Conexión activa: ${liveCount.toLocaleString('es-VE')} registros reales detectados en «${src.sheetName || src.name}».`,
+            };
+          }
+          return src;
+        });
+        if (countsChanged) {
+          store.systemConfig = {
+            ...store.systemConfig,
+            externalGazetteSources: reconciledSources,
+          };
+          writeStore(store);
+        }
+      }
+
       res.json(result);
     }
   );
@@ -4664,7 +4736,54 @@ export function createApiApp(): express.Express {
       const sources = getConfiguredExternalGazetteSources(store);
       const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
       const analytics = await getExternalGazettesAnalytics(sources, forceRefresh);
-      res.json(analytics);
+
+      const liveAnalyticsById = new Map(
+        analytics.sources
+          .filter(
+            (s) =>
+              s.configured &&
+              !s.error &&
+              (s.statsGranularity === 'full' || s.statsGranularity === 'count_only')
+          )
+          .map((s) => [s.sourceId, s] as const)
+      );
+
+      let countsChanged = false;
+      const nowIso = new Date().toISOString();
+      const updatedSources = sources.map((src) => {
+        const live = liveAnalyticsById.get(src.id);
+        if (!live) return src;
+        if (src.lastRowCount !== live.totalRows) {
+          countsChanged = true;
+          return {
+            ...src,
+            lastRowCount: live.totalRows,
+            lastTestedAt: nowIso,
+            lastStatus: `Conexión verificada en vivo: ${live.totalRows.toLocaleString(
+              'es-VE'
+            )} registros reales detectados en «${live.sheetName || src.sheetName || 'hoja activa'}».`,
+          };
+        }
+        return src;
+      });
+
+      if (countsChanged) {
+        store.systemConfig = {
+          ...store.systemConfig,
+          externalGazetteSources: updatedSources,
+        };
+        writeStore(store);
+        void syncSheetsIfAutoEnabled(store, [
+          buildConfigSheet(store.systemConfig, store.availability),
+        ]).catch(() => {
+          // Non-blocking metadata update
+        });
+      }
+
+      res.json({
+        ...analytics,
+        externalGazetteSources: updatedSources,
+      });
     }
   );
 

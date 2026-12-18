@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Check,
@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Lock,
   Plus,
+  RefreshCw,
   Trash2,
   Users,
   X,
@@ -18,6 +19,7 @@ import type {
   ArchiveNetworkMember,
   AuthenticatedStaffProfile,
   AvailabilityConfig,
+  ExternalGazettesAnalyticsResponse,
   ExternalSheetSchemaType,
   ExternalSheetSourceConfig,
   GoogleSheetsConfig,
@@ -444,17 +446,43 @@ function doPost(e) {
           return '';
         });
       });
-      var extStartRow = Math.max(2, extSheet.getLastRow() + 1);
+      var extLastRowRaw = extSheet.getLastRow();
+      var extLastColRaw = extSheet.getLastColumn();
+      var extNonEmpty = 0;
+      var extLastContentRow = 1;
+      if (extLastRowRaw > 1 && extLastColRaw > 0) {
+        for (var exStart = 2; exStart <= extLastRowRaw; exStart += 20000) {
+          var exNum = Math.min(20000, extLastRowRaw - exStart + 1);
+          var exVals = extSheet.getRange(exStart, 1, exNum, extLastColRaw).getValues();
+          for (var exR = 0; exR < exVals.length; exR++) {
+            var exRow = exVals[exR];
+            var exHas = false;
+            for (var exC = 0; exC < exRow.length; exC++) {
+              var exCell = exRow[exC];
+              if (exCell !== '' && exCell !== null && exCell !== undefined && String(exCell).trim() !== '') {
+                exHas = true;
+                break;
+              }
+            }
+            if (exHas) {
+              extNonEmpty++;
+              extLastContentRow = exStart + exR;
+            }
+          }
+        }
+      }
+      var extStartRow = Math.max(2, extLastContentRow + 1);
       extSheet.getRange(extStartRow, 1, extMatrix.length, extHeaders.length).setValues(extMatrix);
       SpreadsheetApp.flush();
       return ContentService
         .createTextOutput(JSON.stringify({
           ok: true,
           writeSupported: true,
+          accurateCount: true,
           sheetName: extSheet.getName(),
           appendedCount: extMatrix.length,
           startRow: extStartRow,
-          totalRows: Math.max(0, extSheet.getLastRow() - 1)
+          totalRows: extNonEmpty + extMatrix.length
         }))
         .setMimeType(ContentService.MimeType.JSON);
     } catch (extErr) {
@@ -571,6 +599,41 @@ function normExtText_(v) {
     .trim();
 }
 
+function getSheetNonEmptyStats_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow <= 1 || lastCol === 0) {
+    return { nonEmptyRows: 0, lastContentRow: 1, rawLastRow: lastRow };
+  }
+  var nonEmptyRows = 0;
+  var lastContentRow = 1;
+  var chunkSize = 20000;
+  for (var start = 2; start <= lastRow; start += chunkSize) {
+    var numRows = Math.min(chunkSize, lastRow - start + 1);
+    var values = sheet.getRange(start, 1, numRows, lastCol).getValues();
+    for (var r = 0; r < values.length; r++) {
+      var rowArr = values[r];
+      var hasVal = false;
+      for (var c = 0; c < rowArr.length; c++) {
+        var cell = rowArr[c];
+        if (cell !== '' && cell !== null && cell !== undefined && String(cell).trim() !== '') {
+          hasVal = true;
+          break;
+        }
+      }
+      if (hasVal) {
+        nonEmptyRows++;
+        lastContentRow = start + r;
+      }
+    }
+  }
+  return {
+    nonEmptyRows: nonEmptyRows,
+    lastContentRow: lastContentRow,
+    rawLastRow: lastRow
+  };
+}
+
 function doGet(e) {
   var p = e && e.parameter ? e.parameter : {};
   var action = String(p.action || 'info');
@@ -634,22 +697,33 @@ function doGet(e) {
     .map(function(h) { return String(h || '').trim(); });
 
   if (action === 'info') {
-    var sampleCount = Math.min(3, lastRow - 1);
-    var sampleMatrix = sampleCount > 0 ? sheet.getRange(2, 1, sampleCount, lastCol).getDisplayValues() : [];
-    var sampleRows = sampleMatrix.map(function(arr, idx) {
-      var obj = { _rowNumber: idx + 2 };
+    var infoStats = getSheetNonEmptyStats_(sheet);
+    var sampleScanCount = Math.min(25, lastRow - 1);
+    var sampleMatrix = sampleScanCount > 0 ? sheet.getRange(2, 1, sampleScanCount, lastCol).getDisplayValues() : [];
+    var sampleRows = [];
+    for (var si = 0; si < sampleMatrix.length && sampleRows.length < 3; si++) {
+      var arr = sampleMatrix[si];
+      var hasSampleVal = false;
+      for (var sck = 0; sck < arr.length; sck++) {
+        if (String(arr[sck] || '').trim()) { hasSampleVal = true; break; }
+      }
+      if (!hasSampleVal) continue;
+      var obj = { _rowNumber: si + 2 };
       for (var c = 0; c < headers.length; c++) {
         if (headers[c]) obj[headers[c]] = String(arr[c] || '');
       }
-      return obj;
-    });
+      sampleRows.push(obj);
+    }
     return ContentService
       .createTextOutput(JSON.stringify({
         ok: true,
         infoSupported: true,
+        accurateCount: true,
         sheetName: sheet.getName(),
         headers: headers.filter(Boolean),
-        totalRows: lastRow - 1,
+        totalRows: infoStats.nonEmptyRows,
+        rawLastRow: infoStats.rawLastRow,
+        lastContentRow: infoStats.lastContentRow,
         sampleRows: sampleRows
       }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -788,6 +862,8 @@ function doGet(e) {
     var yearCountsMap = {};
     var entityCountsMap = {};
 
+    var totalGazetteRows = 0;
+
     for (var sr = 0; sr < allValuesStats.length; sr++) {
       var sRow = allValuesStats[sr];
       var sHasContent = false;
@@ -798,6 +874,7 @@ function doGet(e) {
         }
       }
       if (!sHasContent) continue;
+      totalGazetteRows++;
 
       if (typeColStats !== -1) {
         var tv = normExtText_(sRow[typeColStats]);
@@ -839,8 +916,9 @@ function doGet(e) {
       .createTextOutput(JSON.stringify({
         ok: true,
         statsSupported: true,
+        accurateCount: true,
         sheetName: sheet.getName(),
-        totalRows: allValuesStats.length,
+        totalRows: totalGazetteRows,
         uniqueGazettesCount: uniqueGazettesCount,
         ordinaryCount: ordinaryCount,
         extraordinaryCount: extraordinaryCount,
@@ -908,6 +986,7 @@ function doGet(e) {
     }
 
     var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
+    var totalNonEmptySearchRows = 0;
     var matched = [];
     for (var r = 0; r < values.length; r++) {
       var rowArr = values[r];
@@ -919,6 +998,7 @@ function doGet(e) {
         }
       }
       if (!rowHasContent) continue;
+      totalNonEmptySearchRows++;
 
       if (typeNorm) {
         var typeHay = typeCol !== -1 ? normExtText_(rowArr[typeCol]) : normExtText_(rowArr.join(' '));
@@ -990,7 +1070,7 @@ function doGet(e) {
         articleScopedSearch: schemaType === 'scientific_articles' && targetTextCol !== -1,
         adminFullSearchSupported: isAdminSciFullSearch,
         sheetName: sheet.getName(),
-        totalRows: values.length,
+        totalRows: totalNonEmptySearchRows,
         totalMatched: matched.length,
         rows: pageItems
       }))
@@ -1181,16 +1261,21 @@ function doPost(e) {
         ? initSheet.getRange(1, 1, 1, initLastCol).getDisplayValues()[0].map(function(h) { return String(h || '').trim(); }).filter(Boolean)
         : [];
 
+      var initStats = getSheetNonEmptyStats_(initSheet);
+
       return ContentService
         .createTextOutput(JSON.stringify({
           ok: true,
           initSupported: true,
+          accurateCount: true,
           createdSheet: resolvedInit.createdSheet,
           createdHeaders: createdHeaders,
           addedHeadersCount: addedHeadersCount,
           sheetName: initSheet.getName(),
           headers: finalHeaders,
-          totalRows: Math.max(0, initSheet.getLastRow() - 1)
+          totalRows: initStats.nonEmptyRows,
+          rawLastRow: initStats.rawLastRow,
+          lastContentRow: initStats.lastContentRow
         }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -1229,14 +1314,16 @@ function doPost(e) {
       var updValues = mapRowObjToSheetArray_(rowObjUpd, prepUpd.headers, prepUpd.headerNorms, prepUpd.aliasMap);
       targetSheetUpd.getRange(rowNumUpd, 1, 1, prepUpd.headers.length).setValues([updValues]);
       SpreadsheetApp.flush();
+      var updStats = getSheetNonEmptyStats_(targetSheetUpd);
       return ContentService
         .createTextOutput(JSON.stringify({
           ok: true,
           writeSupported: true,
           updateSupported: true,
+          accurateCount: true,
           sheetName: targetSheetUpd.getName(),
           rowNumber: rowNumUpd,
-          totalRows: Math.max(0, targetSheetUpd.getLastRow() - 1)
+          totalRows: updStats.nonEmptyRows
         }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -1262,14 +1349,16 @@ function doPost(e) {
       }
       targetSheetDel.deleteRow(rowNumDel);
       SpreadsheetApp.flush();
+      var delStats = getSheetNonEmptyStats_(targetSheetDel);
       return ContentService
         .createTextOutput(JSON.stringify({
           ok: true,
           writeSupported: true,
           deleteSupported: true,
+          accurateCount: true,
           sheetName: targetSheetDel.getName(),
           deletedRowNumber: rowNumDel,
-          totalRows: Math.max(0, targetSheetDel.getLastRow() - 1)
+          totalRows: delStats.nonEmptyRows
         }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -1306,7 +1395,8 @@ function doPost(e) {
       return mapRowObjToSheetArray_(rowObj, prepAppend.headers, prepAppend.headerNorms, prepAppend.aliasMap);
     });
 
-    var startRow = Math.max(2, sheet.getLastRow() + 1);
+    var beforeAppendStats = getSheetNonEmptyStats_(sheet);
+    var startRow = Math.max(2, beforeAppendStats.lastContentRow + 1);
     sheet.getRange(startRow, 1, matrix.length, prepAppend.headers.length).setValues(matrix);
     SpreadsheetApp.flush();
 
@@ -1314,10 +1404,11 @@ function doPost(e) {
       .createTextOutput(JSON.stringify({
         ok: true,
         writeSupported: true,
+        accurateCount: true,
         sheetName: sheet.getName(),
         appendedCount: matrix.length,
         startRow: startRow,
-        totalRows: Math.max(0, sheet.getLastRow() - 1)
+        totalRows: beforeAppendStats.nonEmptyRows + matrix.length
       }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -2919,6 +3010,76 @@ export function AdminSystemConfigTab({
       }
     >
   >({});
+  const [liveExternalStats, setLiveExternalStats] = useState<
+    Record<
+      string,
+      {
+        totalRows: number;
+        sheetName?: string;
+        error?: string;
+      }
+    >
+  >({});
+  const [refreshingExternalCounts, setRefreshingExternalCounts] = useState<boolean>(false);
+
+  const connectedExternalKey = useMemo(
+    () =>
+      (systemConfig.externalGazetteSources ?? [])
+        .filter((s) => Boolean(s.sourceUrl?.trim()))
+        .map((s) => `${s.id}|${s.sourceUrl.trim()}|${s.sheetName.trim()}`)
+        .join(';;'),
+    [systemConfig.externalGazetteSources]
+  );
+
+  const refreshLiveExternalCounts = useCallback(
+    async (forceRefresh = true) => {
+      if (!authToken || !connectedExternalKey) return;
+      setRefreshingExternalCounts(true);
+      try {
+        const qs = forceRefresh ? '?refresh=1' : '';
+        const res = await fetch(`/api/admin/external-sheets/analytics${qs}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as ExternalGazettesAnalyticsResponse;
+        if (!data.ok || !Array.isArray(data.sources)) return;
+
+        const nextLive: Record<string, { totalRows: number; sheetName?: string; error?: string }> =
+          {};
+        for (const s of data.sources) {
+          if (
+            s.configured &&
+            !s.error &&
+            (s.statsGranularity === 'full' || s.statsGranularity === 'count_only')
+          ) {
+            nextLive[s.sourceId] = {
+              totalRows: s.totalRows,
+              sheetName: s.sheetName,
+            };
+          } else if (s.configured && s.error) {
+            nextLive[s.sourceId] = {
+              totalRows: s.totalRows,
+              sheetName: s.sheetName,
+              error: s.error,
+            };
+          }
+        }
+        setLiveExternalStats(nextLive);
+      } catch {
+        // Non-blocking live check
+      } finally {
+        setRefreshingExternalCounts(false);
+      }
+    },
+    [authToken, connectedExternalKey]
+  );
+
+  useEffect(() => {
+    if (subTab === 'sheets' && authToken && connectedExternalKey) {
+      void refreshLiveExternalCounts(true);
+    }
+  }, [subTab, authToken, connectedExternalKey, refreshLiveExternalCounts]);
 
   const persistExternalSourcesConfig = async (
     nextConfig: SystemGeneralConfig,
@@ -4314,6 +4475,27 @@ export function AdminSystemConfigTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {authToken && connectedExternalKey && (
+                  <button
+                    type="button"
+                    disabled={refreshingExternalCounts}
+                    onClick={() => void refreshLiveExternalCounts(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-[#0F2C59] ${
+                        refreshingExternalCounts ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {refreshingExternalCounts
+                        ? 'Consultando Sheets...'
+                        : 'Actualizar conteos en vivo'}
+                    </span>
+                  </button>
+                )}
+
                 {canCreateEditSystem && (
                   <>
                     {!(systemConfig.externalGazetteSources ?? []).some(
@@ -4459,6 +4641,13 @@ export function AdminSystemConfigTab({
                       },
                     }));
                     if (data.ok) {
+                      setLiveExternalStats((prev) => ({
+                        ...prev,
+                        [src.id]: {
+                          totalRows: data.totalRows ?? prev[src.id]?.totalRows ?? 0,
+                          sheetName: src.sheetName,
+                        },
+                      }));
                       const updatedPatch: Partial<ExternalSheetSourceConfig> = {
                         lastRowCount: data.totalRows ?? src.lastRowCount,
                         lastStatus: (data.message || '').slice(0, 200),
@@ -4683,26 +4872,40 @@ export function AdminSystemConfigTab({
                       </div>
                     </div>
 
-                    {(testState || src.lastStatus) && (
-                      <div
-                        className={`px-3.5 py-2.5 rounded-md border text-xs space-y-1 ${
-                          testState
-                            ? testState.ok
-                              ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
-                              : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
-                            : 'bg-white border-[#E2E8F0] text-[#4A5568]'
-                        }`}
-                      >
-                        <p className="font-medium">
-                          {testState ? testState.message : src.lastStatus}
-                        </p>
-                        {testState?.headers && testState.headers.length > 0 && (
-                          <p className="text-[11px] font-mono opacity-90">
-                            Columnas detectadas: {testState.headers.join(' | ')}
+                    {(() => {
+                      const liveStat = liveExternalStats[src.id];
+                      const liveMessage =
+                        liveStat && !liveStat.error
+                          ? `Conteo en vivo en Google Sheets: ${liveStat.totalRows.toLocaleString(
+                              'es-VE'
+                            )} registros reales detectados en «${
+                              liveStat.sheetName || src.sheetName || 'hoja activa'
+                            }».`
+                          : '';
+                      if (!testState && !liveMessage && !src.lastStatus) return null;
+                      return (
+                        <div
+                          className={`px-3.5 py-2.5 rounded-md border text-xs space-y-1 ${
+                            testState
+                              ? testState.ok
+                                ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                                : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                              : liveMessage
+                                ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                                : 'bg-white border-[#E2E8F0] text-[#4A5568]'
+                          }`}
+                        >
+                          <p className="font-medium">
+                            {testState ? testState.message : liveMessage || src.lastStatus}
                           </p>
-                        )}
-                      </div>
-                    )}
+                          {testState?.headers && testState.headers.length > 0 && (
+                            <p className="text-[11px] font-mono opacity-90">
+                              Columnas detectadas: {testState.headers.join(' | ')}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}

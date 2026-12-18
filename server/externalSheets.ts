@@ -21,7 +21,7 @@ const ALLOWED_EXTERNAL_GOOGLE_HOSTS = new Set([
   'drive.usercontent.google.com',
 ]);
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 3_000;
 const FETCH_TIMEOUT_MS = 25_000;
 
 interface IndexedExternalRecord {
@@ -1252,6 +1252,8 @@ export async function testExternalSheetSource(
   message: string;
   error?: string;
 }> {
+  invalidateExternalSheetCache(source.id);
+
   const validated = validateExternalSheetSourceUrl(source.sourceUrl);
   if (!validated.valid || !validated.normalizedUrl) {
     return {
@@ -1274,10 +1276,21 @@ export async function testExternalSheetSource(
     });
 
     if (initRes.ok && initRes.json?.ok === true && initRes.json?.initSupported === true) {
-      const totalRows =
+      let totalRows =
         typeof initRes.json.totalRows === 'number' && Number.isFinite(initRes.json.totalRows)
           ? initRes.json.totalRows
           : 0;
+      const accurateCount = initRes.json.accurateCount === true;
+      const rawLastRow =
+        typeof initRes.json.rawLastRow === 'number' && Number.isFinite(initRes.json.rawLastRow)
+          ? initRes.json.rawLastRow
+          : undefined;
+      if (!accurateCount && source.schemaType === 'scientific_articles') {
+        const sciStats = await tryAppsScriptStats(source);
+        if (sciStats && typeof sciStats.totalRows === 'number') {
+          totalRows = sciStats.totalRows;
+        }
+      }
       const headers = Array.isArray(initRes.json.headers)
         ? initRes.json.headers.map((h) => String(h || '').trim()).filter(Boolean)
         : expectedHeaders;
@@ -1290,9 +1303,22 @@ export async function testExternalSheetSource(
       const addedHeadersCount =
         typeof initRes.json.addedHeadersCount === 'number' ? initRes.json.addedHeadersCount : 0;
 
+      const omittedEmptyRows =
+        accurateCount && rawLastRow !== undefined && rawLastRow - 1 > totalRows
+          ? rawLastRow - 1 - totalRows
+          : 0;
+
       let statusNote = `Conexión exitosa (Apps Script escalable): ${totalRows.toLocaleString(
         'es-VE'
-      )} registros detectados en «${activeTabName}».`;
+      )} registros reales detectados en «${activeTabName}»${
+        omittedEmptyRows > 0
+          ? ` (se omitieron ${omittedEmptyRows.toLocaleString('es-VE')} filas vacías residuales)`
+          : ''
+      }.`;
+      if (!accurateCount && totalRows > 0 && source.schemaType !== 'scientific_articles') {
+        statusNote +=
+          ' Nota: este Apps Script aún mide la última fila física; si limpió o eliminó filas en Google Sheets, actualice el script con «Nueva versión» o elimine las filas vacías sobrantes en la hoja.';
+      }
       if (createdSheet || createdHeaders) {
         statusNote = `Conexión exitosa: se preparó automáticamente la pestaña «${activeTabName}» con ${headers.length} columnas listas en Google Sheets (${totalRows.toLocaleString(
           'es-VE'
@@ -1325,10 +1351,21 @@ export async function testExternalSheetSource(
       try {
         const json = JSON.parse(infoRes.text) as Record<string, unknown>;
         if (json.ok === true && json.infoSupported === true) {
-          const totalRows =
+          let totalRows =
             typeof json.totalRows === 'number' && Number.isFinite(json.totalRows)
               ? json.totalRows
               : 0;
+          const accurateCount = json.accurateCount === true;
+          const rawLastRow =
+            typeof json.rawLastRow === 'number' && Number.isFinite(json.rawLastRow)
+              ? json.rawLastRow
+              : undefined;
+          if (!accurateCount && source.schemaType === 'scientific_articles') {
+            const sciStats = await tryAppsScriptStats(source);
+            if (sciStats && typeof sciStats.totalRows === 'number') {
+              totalRows = sciStats.totalRows;
+            }
+          }
           const headers = Array.isArray(json.headers)
             ? json.headers.map((h) => String(h || '').trim()).filter(Boolean)
             : [];
@@ -1345,14 +1382,27 @@ export async function testExternalSheetSource(
             const mapped = mapRawRowToExternalRecord(source, rowObj, i + 2);
             if (mapped) sampleRecords.push(mapped.record);
           }
+          const omittedEmptyRows =
+            accurateCount && rawLastRow !== undefined && rawLastRow - 1 > totalRows
+              ? rawLastRow - 1 - totalRows
+              : 0;
+          let infoMsg = `Conexión exitosa (Apps Script escalable): ${totalRows.toLocaleString(
+            'es-VE'
+          )} registros reales detectados en «${source.sheetName || json.sheetName || 'hoja activa'}»${
+            omittedEmptyRows > 0
+              ? ` (se omitieron ${omittedEmptyRows.toLocaleString('es-VE')} filas vacías residuales)`
+              : ''
+          }.`;
+          if (!accurateCount && totalRows > 0 && source.schemaType !== 'scientific_articles') {
+            infoMsg +=
+              ' Nota: este Apps Script aún mide la última fila física; si limpió o eliminó filas en Google Sheets, actualice el script con «Nueva versión» o elimine las filas vacías sobrantes en la hoja.';
+          }
           return {
             ok: true,
             totalRows,
             headers,
             sampleRecords,
-            message: `Conexión exitosa (Apps Script escalable): ${totalRows.toLocaleString(
-              'es-VE'
-            )} registros detectados en «${source.sheetName || json.sheetName || 'hoja activa'}».`,
+            message: infoMsg,
           };
         }
       } catch {
@@ -1398,6 +1448,7 @@ export async function searchExternalGazettes(params: {
   pageSize?: number;
   includeDisabledInPublic?: boolean;
   adminFullSearch?: boolean;
+  forceRefresh?: boolean;
 }): Promise<ExternalGazetteSearchResponse> {
   const cleanQuery = String(params.query || '').trim();
   const queryTokens = normalizeExternalSearchText(cleanQuery)
@@ -1498,7 +1549,7 @@ export async function searchExternalGazettes(params: {
         }
       }
 
-      const dataset = await loadExternalSourceDataset(src, false);
+      const dataset = await loadExternalSourceDataset(src, Boolean(params.forceRefresh));
       if (!dataset.ok) {
         return {
           source: src,

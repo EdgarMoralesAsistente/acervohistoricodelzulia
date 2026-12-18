@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,12 +6,14 @@ import {
   FilePlus2,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   ScrollText,
   Settings,
   Trash2,
 } from 'lucide-react';
 import type {
+  ExternalGazettesAnalyticsResponse,
   ExternalSheetSourceConfig,
   SystemGeneralConfig,
 } from '../../types/archive';
@@ -260,6 +262,72 @@ export function AdminExternalGazettesTab({
     message: string;
   } | null>(null);
 
+  const [liveCountsBySourceId, setLiveCountsBySourceId] = useState<Record<string, number>>({});
+  const [syncingCounts, setSyncingCounts] = useState<boolean>(false);
+  const onExternalSourcesUpdatedRef = useRef(onExternalSourcesUpdated);
+  onExternalSourcesUpdatedRef.current = onExternalSourcesUpdated;
+  const rawSourcesRef = useRef(rawSources);
+  rawSourcesRef.current = rawSources;
+
+  const connectedSourcesKey = useMemo(
+    () =>
+      sources
+        .filter((s) => Boolean(s.sourceUrl?.trim()))
+        .map((s) => `${s.id}|${s.sourceUrl.trim()}|${s.sheetName.trim()}`)
+        .join(';;'),
+    [sources]
+  );
+
+  const refreshLiveRowCounts = useCallback(
+    async (forceRefresh = true) => {
+      if (!authToken || !connectedSourcesKey) return;
+      setSyncingCounts(true);
+      try {
+        const qs = forceRefresh ? '?refresh=1' : '';
+        const res = await fetch(`/api/admin/external-sheets/analytics${qs}`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as ExternalGazettesAnalyticsResponse;
+        if (!data.ok || !Array.isArray(data.sources)) return;
+
+        const nextCounts: Record<string, number> = {};
+        for (const s of data.sources) {
+          if (
+            s.configured &&
+            !s.error &&
+            (s.statsGranularity === 'full' || s.statsGranularity === 'count_only')
+          ) {
+            nextCounts[s.sourceId] = s.totalRows;
+          }
+        }
+        setLiveCountsBySourceId(nextCounts);
+
+        if (Array.isArray(data.externalGazetteSources) && onExternalSourcesUpdatedRef.current) {
+          const currentMap = new Map(
+            rawSourcesRef.current.map((s) => [s.id, s.lastRowCount])
+          );
+          const changed = data.externalGazetteSources.some(
+            (s) => currentMap.get(s.id) !== s.lastRowCount
+          );
+          if (changed) {
+            onExternalSourcesUpdatedRef.current(data.externalGazetteSources);
+          }
+        }
+      } catch {
+        // Non-blocking live count check
+      } finally {
+        setSyncingCounts(false);
+      }
+    },
+    [authToken, connectedSourcesKey]
+  );
+
+  useEffect(() => {
+    void refreshLiveRowCounts(true);
+  }, [refreshLiveRowCounts]);
+
   useEffect(() => {
     setSubmitFeedback(null);
   }, [selectedSourceId]);
@@ -505,16 +573,33 @@ export function AdminExternalGazettesTab({
             </p>
           </div>
 
-          {canOpenConfig && onOpenSheetsConfig && (
-            <button
-              type="button"
-              onClick={onOpenSheetsConfig}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-              <span>Configurar enlaces de Google Sheets</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {connectedSourcesKey && (
+              <button
+                type="button"
+                disabled={syncingCounts}
+                onClick={() => void refreshLiveRowCounts(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0F2C59] bg-white border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[#0F2C59] ${syncingCounts ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{syncingCounts ? 'Consultando Sheets...' : 'Actualizar conteo'}</span>
+              </button>
+            )}
+
+            {canOpenConfig && onOpenSheetsConfig && (
+              <button
+                type="button"
+                onClick={onOpenSheetsConfig}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                <span>Configurar enlaces de Google Sheets</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div
@@ -588,11 +673,13 @@ export function AdminExternalGazettesTab({
                   }`}
                 >
                   <span>
-                    {src.lastRowCount !== undefined ? (
+                    {liveCountsBySourceId[src.id] !== undefined || src.lastRowCount !== undefined ? (
                       <>
                         Filas registradas:{' '}
                         <strong className="font-mono tabular-nums">
-                          {src.lastRowCount.toLocaleString('es-VE')}
+                          {(liveCountsBySourceId[src.id] ?? src.lastRowCount ?? 0).toLocaleString(
+                            'es-VE'
+                          )}
                         </strong>
                       </>
                     ) : (

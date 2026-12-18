@@ -134,6 +134,15 @@ export function AdminScientificArticlesInventoryPanel({
         if (data.ok && Array.isArray(data.sources)) {
           const match = data.sources.find((s) => s.sourceId === selectedSource.id) || null;
           setAnalytics(match);
+          if (Array.isArray(data.externalGazetteSources) && onExternalSourcesUpdated) {
+            const currentMap = new Map(systemSources.map((s) => [s.id, s.lastRowCount]));
+            const changed = data.externalGazetteSources.some(
+              (s) => currentMap.get(s.id) !== s.lastRowCount
+            );
+            if (changed) {
+              onExternalSourcesUpdated(data.externalGazetteSources);
+            }
+          }
         }
       } catch {
         // Non-blocking analytics failure
@@ -141,7 +150,7 @@ export function AdminScientificArticlesInventoryPanel({
         setLoadingAnalytics(false);
       }
     },
-    [authToken, selectedSource, isSourceConnected]
+    [authToken, selectedSource?.id, isSourceConnected, onExternalSourcesUpdated, systemSources]
   );
 
   const loadArticles = useCallback(

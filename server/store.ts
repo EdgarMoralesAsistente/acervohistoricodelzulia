@@ -971,6 +971,7 @@ let availabilityHydrationInFlight: Promise<{
 }> | null = null;
 
 const HYDRATION_TTL_MS = 2_500;
+const NON_VERCEL_HYDRATION_TTL_MS = 10_000;
 
 export function markStoreHydratedNow(): void {
   const now = Date.now();
@@ -1001,10 +1002,8 @@ export async function ensureConfigOnlyHydratedFromSheets(): Promise<ArchiveStore
   if (!webhookUrl) return store;
 
   const isVercel = process.env.VERCEL === '1';
-  if (lastConfigHydrationAt > 0 && !isVercel) {
-    return store;
-  }
-  if (isVercel && Date.now() - lastConfigHydrationAt <= 1_500) {
+  const configTtl = isVercel ? 1_500 : NON_VERCEL_HYDRATION_TTL_MS;
+  if (lastConfigHydrationAt > 0 && Date.now() - lastConfigHydrationAt <= configTtl) {
     return store;
   }
 
@@ -1051,10 +1050,12 @@ export async function ensureAvailabilityHydratedFromSheets(
   }
 
   const isVercel = process.env.VERCEL === '1';
+  const ttl = isVercel ? HYDRATION_TTL_MS : NON_VERCEL_HYDRATION_TTL_MS;
   const shouldRefresh =
     isVercel ||
     (force && store.googleSheets.autoSync !== false) ||
-    lastConfigHydrationAt === 0;
+    lastConfigHydrationAt === 0 ||
+    Date.now() - lastConfigHydrationAt > ttl;
 
   if (!shouldRefresh) {
     return {
@@ -1073,7 +1074,7 @@ export async function ensureAvailabilityHydratedFromSheets(
     try {
       const needReservationsRefresh =
         lastSheetsHydrationAt === 0 ||
-        (isVercel && Date.now() - lastSheetsHydrationAt > HYDRATION_TTL_MS);
+        Date.now() - lastSheetsHydrationAt > ttl;
 
       const [configRes, reservationsRes] = await Promise.all([
         readSingleSheetFromGoogleSheets(webhookUrl, 'Configuracion'),
@@ -1166,10 +1167,11 @@ export async function ensureStoreHydratedFromSheets(
 
   const now = Date.now();
   const isVercel = process.env.VERCEL === '1';
+  const ttl = isVercel ? HYDRATION_TTL_MS : NON_VERCEL_HYDRATION_TTL_MS;
   const shouldRefresh =
     force ||
     lastSheetsHydrationAt === 0 ||
-    (isVercel && now - lastSheetsHydrationAt > HYDRATION_TTL_MS);
+    now - lastSheetsHydrationAt > ttl;
 
   if (!shouldRefresh) {
     return {
@@ -1203,17 +1205,42 @@ export async function ensureStoreHydratedFromSheets(
       let changed = false;
 
       if (Array.isArray(sheets.Configuracion) && sheets.Configuracion.length > 0) {
-        if (force || isVercel) {
-          store.availability = parseAvailabilityFromConfigRows(
-            sheets.Configuracion,
-            store.availability
-          );
-          store.systemConfig = parseSystemConfigFromConfigRows(
-            sheets.Configuracion,
-            store.systemConfig
-          );
-          changed = true;
+        const previousExternalById = new Map(
+          (store.systemConfig.externalGazetteSources ?? []).map((src) => [src.id, src])
+        );
+        store.availability = parseAvailabilityFromConfigRows(
+          sheets.Configuracion,
+          store.availability
+        );
+        const parsedSystemConfig = parseSystemConfigFromConfigRows(
+          sheets.Configuracion,
+          store.systemConfig
+        );
+        if (Array.isArray(parsedSystemConfig.externalGazetteSources)) {
+          parsedSystemConfig.externalGazetteSources =
+            parsedSystemConfig.externalGazetteSources.map((src) => {
+              const prev = previousExternalById.get(src.id);
+              if (
+                prev &&
+                prev.sourceUrl.trim() === src.sourceUrl.trim() &&
+                prev.sheetName.trim() === src.sheetName.trim() &&
+                prev.lastTestedAt &&
+                (!src.lastTestedAt || prev.lastTestedAt > src.lastTestedAt)
+              ) {
+                return {
+                  ...src,
+                  lastTestedAt: prev.lastTestedAt,
+                  ...(prev.lastRowCount !== undefined
+                    ? { lastRowCount: prev.lastRowCount }
+                    : {}),
+                  ...(prev.lastStatus ? { lastStatus: prev.lastStatus } : {}),
+                };
+              }
+              return src;
+            });
         }
+        store.systemConfig = parsedSystemConfig;
+        changed = true;
       }
 
       if (Array.isArray(sheets.Inventario) && sheets.Inventario.length > 0) {
@@ -1224,24 +1251,7 @@ export async function ensureStoreHydratedFromSheets(
           activeSiglas
         );
         if (parsedInventory.length > 0) {
-          if (force || isVercel) {
-            store.inventory = parsedInventory;
-          } else {
-            const byReg = new Map<string, InventoryRecord>();
-            for (const item of store.inventory) {
-              byReg.set(item.registroId.toLowerCase(), item);
-            }
-            for (const sheetItem of parsedInventory) {
-              const key = sheetItem.registroId.toLowerCase();
-              const existing = byReg.get(key);
-              if (!existing || (sheetItem.updatedAt || '') >= (existing.updatedAt || '')) {
-                byReg.set(key, sheetItem);
-              }
-            }
-            store.inventory = Array.from(byReg.values()).sort((a, b) =>
-              (b.updatedAt || '').localeCompare(a.updatedAt || '')
-            );
-          }
+          store.inventory = parsedInventory;
           changed = true;
         }
       }
@@ -1253,20 +1263,7 @@ export async function ensureStoreHydratedFromSheets(
           store.registeredUsers
         );
         if (parsedUsers.length > 0) {
-          if (force || isVercel) {
-            store.registeredUsers = parsedUsers;
-          } else {
-            const byCed = new Map<string, RegisteredUser>();
-            for (const u of store.registeredUsers) byCed.set(u.normalizedCedula, u);
-            for (const su of parsedUsers) {
-              if (!byCed.has(su.normalizedCedula)) {
-                byCed.set(su.normalizedCedula, su);
-              }
-            }
-            store.registeredUsers = Array.from(byCed.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
+          store.registeredUsers = parsedUsers;
           changed = true;
         }
       }
@@ -1283,20 +1280,7 @@ export async function ensureStoreHydratedFromSheets(
           id: existingIdByCode.get(sr.reservationCode) || sr.id,
         }));
         if (parsedReservations.length > 0) {
-          if (force || isVercel) {
-            store.reservations = parsedReservations;
-          } else {
-            const byCode = new Map<string, ReadingRoomReservation>();
-            for (const r of store.reservations) byCode.set(r.reservationCode, r);
-            for (const sr of parsedReservations) {
-              if (!byCode.has(sr.reservationCode)) {
-                byCode.set(sr.reservationCode, sr);
-              }
-            }
-            store.reservations = Array.from(byCode.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
+          store.reservations = parsedReservations;
           changed = true;
         }
       }
@@ -1308,20 +1292,7 @@ export async function ensureStoreHydratedFromSheets(
           store.inventory
         );
         if (parsedLoans.length > 0) {
-          if (force || isVercel) {
-            store.loans = parsedLoans;
-          } else {
-            const byLoanCode = new Map<string, ReadingRoomLoan>();
-            for (const l of store.loans) byLoanCode.set(l.loanCode, l);
-            for (const sl of parsedLoans) {
-              if (!byLoanCode.has(sl.loanCode)) {
-                byLoanCode.set(sl.loanCode, sl);
-              }
-            }
-            store.loans = Array.from(byLoanCode.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
+          store.loans = parsedLoans;
           changed = true;
         }
       }
@@ -1336,21 +1307,7 @@ export async function ensureStoreHydratedFromSheets(
       if (sheetBlogRows.length > 0) {
         const parsedPosts = parseBlogSheetRows(sheetBlogRows, store.blogPosts);
         if (parsedPosts.length > 0) {
-          if (force || isVercel) {
-            store.blogPosts = parsedPosts;
-          } else {
-            const byId = new Map<string, BlogArticleRecord>();
-            for (const p of store.blogPosts) byId.set(p.id, p);
-            for (const sp of parsedPosts) {
-              const existing = byId.get(sp.id);
-              if (!existing || (sp.updatedAt || '') >= (existing.updatedAt || '')) {
-                byId.set(sp.id, sp);
-              }
-            }
-            store.blogPosts = Array.from(byId.values()).sort((a, b) =>
-              (b.updatedAt || '').localeCompare(a.updatedAt || '')
-            );
-          }
+          store.blogPosts = parsedPosts;
           changed = true;
         }
       }
@@ -1358,21 +1315,7 @@ export async function ensureStoreHydratedFromSheets(
       if (Array.isArray(sheets.Prensa) && sheets.Prensa.length > 0) {
         const parsedPress = parsePressSheetRows(sheets.Prensa, store.pressPosts);
         if (parsedPress.length > 0) {
-          if (force || isVercel) {
-            store.pressPosts = parsedPress;
-          } else {
-            const byId = new Map<string, BlogArticleRecord>();
-            for (const p of store.pressPosts) byId.set(p.id, p);
-            for (const sp of parsedPress) {
-              const existing = byId.get(sp.id);
-              if (!existing || (sp.updatedAt || '') >= (existing.updatedAt || '')) {
-                byId.set(sp.id, sp);
-              }
-            }
-            store.pressPosts = Array.from(byId.values()).sort((a, b) =>
-              (b.updatedAt || '').localeCompare(a.updatedAt || '')
-            );
-          }
+          store.pressPosts = parsedPress;
           changed = true;
         }
       }
@@ -1380,21 +1323,7 @@ export async function ensureStoreHydratedFromSheets(
       if (Array.isArray(sheets.Suscriptores) && sheets.Suscriptores.length > 0) {
         const parsedSubs = parseSubscribersSheetRows(sheets.Suscriptores);
         if (parsedSubs.length > 0) {
-          if (force || isVercel) {
-            store.newsletterSubscribers = parsedSubs;
-          } else {
-            const byEmail = new Map(
-              store.newsletterSubscribers.map((s) => [s.email.toLowerCase(), s])
-            );
-            for (const ss of parsedSubs) {
-              if (!byEmail.has(ss.email.toLowerCase())) {
-                byEmail.set(ss.email.toLowerCase(), ss);
-              }
-            }
-            store.newsletterSubscribers = Array.from(byEmail.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
+          store.newsletterSubscribers = parsedSubs;
           changed = true;
         }
       }
@@ -1402,19 +1331,7 @@ export async function ensureStoreHydratedFromSheets(
       if (Array.isArray(sheets.Campanas) && sheets.Campanas.length > 0) {
         const parsedCampaigns = parseCampaignsSheetRows(sheets.Campanas);
         if (parsedCampaigns.length > 0) {
-          if (force || isVercel) {
-            store.newsletterCampaigns = parsedCampaigns;
-          } else {
-            const byId = new Map(store.newsletterCampaigns.map((c) => [c.id, c]));
-            for (const sc of parsedCampaigns) {
-              if (!byId.has(sc.id)) {
-                byId.set(sc.id, sc);
-              }
-            }
-            store.newsletterCampaigns = Array.from(byId.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
+          store.newsletterCampaigns = parsedCampaigns;
           changed = true;
         }
       }
@@ -1422,39 +1339,23 @@ export async function ensureStoreHydratedFromSheets(
       if (Array.isArray(sheets.Campanas_Prensa) && sheets.Campanas_Prensa.length > 0) {
         const parsedPressCampaigns = parsePressCampaignsSheetRows(sheets.Campanas_Prensa);
         if (parsedPressCampaigns.length > 0) {
-          if (force || isVercel) {
-            store.pressCampaigns = parsedPressCampaigns;
-          } else {
-            const byId = new Map(store.pressCampaigns.map((c) => [c.id, c]));
-            for (const sc of parsedPressCampaigns) {
-              if (!byId.has(sc.id)) {
-                byId.set(sc.id, sc);
-              }
-            }
-            store.pressCampaigns = Array.from(byId.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
+          store.pressCampaigns = parsedPressCampaigns;
           changed = true;
         }
       }
 
       if (Array.isArray(sheets.Roles) && sheets.Roles.length > 0) {
-        if (force || isVercel) {
-          store.roles = parseRolesSheetRows(sheets.Roles, store.roles);
-          changed = true;
-        }
+        store.roles = parseRolesSheetRows(sheets.Roles, store.roles);
+        changed = true;
       }
 
       if (Array.isArray(sheets.Personal) && sheets.Personal.length > 0) {
-        if (force || isVercel) {
-          store.staffAccounts = parseStaffSheetRows(
-            sheets.Personal,
-            store.staffAccounts,
-            store.roles
-          );
-          changed = true;
-        }
+        store.staffAccounts = parseStaffSheetRows(
+          sheets.Personal,
+          store.staffAccounts,
+          store.roles
+        );
+        changed = true;
       }
 
       ensureProtectedSuperAdmin(store);
