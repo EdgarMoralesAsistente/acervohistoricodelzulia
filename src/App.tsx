@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CalendarCheck, CheckCircle2, MailX, RotateCcw, X } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { ArchiveNetworkSection } from './components/ArchiveNetworkSection';
@@ -372,7 +372,10 @@ export default function App() {
           setConfiguredArchiveNetwork(contentData.archiveNetwork);
         }
         if (Array.isArray(contentData.externalGazetteSources)) {
-          setExternalGazetteSources(contentData.externalGazetteSources);
+          const nextSources = contentData.externalGazetteSources;
+          setExternalGazetteSources((prev) =>
+            JSON.stringify(prev) === JSON.stringify(nextSources) ? prev : nextSources
+          );
         }
         if (contentData.institution) {
           setInstitutionInfo(contentData.institution);
@@ -421,6 +424,17 @@ export default function App() {
     () => externalGazetteSources.filter((src) => src.enabledInPublicCatalog),
     [externalGazetteSources]
   );
+  const publicExternalSourcesRef = useRef<PublicExternalGazetteSource[]>(publicExternalSources);
+  publicExternalSourcesRef.current = publicExternalSources;
+
+  const publicExternalSourcesKey = useMemo(
+    () =>
+      publicExternalSources
+        .map((src) => `${src.id}:${src.configured ? 1 : 0}:${src.schemaType}`)
+        .join('|'),
+    [publicExternalSources]
+  );
+  const lastExecutedSearchKeyRef = useRef<string>('');
 
   useEffect(() => {
     if (
@@ -455,7 +469,8 @@ export default function App() {
       return;
     }
 
-    const selectedSource = publicExternalSources.find(
+    const activeSources = publicExternalSourcesRef.current;
+    const selectedSource = activeSources.find(
       (src) => src.id === appliedCatalogCriteria.catalogScope
     );
     const isSpecificSource = Boolean(selectedSource);
@@ -468,6 +483,7 @@ export default function App() {
       appliedCatalogCriteria.articleYearFilter.trim().length > 0;
 
     if (!isSpecificSource && !hasQueryOrGazetteFilter) {
+      lastExecutedSearchKeyRef.current = '';
       setGazetteSearchResult(null);
       setGazetteError('');
       setGazetteLoading(false);
@@ -475,17 +491,27 @@ export default function App() {
     }
 
     if (isSpecificSource && !selectedSource?.configured) {
+      lastExecutedSearchKeyRef.current = '';
       setGazetteSearchResult(null);
       setGazetteError('');
       setGazetteLoading(false);
       return;
     }
 
-    const anyConfigured = publicExternalSources.some((src) => src.configured);
+    const anyConfigured = activeSources.some((src) => src.configured);
     if (!anyConfigured) {
       setGazetteSearchResult(null);
       setGazetteError('');
       setGazetteLoading(false);
+      return;
+    }
+
+    const searchExecutionKey = JSON.stringify({
+      criteria: appliedCatalogCriteria,
+      page: gazettePage,
+      sourcesKey: publicExternalSourcesKey,
+    });
+    if (lastExecutedSearchKeyRef.current === searchExecutionKey) {
       return;
     }
 
@@ -536,9 +562,11 @@ export default function App() {
             data.error || 'No se pudo consultar la base externa de Google Sheets.'
           );
         }
+        lastExecutedSearchKeyRef.current = searchExecutionKey;
         setGazetteSearchResult(data);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        lastExecutedSearchKeyRef.current = searchExecutionKey;
         setGazetteError(
           err instanceof Error
             ? err.message
@@ -556,7 +584,7 @@ export default function App() {
     };
   }, [
     viewMode,
-    publicExternalSources,
+    publicExternalSourcesKey,
     appliedCatalogCriteria,
     gazettePage,
   ]);
