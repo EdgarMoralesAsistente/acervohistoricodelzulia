@@ -1349,11 +1349,10 @@ export function AdminInventoryTab({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[#1A1A1A] mb-1">
-                  Signatura Topográfica *
+                  Signatura Topográfica
                 </label>
                 <input
                   type="text"
-                  required
                   value={formState.topographicSignature}
                   onChange={(e) =>
                     setFormState({
@@ -1361,7 +1360,7 @@ export function AdminInventoryTab({
                       topographicSignature: e.target.value,
                     })
                   }
-                  placeholder="AHEZ-BTZ-0014-BAR"
+                  placeholder="AHEZ-BTZ-0014-BAR (opcional)"
                   className="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md"
                 />
               </div>
@@ -1740,7 +1739,7 @@ export function AdminInventoryTab({
                             {item.registroId}
                           </p>
                           <p className="mt-0.5 font-mono text-[11px] text-[#4A5568]">
-                            {item.topographicSignature}
+                            {item.topographicSignature || 'Sin signatura'}
                           </p>
                         </td>
                         <td className="py-3 px-4 align-top max-w-[240px]">
@@ -2033,7 +2032,7 @@ export function AdminInventoryTab({
                     Signatura Topográfica
                   </dt>
                   <dd className="mt-0.5 font-mono font-semibold text-[#0F2C59]">
-                    {selectedRecord.topographicSignature}
+                    {selectedRecord.topographicSignature || 'Sin signatura asignada'}
                   </dd>
                 </div>
                 <div>

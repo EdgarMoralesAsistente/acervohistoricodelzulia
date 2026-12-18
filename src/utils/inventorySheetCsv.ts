@@ -362,7 +362,7 @@ export async function downloadGoogleSheetsTemplateXlsx(
     ['15. Resumen Analítico', 'Síntesis del contenido histórico, temático o administrativo de la pieza.'],
     ['16. Etiquetas de contenido', 'Separe múltiples descriptores con barra vertical "|" o coma "," (ej. Maracaibo | Siglo XIX).'],
     ['17. Editorial / 18. Fecha publicación / 19. Idioma', 'Datos de edición o despacho emisor, año o fecha exacta, e idioma principal.'],
-    ['20. Signatura Topográfica (Obligatorio)', 'Código único de localización archivística (ej. AHEZ-BTZ-0014-BAR).'],
+    ['20. Signatura Topográfica (Opcional)', 'Código de localización archivística (ej. AHEZ-BTZ-0014-BAR). Puede dejarlo vacío si la pieza aún no tiene signatura asignada.'],
     ['21. ISBN / 22. ISSN / 23. Ubicación', 'Identificadores bibliográficos normalizados y ubicación física exacta (Bóveda, Sala, Estante, Caja).'],
     ['24. Estado de conservación', `Opciones configuradas en Configuración General: ${dedupeNonEmptyStrings(options.conservationStates, ['Óptimo', 'Estable — Consulta supervisada', 'Digitalizado', 'Delicado — Requiere estabilización', 'En restauración']).join(' | ')}.`],
     ['25. Accesibilidad y Consulta', `Tipo de acceso configurado en Configuración General: ${(options.accessibilityOptions && options.accessibilityOptions.length > 0 ? options.accessibilityOptions.map((o) => o.name) : ['Consulta libre', 'Consulta limitada', 'Consulta restringida', 'Solo reproducción digital']).join(' | ')}.`],
@@ -918,12 +918,11 @@ export function parseSpreadsheetMatrix(
   );
 
   const hasTitleCol = columnFieldMap.includes('title');
-  const hasSignatureCol = columnFieldMap.includes('topographicSignature');
-  if (!hasTitleCol || !hasSignatureCol) {
+  if (!hasTitleCol) {
     return {
       rows: [],
       error:
-        'No se detectaron las columnas obligatorias «Título» y «Signatura Topográfica». Verifique que está usando los encabezados de la plantilla .xlsx.',
+        'No se detectó la columna obligatoria «Título». Verifique que está usando los encabezados de la plantilla .xlsx.',
     };
   }
 
@@ -1045,8 +1044,6 @@ export function parseSpreadsheetMatrix(
     let validationError: string | undefined;
     if (!title) {
       validationError = 'Falta Título';
-    } else if (!topographicSignature) {
-      validationError = 'Falta Signatura Topográfica';
     } else if (
       options.lockToDefaultInstitution &&
       canonicalRawInstitution &&
@@ -1116,7 +1113,7 @@ export async function parseInventoryImportFile(
           const mapped = firstNonEmpty.map(
             (cell) => HEADER_TO_FIELD_MAP[normalizeHeaderKey(cellValueToString(cell))] ?? null
           );
-          return mapped.includes('title') && mapped.includes('topographicSignature');
+          return mapped.includes('title');
         }) ??
         sheets.find((s) => s.sheet.toLowerCase() === 'inventario') ??
         sheets[0];

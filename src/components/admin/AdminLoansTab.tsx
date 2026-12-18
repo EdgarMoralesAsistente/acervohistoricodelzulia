@@ -382,7 +382,7 @@ export function AdminLoansTab({
 
   const matchedReservationForLastScan = useMemo(() => {
     if (!lastScannedBook) return null;
-    const sig = lastScannedBook.topographicSignature.toLowerCase();
+    const sig = (lastScannedBook.topographicSignature || lastScannedBook.registroId).toLowerCase();
     return (
       modalScopedReservations.find((res) =>
         res.items.some((item) => item.referenceCode.toLowerCase() === sig)
@@ -465,7 +465,7 @@ export function AdminLoansTab({
     const itemToAdd: LoanItemRecord = {
       id: parsed.id,
       title: parsed.title,
-      referenceCode: parsed.topographicSignature,
+      referenceCode: parsed.topographicSignature || parsed.registroId,
       category: parsed.recordClass,
       fundName: parsed.subFondo || parsed.collection || 'Inventario General',
       institution: itemInst,
@@ -477,11 +477,12 @@ export function AdminLoansTab({
       const alreadyExists = prev.some(
         (it) =>
           it.id === itemToAdd.id ||
-          it.referenceCode.toLowerCase() === itemToAdd.referenceCode.toLowerCase()
+          (itemToAdd.referenceCode &&
+            it.referenceCode.toLowerCase() === itemToAdd.referenceCode.toLowerCase())
       );
       if (alreadyExists) {
         setQrFeedback(
-          `El ejemplar «${parsed.title}» (${parsed.topographicSignature}) ya está incluido en este préstamo.`
+          `El ejemplar «${parsed.title}» (${itemToAdd.referenceCode}) ya está incluido en este préstamo.`
         );
         return prev;
       }
@@ -661,7 +662,7 @@ export function AdminLoansTab({
     const itemToAdd: LoanItemRecord = {
       id: parsed.id,
       title: parsed.title,
-      referenceCode: parsed.topographicSignature,
+      referenceCode: parsed.topographicSignature || parsed.registroId,
       category: parsed.recordClass,
       fundName: parsed.subFondo || parsed.collection || 'Inventario General',
       institution: itemInst,
@@ -674,11 +675,12 @@ export function AdminLoansTab({
       const exists = prev.some(
         (it) =>
           it.id === itemToAdd.id ||
-          it.referenceCode.toLowerCase() === itemToAdd.referenceCode.toLowerCase()
+          (itemToAdd.referenceCode &&
+            it.referenceCode.toLowerCase() === itemToAdd.referenceCode.toLowerCase())
       );
       if (exists) {
         setEditQrFeedback(
-          `El ejemplar «${parsed.title}» (${parsed.topographicSignature}) ya figura en este préstamo.`
+          `El ejemplar «${parsed.title}» (${itemToAdd.referenceCode}) ya figura en este préstamo.`
         );
         return prev;
       }

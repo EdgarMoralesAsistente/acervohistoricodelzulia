@@ -6816,10 +6816,10 @@ export function createApiApp(): express.Express {
         const title = sanitizeText(raw.title, 260);
         const topographicSignature = sanitizeText(raw.topographicSignature, 100);
 
-        if (!title || !topographicSignature) {
+        if (!title) {
           skippedCount += 1;
           rowErrors.push(
-            `${rowLabel}: falta Título o Signatura Topográfica (omitida).`
+            `${rowLabel}: falta Título (omitida).`
           );
           continue;
         }
@@ -7071,9 +7071,9 @@ export function createApiApp(): express.Express {
       const recordClass = sanitizeText(body.recordClass, 80) as InventoryClassType;
       const requestedInstitution = sanitizeText(body.institution, 120);
 
-      if (!title || !topographicSignature) {
+      if (!title) {
         res.status(400).json({
-          error: 'Ingrese al menos el Título y la Signatura Topográfica del ejemplar.',
+          error: 'Ingrese al menos el Título del ejemplar.',
         });
         return;
       }
@@ -7258,9 +7258,9 @@ export function createApiApp(): express.Express {
           : existing.recordClass
       ) as InventoryClassType;
 
-      if (!title || !topographicSignature) {
+      if (!title) {
         res.status(400).json({
-          error: 'El Título y la Signatura Topográfica son obligatorios.',
+          error: 'El Título es obligatorio.',
         });
         return;
       }
