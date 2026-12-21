@@ -1070,7 +1070,8 @@ function interpretAppsScriptResponse(rawText: string): AppsScriptResponseResult 
 
 async function sendGoogleSheetsRequest(
   webhookUrl: string,
-  payloadBody: Record<string, unknown>
+  payloadBody: Record<string, unknown>,
+  timeoutMs = 45000
 ): Promise<AppsScriptResponseResult> {
   const validation = validateGoogleSheetsWebhookUrl(webhookUrl);
   if (!validation.valid || !validation.normalizedUrl) {
@@ -1088,7 +1089,7 @@ async function sendGoogleSheetsRequest(
       },
       body: JSON.stringify(payloadBody),
       redirect: 'manual',
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     let hopCount = 0;
@@ -1107,7 +1108,7 @@ async function sendGoogleSheetsRequest(
       response = await fetch(redirectCheck.normalizedUrl, {
         method: 'GET',
         redirect: 'manual',
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       hopCount += 1;
     }
@@ -1130,19 +1131,115 @@ async function sendGoogleSheetsRequest(
   }
 }
 
+async function sendGoogleSheetsRequestWithRetry(
+  webhookUrl: string,
+  payloadBody: Record<string, unknown>,
+  timeoutMs = 45000
+): Promise<AppsScriptResponseResult> {
+  const first = await sendGoogleSheetsRequest(webhookUrl, payloadBody, timeoutMs);
+  if (first.ok) return first;
+  if (/timeout|aborted|fetch failed|ECONNRESET|HTTP 5\d\d/i.test(first.message)) {
+    return sendGoogleSheetsRequest(webhookUrl, payloadBody, timeoutMs);
+  }
+  return first;
+}
+
 export async function syncAllTablesToGoogleSheets(
   webhookUrl: string,
   store: ArchiveStoreState
 ): Promise<{ ok: boolean; message: string; sheetCount: number; totalRows: number }> {
   const sheets = buildAllBackendSheets(store);
   const totalRows = sheets.reduce((sum, s) => sum + s.rows.length, 0);
-  const result = await sendGoogleSheetsRequest(webhookUrl, {
-    source: 'acervo-historico-zulia',
-    action: 'sync_all',
-    sheets,
-  });
+
+  // Separate lightweight sheets from large tables (> 250 rows, e.g. Inventario with 1,500+ rows)
+  // so every HTTP request to Google Apps Script completes fast without hitting timeout limits.
+  const LARGE_SHEET_THRESHOLD = 250;
+  const CHUNK_SIZE = 400;
+  const SMALL_BATCH_MAX_ROWS = 300;
+
+  const smallSheets: GoogleSheetSyncPayload[] = [];
+  const largeSheets: GoogleSheetSyncPayload[] = [];
+
+  for (const sheet of sheets) {
+    if (sheet.rows.length > LARGE_SHEET_THRESHOLD) {
+      largeSheets.push(sheet);
+    } else {
+      smallSheets.push(sheet);
+    }
+  }
+
+  // Send small sheets in grouped sync_all batches (usually 1 single request for 11 sheets)
+  let currentBatch: GoogleSheetSyncPayload[] = [];
+  let currentBatchRows = 0;
+
+  const flushSmallBatch = async (): Promise<AppsScriptResponseResult | null> => {
+    if (currentBatch.length === 0) return null;
+    const batch = currentBatch;
+    currentBatch = [];
+    currentBatchRows = 0;
+    return sendGoogleSheetsRequestWithRetry(
+      webhookUrl,
+      {
+        source: 'acervo-historico-zulia',
+        action: 'sync_all',
+        sheets: batch,
+      },
+      45000
+    );
+  };
+
+  for (const sheet of smallSheets) {
+    if (
+      currentBatch.length > 0 &&
+      currentBatchRows + sheet.rows.length > SMALL_BATCH_MAX_ROWS
+    ) {
+      const batchRes = await flushSmallBatch();
+      if (batchRes && !batchRes.ok) {
+        return { ...batchRes, sheetCount: sheets.length, totalRows };
+      }
+    }
+    currentBatch.push(sheet);
+    currentBatchRows += sheet.rows.length;
+  }
+
+  const finalSmallRes = await flushSmallBatch();
+  if (finalSmallRes && !finalSmallRes.ok) {
+    return { ...finalSmallRes, sheetCount: sheets.length, totalRows };
+  }
+
+  // Send each large sheet in safe 400-row chunks: replaceAll=true on chunk 0, append on chunks 1..N
+  for (const sheet of largeSheets) {
+    const totalChunks = Math.ceil(sheet.rows.length / CHUNK_SIZE);
+    for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx += 1) {
+      const start = chunkIdx * CHUNK_SIZE;
+      const chunkRows = sheet.rows.slice(start, start + CHUNK_SIZE);
+      const res = await sendGoogleSheetsRequestWithRetry(
+        webhookUrl,
+        {
+          source: 'acervo-historico-zulia',
+          action: 'upsert_sheet',
+          sheet: {
+            ...sheet,
+            rows: chunkRows,
+            replaceAll: chunkIdx === 0 ? Boolean(sheet.replaceAll) : false,
+          },
+        },
+        45000
+      );
+      if (!res.ok) {
+        return {
+          ok: false,
+          message: `Error al sincronizar «${sheet.sheetName}» (parte ${chunkIdx + 1}/${totalChunks}): ${res.message}`,
+          sheetCount: sheets.length,
+          totalRows,
+        };
+      }
+    }
+  }
+
   return {
-    ...result,
+    ok: true,
+    message: `Sincronizadas ${sheets.length} hojas (${totalRows} filas).`,
     sheetCount: sheets.length,
     totalRows,
   };
@@ -1312,7 +1409,7 @@ export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise
     let response = await fetch(readUrl.toString(), {
       method: 'GET',
       redirect: 'manual',
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(45000),
     });
 
     let hopCount = 0;
@@ -1330,7 +1427,7 @@ export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise
       response = await fetch(redirectCheck.normalizedUrl, {
         method: 'GET',
         redirect: 'manual',
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(45000),
       });
       hopCount += 1;
     }
