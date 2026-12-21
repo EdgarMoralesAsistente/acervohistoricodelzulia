@@ -12,6 +12,7 @@ import {
   buildRolesSheet,
   buildStaffSheet,
   buildSubscribersSheet,
+  buildTemplatesSheet,
   buildUsersSheet,
   deleteGoogleSheetRows,
   sendNewsletterViaGoogleAppsScript,
@@ -29,7 +30,10 @@ import {
   sendSingleEmailViaDirectSmtp,
   sendTestEmailViaDirectSmtp,
 } from './mailer.ts';
-import { buildReservationConfirmationEmail } from './reservationEmail.ts';
+import {
+  buildCustomReservationEmail,
+  buildReservationConfirmationEmail,
+} from './reservationEmail.ts';
 import {
   generateInventoryRegistroId,
   generateLoanCode,
@@ -102,6 +106,8 @@ import type {
   LoanItemConditionStatus,
   LoanItemRecord,
   LoanStatus,
+  MessageTemplate,
+  MessageTemplateChannel,
   ModulePermissionSet,
   NewsletterCampaignRecord,
   NewsletterInterestArea,
@@ -3108,6 +3114,7 @@ export function createApiApp(): express.Express {
       newsletterSubscribers: store.newsletterSubscribers,
       newsletterCampaigns: store.newsletterCampaigns,
       pressCampaigns: store.pressCampaigns,
+      messageTemplates: store.messageTemplates ?? [],
       roles: store.roles,
       staffAccounts: scopedStaff,
       mailTransport: getDirectMailConfigStatus(),
@@ -4300,9 +4307,318 @@ export function createApiApp(): express.Express {
         newsletterSubscribers: result.store.newsletterSubscribers,
         newsletterCampaigns: result.store.newsletterCampaigns,
         pressCampaigns: result.store.pressCampaigns,
+        messageTemplates: result.store.messageTemplates ?? [],
         roles: result.store.roles,
         staffAccounts: filterStaffForProfile(result.store.staffAccounts, actorProfile),
         googleSheets: result.store.googleSheets,
+      });
+    }
+  );
+
+  // Admin: Send a custom/template email directly to a reservation visitor
+  app.post(
+    '/api/admin/reservations/:id/send-email',
+    requireAdminAuth,
+    requirePermission('reservations', 'approveManage'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const reservation = store.reservations.find((r) => r.id === req.params.id);
+      if (!reservation) {
+        res.status(404).json({ error: 'Reservación no encontrada.' });
+        return;
+      }
+      if (!isReservationInStaffScope(reservation, store, profile)) {
+        res.status(403).json({
+          error: 'No tiene permisos para enviar correos a reservaciones de otra institución.',
+        });
+        return;
+      }
+
+      const recipientEmail = (reservation.visitorEmail || '').trim();
+      if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+        res.status(400).json({
+          error: 'Esta reservación no tiene una dirección de correo electrónico válida.',
+        });
+        return;
+      }
+
+      const body = req.body as { subject?: unknown; messageBody?: unknown };
+      const subject = sanitizeText(body.subject, 220);
+      const messageBody =
+        typeof body.messageBody === 'string'
+          ? body.messageBody.replace(/\r\n/g, '\n').trim().slice(0, 8000)
+          : '';
+
+      if (!subject || !messageBody) {
+        res.status(400).json({
+          error: 'Complete el asunto y el contenido del mensaje antes de enviar.',
+        });
+        return;
+      }
+
+      const senderName =
+        (store.systemConfig.institutionName || '').trim() ||
+        'Acervo Histórico del Estado Zulia';
+      const emailPayload = buildCustomReservationEmail({
+        reservation,
+        systemConfig: store.systemConfig,
+        subject,
+        bodyText: messageBody,
+        portalOrigin: resolvePortalBaseUrl(req),
+      });
+
+      const directStatus = getDirectMailConfigStatus();
+      let smtpError = '';
+      if (directStatus.configured) {
+        const smtpRes = await sendSingleEmailViaDirectSmtp({
+          recipientEmail,
+          senderName,
+          subject: emailPayload.subject,
+          textBody: emailPayload.textBody,
+          htmlBody: emailPayload.htmlBody,
+          replyTo: store.systemConfig.email,
+        });
+        if (smtpRes.ok) {
+          res.json({
+            ok: true,
+            mode: 'smtp',
+            message: `Correo enviado correctamente a ${recipientEmail}.`,
+          });
+          return;
+        }
+        smtpError = smtpRes.message;
+      }
+
+      if (store.googleSheets.webhookUrl) {
+        const scriptRes = await sendNewsletterViaGoogleAppsScript(
+          store.googleSheets.webhookUrl,
+          {
+            subject: emailPayload.subject,
+            htmlBody: emailPayload.htmlBody,
+            textBody: emailPayload.textBody,
+            senderName,
+            recipients: [
+              {
+                email: recipientEmail,
+                name: reservation.visitorName,
+              },
+            ],
+          }
+        );
+        if (scriptRes.ok && scriptRes.mailSupported === true) {
+          res.json({
+            ok: true,
+            mode: 'apps_script',
+            message: `Correo enviado correctamente a ${recipientEmail}.`,
+          });
+          return;
+        }
+        res.status(502).json({
+          error: smtpError
+            ? `${smtpError} | Respaldo Apps Script: ${scriptRes.message}`
+            : scriptRes.mailSupported !== true && scriptRes.ok
+              ? 'El Web App de Google Apps Script no incluye el módulo de correo actualizado.'
+              : scriptRes.message || 'No fue posible enviar el correo.',
+        });
+        return;
+      }
+
+      res.status(502).json({
+        error:
+          smtpError ||
+          'El servicio de correo no está configurado en el servidor (configure GMAIL_USER / GMAIL_APP_PASSWORD o Google Apps Script).',
+      });
+    }
+  );
+
+  // Admin: List message templates (Email & WhatsApp)
+  app.get('/api/admin/templates', requireAdminAuth, async (_req, res) => {
+    const { store } = await ensureStoreHydratedFromSheets();
+    res.json({ messageTemplates: store.messageTemplates ?? [] });
+  });
+
+  // Admin: Create message template (auto-syncs Plantillas sheet in Google Sheets)
+  app.post(
+    '/api/admin/templates',
+    requireAdminAuth,
+    requirePermission('config', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = req.body as Record<string, unknown>;
+      const rawChannel = sanitizeText(body.channel, 20).toLowerCase();
+      const channel: MessageTemplateChannel =
+        rawChannel === 'whatsapp' ? 'whatsapp' : 'email';
+      const name = sanitizeText(body.name, 120);
+      const subject = sanitizeText(body.subject, 220);
+      const description = sanitizeText(body.description, 280);
+      const content =
+        typeof body.body === 'string'
+          ? body.body.replace(/\r\n/g, '\n').trim().slice(0, 6000)
+          : '';
+
+      if (!name || !content) {
+        res.status(400).json({
+          error: 'Indique un nombre y el contenido de la plantilla.',
+        });
+        return;
+      }
+      if (channel === 'email' && !subject) {
+        res.status(400).json({
+          error: 'Las plantillas de correo electrónico requieren un asunto.',
+        });
+        return;
+      }
+
+      const prefix = channel === 'whatsapp' ? 'tpl-wa' : 'tpl-email';
+      const newTemplate: MessageTemplate = {
+        id: `${prefix}-${crypto.randomUUID().slice(0, 8)}`,
+        name,
+        channel,
+        ...(channel === 'email' && subject ? { subject } : {}),
+        ...(description ? { description } : {}),
+        body: content,
+        updatedAt: new Date().toISOString(),
+      };
+
+      store.messageTemplates = [newTemplate, ...(store.messageTemplates ?? [])];
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildTemplatesSheet([newTemplate], false)
+        );
+        store.googleSheets.lastSyncAt = new Date().toISOString();
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.status(201).json({
+        template: newTemplate,
+        messageTemplates: store.messageTemplates,
+        googleSheets: store.googleSheets,
+      });
+    }
+  );
+
+  // Admin: Update message template
+  app.patch(
+    '/api/admin/templates/:id',
+    requireAdminAuth,
+    requirePermission('config', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const templates = store.messageTemplates ?? [];
+      const idx = templates.findIndex((t) => t.id === req.params.id);
+      if (idx < 0) {
+        res.status(404).json({ error: 'Plantilla no encontrada.' });
+        return;
+      }
+
+      const existing = templates[idx];
+      const body = req.body as Record<string, unknown>;
+      const rawChannel =
+        body.channel !== undefined
+          ? sanitizeText(body.channel, 20).toLowerCase()
+          : existing.channel;
+      const channel: MessageTemplateChannel =
+        rawChannel === 'whatsapp' ? 'whatsapp' : 'email';
+      const name =
+        body.name !== undefined ? sanitizeText(body.name, 120) : existing.name;
+      const subject =
+        body.subject !== undefined
+          ? sanitizeText(body.subject, 220)
+          : existing.subject || '';
+      const description =
+        body.description !== undefined
+          ? sanitizeText(body.description, 280)
+          : existing.description || '';
+      const content =
+        body.body !== undefined
+          ? typeof body.body === 'string'
+            ? body.body.replace(/\r\n/g, '\n').trim().slice(0, 6000)
+            : ''
+          : existing.body;
+
+      if (!name || !content) {
+        res.status(400).json({
+          error: 'Indique un nombre y el contenido de la plantilla.',
+        });
+        return;
+      }
+      if (channel === 'email' && !subject) {
+        res.status(400).json({
+          error: 'Las plantillas de correo electrónico requieren un asunto.',
+        });
+        return;
+      }
+
+      const updatedTemplate: MessageTemplate = {
+        id: existing.id,
+        name,
+        channel,
+        ...(channel === 'email' && subject ? { subject } : {}),
+        ...(description ? { description } : {}),
+        body: content,
+        updatedAt: new Date().toISOString(),
+      };
+
+      store.messageTemplates = templates.map((t, i) =>
+        i === idx ? updatedTemplate : t
+      );
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildTemplatesSheet([updatedTemplate], false)
+        );
+        store.googleSheets.lastSyncAt = new Date().toISOString();
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        template: updatedTemplate,
+        messageTemplates: store.messageTemplates,
+        googleSheets: store.googleSheets,
+      });
+    }
+  );
+
+  // Admin: Delete message template
+  app.delete(
+    '/api/admin/templates/:id',
+    requireAdminAuth,
+    requirePermission('config', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const templates = store.messageTemplates ?? [];
+      const target = templates.find((t) => t.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Plantilla no encontrada.' });
+        return;
+      }
+
+      store.messageTemplates = templates.filter((t) => t.id !== req.params.id);
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await deleteGoogleSheetRows(
+          store.googleSheets.webhookUrl,
+          'Plantillas',
+          'ID_Plantilla',
+          [target.id]
+        );
+        store.googleSheets.lastSyncAt = new Date().toISOString();
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        ok: true,
+        deletedId: target.id,
+        messageTemplates: store.messageTemplates,
+        googleSheets: store.googleSheets,
       });
     }
   );

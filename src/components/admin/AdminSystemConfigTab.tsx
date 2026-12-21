@@ -7,6 +7,7 @@ import {
   Edit3,
   ExternalLink,
   Lock,
+  Mail,
   Plus,
   RefreshCw,
   Trash2,
@@ -24,6 +25,8 @@ import type {
   ExternalSheetSourceConfig,
   GoogleSheetsConfig,
   InventoryAccessibilityOption,
+  MessageTemplate,
+  MessageTemplateChannel,
   RegisteredUser,
   StaffAccount,
   SystemGeneralConfig,
@@ -34,9 +37,10 @@ import {
   normalizeInstitutionSiglas,
   suggestInstitutionSiglas,
 } from '../../utils/institutionIds';
+import { AdminMessageTemplatesPanel } from './AdminMessageTemplatesPanel';
 import { AdminUsersTab } from './AdminUsersTab';
 
-export type ConfigSection = 'general' | 'calendar' | 'sheets' | 'users';
+export type ConfigSection = 'general' | 'calendar' | 'sheets' | 'templates' | 'users';
 
 interface AdminSystemConfigTabProps {
   authToken?: string;
@@ -47,6 +51,7 @@ interface AdminSystemConfigTabProps {
   canViewSystemSections?: boolean;
   canCreateEditSystem?: boolean;
   canApproveManageSystem?: boolean;
+  canDeleteExportSystem?: boolean;
   canViewUsersSection?: boolean;
   canCreateEditUsers?: boolean;
   canApproveManageUsers?: boolean;
@@ -77,6 +82,25 @@ interface AdminSystemConfigTabProps {
   onSyncAllSheets: () => Promise<void>;
   onPullAllSheets?: () => Promise<void>;
   onTestEmailDelivery?: () => Promise<void>;
+  messageTemplates?: MessageTemplate[];
+  onCreateTemplate?: (payload: {
+    name: string;
+    channel: MessageTemplateChannel;
+    subject?: string;
+    description?: string;
+    body: string;
+  }) => Promise<boolean>;
+  onUpdateTemplate?: (
+    id: string,
+    payload: {
+      name: string;
+      channel: MessageTemplateChannel;
+      subject?: string;
+      description?: string;
+      body: string;
+    }
+  ) => Promise<boolean>;
+  onDeleteTemplate?: (id: string) => Promise<boolean>;
   roles: AdminRoleDefinition[];
   staffAccounts: StaffAccount[];
   registeredUsers: RegisteredUser[];
@@ -147,7 +171,8 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Campanas_Prensa',
   'Personal',
   'Roles',
-  'Configuracion'
+  'Configuracion',
+  'Plantillas'
 ];
 
 function autorizarEnvioCorreos() {
@@ -2941,6 +2966,7 @@ export function AdminSystemConfigTab({
   canViewSystemSections = true,
   canCreateEditSystem = true,
   canApproveManageSystem = true,
+  canDeleteExportSystem = true,
   canViewUsersSection = true,
   canCreateEditUsers = true,
   canApproveManageUsers = true,
@@ -2963,6 +2989,10 @@ export function AdminSystemConfigTab({
   onSyncAllSheets,
   onPullAllSheets,
   onTestEmailDelivery,
+  messageTemplates = [],
+  onCreateTemplate,
+  onUpdateTemplate,
+  onDeleteTemplate,
   roles,
   staffAccounts,
   registeredUsers,
@@ -3214,6 +3244,18 @@ export function AdminSystemConfigTab({
               }`}
             >
               Integración Google Sheets
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('templates')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'templates'
+                  ? 'bg-[#0F2C59] text-white'
+                  : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+              }`}
+            >
+              <Mail className="w-4 h-4" aria-hidden="true" />
+              <span>Plantillas de Mensajes</span>
             </button>
           </>
         )}
@@ -4283,7 +4325,7 @@ export function AdminSystemConfigTab({
                 Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 12 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles y Configuración, además de habilitar el envío de correos del Blog y Prensa y Eventos.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 13 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles, Configuración y Plantillas, además de habilitar el envío de correos del Blog y Prensa y Eventos.
               </p>
             </div>
 
@@ -4359,7 +4401,7 @@ export function AdminSystemConfigTab({
                     >
                       {syncingSheets
                         ? 'Sincronizando todas las hojas...'
-                        : 'Enviar todo a Sheets (12 hojas)'}
+                        : 'Enviar todo a Sheets (13 hojas)'}
                     </button>
                     {onPullAllSheets && (
                       <button
@@ -4981,7 +5023,19 @@ export function AdminSystemConfigTab({
         </div>
       )}
 
-      {/* SUB-TAB 4: USUARIOS Y PERMISOS */}
+      {/* SUB-TAB 4: PLANTILLAS DE MENSAJES (EMAIL Y WHATSAPP) */}
+      {subTab === 'templates' && canViewSystemSections && (
+        <AdminMessageTemplatesPanel
+          templates={messageTemplates}
+          canCreateEdit={canCreateEditSystem}
+          canDelete={canDeleteExportSystem}
+          onCreateTemplate={onCreateTemplate ?? (async () => false)}
+          onUpdateTemplate={onUpdateTemplate ?? (async () => false)}
+          onDeleteTemplate={onDeleteTemplate ?? (async () => false)}
+        />
+      )}
+
+      {/* SUB-TAB 5: USUARIOS Y PERMISOS */}
       {subTab === 'users' && canViewUsersSection && (
         <AdminUsersTab
           roles={roles}

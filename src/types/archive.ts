@@ -784,5 +784,18 @@ export interface AuthenticatedStaffProfile {
   permissions: RolePermissionsMatrix;
 }
 
+export type MessageTemplateChannel = 'email' | 'whatsapp';
+
+export interface MessageTemplate {
+  id: string;
+  name: string;
+  channel: MessageTemplateChannel;
+  subject?: string;
+  body: string;
+  description?: string;
+  updatedAt: string;
+}
+
+
 
 

@@ -624,6 +624,18 @@ export interface NewsletterCampaignRecord {
   sentBy: string;
 }
 
+export type MessageTemplateChannel = 'email' | 'whatsapp';
+
+export interface MessageTemplate {
+  id: string;
+  name: string;
+  channel: MessageTemplateChannel;
+  subject?: string;
+  body: string;
+  description?: string;
+  updatedAt: string;
+}
+
 export interface ArchiveStoreState {
   reservations: ReadingRoomReservation[];
   loans: ReadingRoomLoan[];
@@ -637,6 +649,7 @@ export interface ArchiveStoreState {
   newsletterSubscribers: NewsletterSubscriberRecord[];
   newsletterCampaigns: NewsletterCampaignRecord[];
   pressCampaigns: NewsletterCampaignRecord[];
+  messageTemplates: MessageTemplate[];
   roles: AdminRoleDefinition[];
   staffAccounts: StaffAccount[];
   adminCredential: AdminCredentialRecord | null;

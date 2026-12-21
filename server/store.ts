@@ -13,6 +13,7 @@ import {
   parseStaffSheetRows,
   parseSubscribersSheetRows,
   parseSystemConfigFromConfigRows,
+  parseTemplatesSheetRows,
   parseUsersSheetRows,
   readAllSheetsFromGoogleSheets,
   readSingleSheetFromGoogleSheets,
@@ -33,6 +34,7 @@ import {
   createSeedBlogPosts,
   createSeedInventory,
   createSeedLoans,
+  createSeedMessageTemplates,
   createSeedPressPosts,
   createSeedRoles,
   createSeedStaffAccounts,
@@ -419,6 +421,7 @@ function createInitialStore(): ArchiveStoreState {
     newsletterSubscribers: [],
     newsletterCampaigns: [],
     pressCampaigns: [],
+    messageTemplates: createSeedMessageTemplates(),
     roles: createSeedRoles(),
     staffAccounts: createSeedStaffAccounts(),
     adminCredential: null,
@@ -768,6 +771,9 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
   if (!Array.isArray(store.pressCampaigns)) {
     store.pressCampaigns = [];
   }
+  if (!Array.isArray(store.messageTemplates)) {
+    store.messageTemplates = createSeedMessageTemplates();
+  }
 
   const existingSuperRole = store.roles.find((r) => r.id === 'role-superadmin');
   if (!existingSuperRole) {
@@ -923,6 +929,9 @@ export function readStore(): ArchiveStoreState {
         pressCampaigns: Array.isArray(parsed.pressCampaigns)
           ? parsed.pressCampaigns
           : [],
+        messageTemplates: Array.isArray(parsed.messageTemplates)
+          ? parsed.messageTemplates
+          : createSeedMessageTemplates(),
         roles:
           Array.isArray(parsed.roles) && parsed.roles.length > 0
             ? parsed.roles
@@ -1340,6 +1349,14 @@ export async function ensureStoreHydratedFromSheets(
         const parsedPressCampaigns = parsePressCampaignsSheetRows(sheets.Campanas_Prensa);
         if (parsedPressCampaigns.length > 0) {
           store.pressCampaigns = parsedPressCampaigns;
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(sheets.Plantillas) && sheets.Plantillas.length > 0) {
+        const parsedTemplates = parseTemplatesSheetRows(sheets.Plantillas);
+        if (parsedTemplates.length > 0) {
+          store.messageTemplates = parsedTemplates;
           changed = true;
         }
       }

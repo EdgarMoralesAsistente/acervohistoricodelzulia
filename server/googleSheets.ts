@@ -28,6 +28,8 @@ import type {
   ExternalSheetSourceConfig,
   InventoryAccessibilityOption,
   InventoryRecord,
+  MessageTemplate,
+  MessageTemplateChannel,
   NewsletterCampaignRecord,
   NewsletterInterestArea,
   NewsletterSubscriberRecord,
@@ -56,7 +58,8 @@ export type GoogleSheetTableName =
   | 'Campanas_Prensa'
   | 'Personal'
   | 'Roles'
-  | 'Configuracion';
+  | 'Configuracion'
+  | 'Plantillas';
 
 export interface GoogleSheetSyncPayload {
   sheetName: GoogleSheetTableName;
@@ -994,6 +997,37 @@ export function buildPressCampaignsSheet(
   };
 }
 
+export const TEMPLATES_HEADERS: string[] = [
+  'ID_Plantilla',
+  'Canal',
+  'Nombre',
+  'Asunto',
+  'Descripcion',
+  'Contenido',
+  'Fecha_Actualizacion',
+];
+
+export function buildTemplatesSheet(
+  templates: MessageTemplate[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    sheetName: 'Plantillas',
+    keyField: 'ID_Plantilla',
+    headers: TEMPLATES_HEADERS,
+    rows: templates.map((tpl) => ({
+      ID_Plantilla: sanitizeSheetCell(tpl.id),
+      Canal: sanitizeSheetCell(tpl.channel),
+      Nombre: sanitizeSheetCell(tpl.name),
+      Asunto: sanitizeSheetCell(tpl.subject || ''),
+      Descripcion: sanitizeSheetCell(tpl.description || ''),
+      Contenido: sanitizeSheetCell(tpl.body),
+      Fecha_Actualizacion: sanitizeSheetCell(tpl.updatedAt),
+    })),
+    replaceAll,
+  };
+}
+
 export function buildAllBackendSheets(
   store: ArchiveStoreState
 ): GoogleSheetSyncPayload[] {
@@ -1010,6 +1044,7 @@ export function buildAllBackendSheets(
     buildStaffSheet(store.staffAccounts, store.roles, true),
     buildRolesSheet(store.roles, true),
     buildConfigSheet(store.systemConfig, store.availability),
+    buildTemplatesSheet(store.messageTemplates ?? [], true),
   ];
 }
 
@@ -3276,6 +3311,42 @@ export function parsePressCampaignsSheetRows(
 ): NewsletterCampaignRecord[] {
   return parseCampaignsSheetRows(rows);
 }
+
+export function parseTemplatesSheetRows(
+  rows: Array<Record<string, string>>
+): MessageTemplate[] {
+  const result: MessageTemplate[] = [];
+  const seen = new Set<string>();
+
+  for (const row of rows) {
+    const id = getRowCell(row, 'ID_Plantilla');
+    const name = getRowCell(row, 'Nombre');
+    const body = getRowCell(row, 'Contenido');
+    const rawChannel = getRowCell(row, 'Canal').toLowerCase();
+    const channel: MessageTemplateChannel =
+      rawChannel === 'whatsapp' ? 'whatsapp' : 'email';
+
+    if (!id || !name || !body || seen.has(id)) continue;
+    seen.add(id);
+
+    const subject = getRowCell(row, 'Asunto');
+    const description = getRowCell(row, 'Descripcion');
+    const updatedAt = getRowCell(row, 'Fecha_Actualizacion') || new Date().toISOString();
+
+    result.push({
+      id,
+      name,
+      channel,
+      ...(subject ? { subject } : {}),
+      ...(description ? { description } : {}),
+      body,
+      updatedAt,
+    });
+  }
+
+  return result;
+}
+
 
 
 

@@ -430,3 +430,130 @@ export function buildReservationConfirmationEmail(params: {
     htmlBody,
   };
 }
+
+export function buildCustomReservationEmail(params: {
+  reservation: ReadingRoomReservation;
+  systemConfig: SystemGeneralConfig;
+  subject: string;
+  bodyText: string;
+  portalOrigin: string;
+}): ReservationConfirmationEmailPayload {
+  const { reservation, systemConfig, subject, bodyText, portalOrigin } = params;
+  const institutionName =
+    (systemConfig.institutionName || '').trim() ||
+    'Acervo Histórico del Estado Zulia';
+  const requestedSite =
+    (reservation.institution || '').trim() ||
+    (reservation.items[0]?.institution || '').trim() ||
+    institutionName;
+  const safePortalUrl = getSafeHttpUrl(portalOrigin);
+  const cleanSubject = subject.trim() || `Mensaje de ${institutionName} · Código ${reservation.reservationCode}`;
+  const cleanBody = bodyText.trim();
+
+  const htmlParagraphs = cleanBody
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map(
+      (block) =>
+        `<p style="margin:0 0 14px 0;font-size:14.5px;line-height:1.7;color:#334155;white-space:pre-line;">${escapeHtml(block)}</p>`
+    )
+    .join('');
+
+  const contactAddress = [systemConfig.address, systemConfig.city]
+    .map((v) => (v || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const contactHours = (systemConfig.hours || '').trim();
+  const contactEmail = (systemConfig.email || '').trim();
+  const contactPhone = (systemConfig.phone || '').trim();
+
+  const textBody = [
+    cleanBody,
+    '',
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `${institutionName} · ${requestedSite}`,
+    `Código de reservación: ${reservation.reservationCode}`,
+    contactAddress ? `Ubicación: ${contactAddress}` : '',
+    contactHours ? `Horario: ${contactHours}` : '',
+    contactPhone ? `Teléfono: ${contactPhone}` : '',
+    contactEmail ? `Correo: ${contactEmail}` : '',
+    safePortalUrl ? `Portal web: ${safePortalUrl}` : '',
+    '',
+    `---`,
+    `Diseño y desarrollo de la plataforma: Lcdo. Edgar Morales (edgarmorales.asistente@gmail.com)`,
+  ]
+    .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+    .join('\n');
+
+  const htmlBody = `
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(cleanSubject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#F1F0EC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1A1A1A;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#F1F0EC;padding:28px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;">
+            <tr>
+              <td style="background-color:#0F2C59;padding:24px 30px;border-top:4px solid #B48A3E;border-bottom:2px solid #B48A3E;text-align:left;">
+                <p style="margin:0;font-size:10.5px;letter-spacing:1.8px;text-transform:uppercase;color:#E6C98F;font-weight:700;">
+                  Sala de Lectura · ${escapeHtml(requestedSite)}
+                </p>
+                <h1 style="margin:6px 0 0 0;font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:600;color:#FFFFFF;line-height:1.25;">
+                  ${escapeHtml(institutionName)}
+                </h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px 30px 18px 30px;">
+                ${htmlParagraphs}
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:20px;background-color:#F9F9F7;border:1px solid #E2E8F0;border-left:3px solid #0F2C59;border-radius:6px;">
+                  <tr>
+                    <td style="padding:12px 16px;font-size:12.5px;color:#475569;line-height:1.55;">
+                      <div><strong style="color:#0F2C59;">Código de reservación:</strong> <span style="font-family:Consolas,'Courier New',monospace;font-weight:600;">${escapeHtml(reservation.reservationCode)}</span></div>
+                      <div><strong style="color:#0F2C59;">Cita programada:</strong> ${escapeHtml(formatLongSpanishDate(reservation.date))} · ${escapeHtml(formatTime12h(reservation.timeSlot))}</div>
+                    </td>
+                  </tr>
+                </table>
+                ${
+                  safePortalUrl
+                    ? `<div style="margin-top:20px;">
+                        <a href="${escapeHtml(safePortalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:10px 20px;background-color:#0F2C59;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;border-radius:6px;">
+                          Ir al Portal Institucional
+                        </a>
+                      </div>`
+                    : ''
+                }
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#F9F9F7;border-top:1px solid #E2E8F0;padding:16px 30px;text-align:center;">
+                <p style="margin:0;font-size:11px;color:#64748B;line-height:1.55;">
+                  ${[contactAddress, contactHours, contactPhone].filter(Boolean).map(escapeHtml).join(' · ')}
+                  ${contactEmail ? `<br /><a href="mailto:${escapeHtml(contactEmail)}" style="color:#0F2C59;text-decoration:underline;">${escapeHtml(contactEmail)}</a>` : ''}
+                </p>
+                <p style="margin:8px 0 0 0;font-size:10.5px;color:#94A3B8;">
+                  Diseño y desarrollo de la plataforma: <a href="mailto:edgarmorales.asistente@gmail.com" style="color:#0F2C59;text-decoration:underline;">Lcdo. Edgar Morales</a>
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
+`.trim();
+
+  return {
+    subject: cleanSubject,
+    textBody,
+    htmlBody,
+  };
+}
+

@@ -27,6 +27,8 @@ import type {
   InventoryRecord,
   LoanItemRecord,
   LoanStatus,
+  MessageTemplate,
+  MessageTemplateChannel,
   NewsletterCampaignRecord,
   NewsletterInterestArea,
   NewsletterSubscriberRecord,
@@ -329,6 +331,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   >([]);
   const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+  const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>([]);
 
   // Cross-tab selections and async flags
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
@@ -468,6 +471,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           pressCampaigns?: NewsletterCampaignRecord[];
           roles: AdminRoleDefinition[];
           staffAccounts: StaffAccount[];
+          messageTemplates?: MessageTemplate[];
           mailTransport?: {
             configured: boolean;
             senderEmail: string;
@@ -600,6 +604,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         setPressCampaigns(data.pressCampaigns ?? []);
         setRoles(data.roles ?? []);
         setStaffAccounts(data.staffAccounts ?? []);
+        setMessageTemplates(data.messageTemplates ?? []);
         if (data.mailTransport) {
           setMailTransport(data.mailTransport);
         }
@@ -2533,6 +2538,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         pressCampaigns?: NewsletterCampaignRecord[];
         roles?: AdminRoleDefinition[];
         staffAccounts?: StaffAccount[];
+        messageTemplates?: MessageTemplate[];
         googleSheets?: GoogleSheetsConfig;
         error?: string;
       };
@@ -2570,6 +2576,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       if (Array.isArray(data.roles)) setRoles(data.roles);
       if (Array.isArray(data.staffAccounts)) setStaffAccounts(data.staffAccounts);
+      if (Array.isArray(data.messageTemplates)) {
+        setMessageTemplates(data.messageTemplates);
+      }
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
       setStatusFeedback(
         data.message || 'Registros recuperados desde Google Sheets correctamente.'
@@ -2579,6 +2588,179 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       setStatusError('Error de conexión al leer los datos desde Google Sheets.');
     } finally {
       setPullingSheets(false);
+    }
+  };
+
+  const handleCreateTemplate = async (payload: {
+    name: string;
+    channel: MessageTemplateChannel;
+    subject?: string;
+    description?: string;
+    body: string;
+  }): Promise<boolean> => {
+    if (!authToken) return false;
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/templates', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return false;
+      }
+      const data = (await res.json()) as {
+        template?: MessageTemplate;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.template) {
+        setStatusError(data.error || 'No se pudo crear la plantilla.');
+        return false;
+      }
+      setMessageTemplates((prev) => [data.template!, ...prev]);
+      setStatusFeedback(
+        data.message || 'Plantilla creada y sincronizada correctamente.'
+      );
+      return true;
+    } catch {
+      setStatusError('Error de conexión al crear la plantilla.');
+      return false;
+    }
+  };
+
+  const handleUpdateTemplate = async (
+    id: string,
+    payload: {
+      name: string;
+      channel: MessageTemplateChannel;
+      subject?: string;
+      description?: string;
+      body: string;
+    }
+  ): Promise<boolean> => {
+    if (!authToken) return false;
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/templates/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return false;
+      }
+      const data = (await res.json()) as {
+        template?: MessageTemplate;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.template) {
+        setStatusError(data.error || 'No se pudo actualizar la plantilla.');
+        return false;
+      }
+      setMessageTemplates((prev) =>
+        prev.map((t) => (t.id === id ? data.template! : t))
+      );
+      setStatusFeedback(
+        data.message || 'Plantilla actualizada y sincronizada correctamente.'
+      );
+      return true;
+    } catch {
+      setStatusError('Error de conexión al actualizar la plantilla.');
+      return false;
+    }
+  };
+
+  const handleDeleteTemplate = async (id: string): Promise<boolean> => {
+    if (!authToken) return false;
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/templates/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return false;
+      }
+      const data = (await res.json()) as {
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusError(data.error || 'No se pudo eliminar la plantilla.');
+        return false;
+      }
+      setMessageTemplates((prev) => prev.filter((t) => t.id !== id));
+      setStatusFeedback(
+        data.message || 'Plantilla eliminada correctamente.'
+      );
+      return true;
+    } catch {
+      setStatusError('Error de conexión al eliminar la plantilla.');
+      return false;
+    }
+  };
+
+  const handleSendReservationEmail = async (
+    reservationId: string,
+    payload: { subject: string; messageBody: string }
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!authToken) {
+      return { ok: false, message: 'Sesión expirada. Ingrese nuevamente.' };
+    }
+    try {
+      const res = await fetch(
+        `/api/admin/reservations/${encodeURIComponent(reservationId)}/send-email`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, message: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || data.ok === false) {
+        return {
+          ok: false,
+          message:
+            data.error ||
+            data.message ||
+            'No se pudo enviar el correo al usuario.',
+        };
+      }
+      setStatusFeedback(data.message || 'Correo enviado al usuario correctamente.');
+      return {
+        ok: true,
+        message: data.message || 'Correo enviado correctamente.',
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Error de conexión al enviar el correo electrónico.',
+      };
     }
   };
 
@@ -3208,6 +3390,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 setSelectedLoanId(loanId);
                 setActiveTab('loans');
               }}
+              messageTemplates={messageTemplates}
+              institutionName={systemConfig.institutionName}
+              onSendReservationEmail={handleSendReservationEmail}
             />
           )}
 
@@ -3404,6 +3589,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               canViewSystemSections={hasModulePermission('config', 'view')}
               canCreateEditSystem={hasModulePermission('config', 'createEdit')}
               canApproveManageSystem={hasModulePermission('config', 'approveManage')}
+              canDeleteExportSystem={hasModulePermission('config', 'exportDelete')}
               canViewUsersSection={hasModulePermission('users', 'view')}
               canCreateEditUsers={hasModulePermission('users', 'createEdit')}
               canApproveManageUsers={hasModulePermission('users', 'approveManage')}
@@ -3426,6 +3612,10 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               onSyncAllSheets={handleSyncAllSheets}
               onPullAllSheets={handlePullSheetsData}
               onTestEmailDelivery={handleTestEmailDelivery}
+              messageTemplates={messageTemplates}
+              onCreateTemplate={handleCreateTemplate}
+              onUpdateTemplate={handleUpdateTemplate}
+              onDeleteTemplate={handleDeleteTemplate}
               roles={roles}
               staffAccounts={staffAccounts}
               registeredUsers={registeredUsers}

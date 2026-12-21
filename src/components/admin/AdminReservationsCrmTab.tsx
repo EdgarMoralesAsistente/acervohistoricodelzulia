@@ -9,6 +9,8 @@ import {
   FileSpreadsheet,
   ListFilter,
   Lock,
+  Mail,
+  MessageCircle,
   Search,
   ShieldAlert,
   Table2,
@@ -17,12 +19,15 @@ import {
 } from 'lucide-react';
 import type {
   AvailabilityConfig,
+  MessageTemplate,
+  MessageTemplateChannel,
   ReadingRoomLoan,
   ReadingRoomReservation,
   ReservationStatus,
   StaffAccount,
   UserProfileType,
 } from '../../types/archive';
+import { ReservationMessageModal } from './ReservationMessageModal';
 
 interface AdminReservationsCrmTabProps {
   reservations: ReadingRoomReservation[];
@@ -48,6 +53,12 @@ interface AdminReservationsCrmTabProps {
   onDeleteReservation?: (id: string) => Promise<void>;
   onCreateLoanFromReservation: (reservation: ReadingRoomReservation) => Promise<void>;
   onOpenLoanById: (loanId: string) => void;
+  messageTemplates?: MessageTemplate[];
+  institutionName?: string;
+  onSendReservationEmail?: (
+    reservationId: string,
+    payload: { subject: string; messageBody: string }
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 type CrmViewMode = 'table' | 'kanban' | 'calendar';
@@ -143,6 +154,9 @@ export function AdminReservationsCrmTab({
   onDeleteReservation,
   onCreateLoanFromReservation,
   onOpenLoanById,
+  messageTemplates = [],
+  institutionName = 'Acervo Histórico del Estado Zulia',
+  onSendReservationEmail,
 }: AdminReservationsCrmTabProps) {
   const [viewMode, setViewMode] = useState<CrmViewMode>('table');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -153,6 +167,10 @@ export function AdminReservationsCrmTab({
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [selectedId, setSelectedId] = useState<string>(reservations[0]?.id ?? '');
+  const [messageModalTarget, setMessageModalTarget] = useState<{
+    reservation: ReadingRoomReservation;
+    channel: MessageTemplateChannel;
+  } | null>(null);
 
   // Calendar view state
   const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(
@@ -907,39 +925,76 @@ export function AdminReservationsCrmTab({
                         </button>
 
                         {canApproveManage && (
-                          <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap gap-1.5">
-                            {colStatus === 'Pendiente' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onUpdateReservation(res.id, { status: 'Confirmada' })
-                                }
-                                className="px-2 py-1 text-[11px] font-medium text-[#166534] bg-[#F0FDF4] border border-[#BBF7D0] rounded cursor-pointer"
-                              >
-                                Confirmar
-                              </button>
-                            )}
-                            {(colStatus === 'Pendiente' || colStatus === 'Confirmada') && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onUpdateReservation(res.id, { status: 'En sala' })
-                                }
-                                className="px-2 py-1 text-[11px] font-medium text-white bg-[#0F2C59] rounded cursor-pointer"
-                              >
-                                Check-in en sala
-                              </button>
-                            )}
-                            {colStatus === 'En sala' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onUpdateReservation(res.id, { status: 'Completada' })
-                                }
-                                className="px-2 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] rounded cursor-pointer"
-                              >
-                                Finalizar
-                              </button>
+                          <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {canApproveManage && colStatus === 'Pendiente' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onUpdateReservation(res.id, { status: 'Confirmada' })
+                                  }
+                                  className="px-2 py-1 text-[11px] font-medium text-[#166534] bg-[#F0FDF4] border border-[#BBF7D0] rounded cursor-pointer"
+                                >
+                                  Confirmar
+                                </button>
+                              )}
+                              {canApproveManage &&
+                                (colStatus === 'Pendiente' || colStatus === 'Confirmada') && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void onUpdateReservation(res.id, { status: 'En sala' })
+                                    }
+                                    className="px-2 py-1 text-[11px] font-medium text-white bg-[#0F2C59] rounded cursor-pointer"
+                                  >
+                                    Check-in en sala
+                                  </button>
+                                )}
+                              {canApproveManage && colStatus === 'En sala' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onUpdateReservation(res.id, { status: 'Completada' })
+                                  }
+                                  className="px-2 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] rounded cursor-pointer"
+                                >
+                                  Finalizar
+                                </button>
+                              )}
+                            </div>
+                            {canApproveManage && (
+                              <div className="flex items-center gap-1 ml-auto">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setMessageModalTarget({
+                                      reservation: res,
+                                      channel: 'email',
+                                    });
+                                  }}
+                                  title="Enviar correo con plantilla"
+                                  aria-label={`Enviar correo a ${res.visitorName}`}
+                                  className="inline-flex items-center justify-center p-1.5 text-[#0F2C59] bg-[#F9F9F7] hover:bg-[#0F2C59] hover:text-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded transition-colors cursor-pointer"
+                                >
+                                  <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setMessageModalTarget({
+                                      reservation: res,
+                                      channel: 'whatsapp',
+                                    });
+                                  }}
+                                  title="Enviar WhatsApp con plantilla"
+                                  aria-label={`Enviar WhatsApp a ${res.visitorName}`}
+                                  className="inline-flex items-center justify-center p-1.5 text-[#166534] bg-[#F0FDF4] hover:bg-[#166534] hover:text-white border border-[#BBF7D0] hover:border-[#166534] rounded transition-colors cursor-pointer"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
                             )}
                           </div>
                         )}
@@ -1048,13 +1103,45 @@ export function AdminReservationsCrmTab({
                     {selectedReservation.affiliation || 'Investigador independiente'}
                   </p>
                 </div>
-                <span
-                  className={`px-2.5 py-0.5 text-xs font-medium border rounded ${getStatusClasses(
-                    selectedReservation.status
-                  )}`}
-                >
-                  {selectedReservation.status}
-                </span>
+                <div className="flex flex-col items-end gap-2 shrink-0">
+                  <span
+                    className={`px-2.5 py-0.5 text-xs font-medium border rounded ${getStatusClasses(
+                      selectedReservation.status
+                    )}`}
+                  >
+                    {selectedReservation.status}
+                  </span>
+                  {canApproveManage && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMessageModalTarget({
+                            reservation: selectedReservation,
+                            channel: 'email',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#0F2C59] bg-[#F9F9F7] hover:bg-[#0F2C59] hover:text-white border border-[#E2E8F0] hover:border-[#0F2C59] rounded transition-colors cursor-pointer"
+                      >
+                        <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Email</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMessageModalTarget({
+                            reservation: selectedReservation,
+                            channel: 'whatsapp',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#166534] bg-[#F0FDF4] hover:bg-[#166534] hover:text-white border border-[#BBF7D0] hover:border-[#166534] rounded transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>WhatsApp</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs sm:text-sm">
@@ -1320,6 +1407,22 @@ export function AdminReservationsCrmTab({
           )}
         </div>
       </div>
+
+      <ReservationMessageModal
+        isOpen={Boolean(messageModalTarget)}
+        reservation={messageModalTarget?.reservation ?? null}
+        initialChannel={messageModalTarget?.channel ?? 'email'}
+        templates={messageTemplates}
+        institutionName={institutionName}
+        onClose={() => setMessageModalTarget(null)}
+        onSendEmail={
+          onSendReservationEmail ??
+          (async () => ({
+            ok: false,
+            message: 'El envío de correo no está disponible en este momento.',
+          }))
+        }
+      />
     </div>
   );
 }

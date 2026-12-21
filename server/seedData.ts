@@ -6,6 +6,7 @@ import type {
   ExternalSheetSourceConfig,
   InventoryAccessibilityOption,
   InventoryRecord,
+  MessageTemplate,
   ReadingRoomLoan,
   RolePermissionsMatrix,
   StaffAccount,
@@ -1556,3 +1557,108 @@ export function createSeedInventory(): InventoryRecord[] {
     },
   ];
 }
+
+export function createSeedMessageTemplates(): MessageTemplate[] {
+  const updatedAt = '2026-12-21T10:00:00.000Z';
+  return [
+    {
+      id: 'tpl-email-confirmacion',
+      name: 'Confirmación de turno en Sala',
+      channel: 'email',
+      subject: 'Confirmación de su cita en {sede} · Código {codigo}',
+      description: 'Se envía cuando el administrador confirma una reservación pendiente.',
+      body: `Estimado(a) {primer_nombre},
+
+Nos complace confirmar que su solicitud de consulta en {sede} ha sido aprobada y nuestro equipo ya se encuentra preparando el material reservado para recibirle.
+
+Detalles de su cita:
+• Código: {codigo}
+• Fecha: {fecha}
+• Hora: {hora}
+• Tema: {tema}
+
+Documentos reservados:
+{documentos}
+
+Recuerde presentar su documento de identidad vigente y traer lápiz de grafito para sus anotaciones.
+
+¡Será un gusto abrirle las puertas de nuestra memoria documental!`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-email-recordatorio',
+      name: 'Recordatorio de visita',
+      channel: 'email',
+      subject: 'Recordatorio de su visita a {sede} · {fecha}',
+      description: 'Recordatorio breve antes de la fecha programada de consulta.',
+      body: `Hola {primer_nombre},
+
+Le recordamos que tiene un turno reservado en {sede} para consultar el material solicitado:
+
+• Código: {codigo}
+• Fecha: {fecha}
+• Hora: {hora}
+
+Documentos preparados:
+{documentos}
+
+Si necesita reprogramar su cita o ajustar el listado de documentos, responda a este correo indicando su código {codigo}.
+
+Le esperamos con mucho gusto.`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-email-agradecimiento',
+      name: 'Agradecimiento post-visita',
+      channel: 'email',
+      subject: 'Gracias por visitar {sede} · Código {codigo}',
+      description: 'Cierre cercano tras completar la consulta, con invitación sutil a compartir.',
+      body: `Estimado(a) {primer_nombre},
+
+¡Gracias por visitarnos y permitirnos acompañarle en su investigación sobre «{tema}»!
+
+En el {institucion} estamos poniendo un esfuerzo sincero por brindar una atención cercana, ágil y digna de nuestro patrimonio. Si su experiencia fue positiva, nos encantaría y ayudaría mucho que compartiera unas palabras o una fotografía en sus redes sociales para que más personas descubran que este archivo está vivo y abierto para todos.
+
+Las puertas de nuestra Sala de Lectura siempre estarán abiertas para usted.`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-wa-confirmacion',
+      name: 'Confirmación de turno',
+      channel: 'whatsapp',
+      description: 'Mensaje rápido de confirmación por WhatsApp.',
+      body: `Hola {primer_nombre} 👋 Le escribimos de *{sede}* para confirmar su reservación *{codigo}* ✅
+
+📅 Fecha: {fecha}
+⏰ Hora: {hora}
+📚 Documentos:
+{documentos}
+
+Recuerde presentar su documento de identidad vigente y traer lápiz de grafito. ¡Será un gusto recibirle!`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-wa-recordatorio',
+      name: 'Recordatorio de cita',
+      channel: 'whatsapp',
+      description: 'Aviso amistoso previo a la visita programada.',
+      body: `Hola {primer_nombre} 😊 Le recordamos su turno en *{sede}* ({codigo}):
+
+📅 {fecha} a las {hora}
+
+Ya tenemos sus materiales previstos para consulta. Si necesita reprogramar, avísenos por este medio. ¡Le esperamos!`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-wa-agradecimiento',
+      name: 'Agradecimiento post-visita',
+      channel: 'whatsapp',
+      description: 'Mensaje cordial al finalizar la visita con invitación sutil a compartir.',
+      body: `Hola {primer_nombre}, muchas gracias por visitar *{sede}* hoy 🙏✨
+
+Estamos esforzándonos cada día por ofrecerle el mejor servicio. Si disfrutó la atención y nuestra plataforma, nos encantaría y ayudaría mucho que compartiera su experiencia en sus redes sociales. ¡Hasta una próxima investigación!`,
+      updatedAt,
+    },
+  ];
+}
+
