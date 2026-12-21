@@ -16,6 +16,9 @@ interface DirectSmtpConfig {
           user: string;
           pass: string;
         };
+        connectionTimeout: number;
+        greetingTimeout: number;
+        socketTimeout: number;
       }
     | {
         host: string;
@@ -25,14 +28,30 @@ interface DirectSmtpConfig {
           user: string;
           pass: string;
         };
+        connectionTimeout: number;
+        greetingTimeout: number;
+        socketTimeout: number;
       };
 }
 
+function cleanEnvValue(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function resolveDirectSmtpConfig(): DirectSmtpConfig | null {
-  const gmailUser = (process.env.GMAIL_USER || '').trim();
-  const gmailAppPassword = (process.env.GMAIL_APP_PASSWORD || '')
-    .replace(/\s+/g, '')
-    .trim();
+  const gmailUser = cleanEnvValue(process.env.GMAIL_USER);
+  const gmailAppPassword = cleanEnvValue(process.env.GMAIL_APP_PASSWORD).replace(
+    /\s+/g,
+    ''
+  );
 
   if (gmailUser && gmailAppPassword) {
     return {
@@ -44,15 +63,18 @@ function resolveDirectSmtpConfig(): DirectSmtpConfig | null {
           user: gmailUser,
           pass: gmailAppPassword,
         },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       },
     };
   }
 
-  const smtpHost = (process.env.SMTP_HOST || '').trim();
-  const smtpUser = (process.env.SMTP_USER || '').trim();
-  const smtpPass = (process.env.SMTP_PASS || '').trim();
-  const smtpPort = Number.parseInt(process.env.SMTP_PORT || '465', 10) || 465;
-  const smtpFrom = (process.env.SMTP_FROM_EMAIL || smtpUser).trim();
+  const smtpHost = cleanEnvValue(process.env.SMTP_HOST);
+  const smtpUser = cleanEnvValue(process.env.SMTP_USER);
+  const smtpPass = cleanEnvValue(process.env.SMTP_PASS);
+  const smtpPort = Number.parseInt(cleanEnvValue(process.env.SMTP_PORT) || '465', 10) || 465;
+  const smtpFrom = cleanEnvValue(process.env.SMTP_FROM_EMAIL) || smtpUser;
 
   if (smtpHost && smtpUser && smtpPass && smtpFrom) {
     return {
@@ -66,6 +88,9 @@ function resolveDirectSmtpConfig(): DirectSmtpConfig | null {
           user: smtpUser,
           pass: smtpPass,
         },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       },
     };
   }
@@ -250,6 +275,7 @@ export async function sendSingleEmailViaDirectSmtp(params: {
   subject: string;
   textBody: string;
   htmlBody: string;
+  replyTo?: string;
 }): Promise<{ ok: boolean; message: string; senderEmail?: string }> {
   const cfg = resolveDirectSmtpConfig();
   if (!cfg) {
@@ -263,11 +289,16 @@ export async function sendSingleEmailViaDirectSmtp(params: {
   const safeSenderName = (params.senderName || 'Acervo Histórico del Estado Zulia')
     .replace(/["\r\n]/g, '')
     .trim();
+  const cleanReplyTo = (params.replyTo || '').trim();
+  const validReplyTo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanReplyTo)
+    ? cleanReplyTo
+    : undefined;
 
   try {
     await transporter.sendMail({
       from: `"${safeSenderName}" <${cfg.senderEmail}>`,
       to: params.recipientEmail,
+      ...(validReplyTo ? { replyTo: validReplyTo } : {}),
       subject: params.subject,
       text: params.textBody,
       html: params.htmlBody,
@@ -279,6 +310,7 @@ export async function sendSingleEmailViaDirectSmtp(params: {
     };
   } catch (err) {
     const detail = err instanceof Error ? err.message : 'Error SMTP';
+    console.error(`[direct-smtp] Error sending to ${params.recipientEmail}: ${detail}`);
     return {
       ok: false,
       senderEmail: cfg.senderEmail,

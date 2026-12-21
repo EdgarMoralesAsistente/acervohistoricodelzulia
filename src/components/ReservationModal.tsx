@@ -253,6 +253,8 @@ export function ReservationModal({
     if (!isOpen) return;
     setErrorMsg('');
     setConfirmedReservation(null);
+    setConfirmationEmailSent(false);
+    setConfirmationEmailMessage('');
   }, [isOpen]);
 
   useEffect(() => {
@@ -628,7 +630,7 @@ export function ReservationModal({
                 <p className="mt-1 text-sm text-[#4A5568] leading-relaxed">
                   Su solicitud fue registrada en la bandeja de la Sala de Lectura. Presente el código de reservación al ingresar con su documento de identidad vigente.
                 </p>
-                {confirmationEmailSent && (
+                {confirmationEmailSent ? (
                   <p className="mt-2.5 inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md">
                     <Mail className="w-3.5 h-3.5 text-[#B48A3E] shrink-0" aria-hidden="true" />
                     <span>
@@ -636,7 +638,14 @@ export function ReservationModal({
                         `Enviamos su pase digital y confirmación a ${confirmedReservation.visitorEmail}.`}
                     </span>
                   </p>
-                )}
+                ) : confirmationEmailMessage ? (
+                  <p className="mt-2.5 inline-flex items-start gap-2 px-3 py-2 text-xs text-[#7C4A03] bg-[#FFFBEB] border border-[#FDE68A] rounded-md leading-relaxed">
+                    <Mail className="w-3.5 h-3.5 text-[#B48A3E] shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Su reservación quedó registrada correctamente, pero el correo automático no pudo enviarse: {confirmationEmailMessage}
+                    </span>
+                  </p>
+                ) : null}
               </div>
             </div>
 

@@ -2256,7 +2256,17 @@ export function createApiApp(): express.Express {
       sheetsSyncStatus: store.googleSheets.webhookUrl ? 'Pendiente' : 'No configurado',
     };
 
-    if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+    const recipientEmail = (newReservation.visitorEmail || '').trim();
+    const hasValidRecipient = Boolean(
+      recipientEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)
+    );
+    const directStatus = getDirectMailConfigStatus();
+    const shouldSyncSheets = Boolean(
+      store.googleSheets.autoSync && store.googleSheets.webhookUrl
+    );
+
+    const runSheetsSync = async (): Promise<void> => {
+      if (!shouldSyncSheets) return;
       const sheetsToSync: GoogleSheetSyncPayload[] = [
         buildReservationsSheet([newReservation]),
       ];
@@ -2276,16 +2286,72 @@ export function createApiApp(): express.Express {
       }
       store.googleSheets.lastSyncAt = new Date().toISOString();
       store.googleSheets.lastSyncStatus = syncResult.message;
-    }
-
-    store.reservations = [newReservation, ...store.reservations];
-    writeStore(store);
-    markStoreHydratedNow();
+    };
 
     let confirmationEmailSent = false;
     let confirmationEmailMessage = '';
-    const recipientEmail = (newReservation.visitorEmail || '').trim();
-    if (recipientEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+    let confirmationEmailMode: 'smtp' | 'apps_script' | 'none' | 'error' = 'none';
+
+    const sendConfirmationViaAppsScript = async (
+      senderName: string,
+      emailPayload: { subject: string; htmlBody: string; textBody: string }
+    ): Promise<{ sent: boolean; message: string }> => {
+      const scriptRes = await sendNewsletterViaGoogleAppsScript(
+        store.googleSheets.webhookUrl,
+        {
+          subject: emailPayload.subject,
+          htmlBody: emailPayload.htmlBody,
+          textBody: emailPayload.textBody,
+          senderName,
+          // Omit per-recipient copies of htmlBody/textBody so Apps Script uses top-level fields (halves payload size).
+          recipients: [
+            {
+              email: recipientEmail,
+              name: newReservation.visitorName,
+            },
+          ],
+        }
+      );
+
+      if (scriptRes.ok && scriptRes.mailSupported === true) {
+        return {
+          sent: true,
+          message: `Enviamos la confirmación y su pase digital a ${recipientEmail}.`,
+        };
+      }
+
+      if (scriptRes.ok && scriptRes.mailSupported !== true) {
+        console.error(
+          `[reservation-email] Apps Script did not report mailSupported=true for ${newReservation.reservationCode}. Response: ${scriptRes.message}`
+        );
+        return {
+          sent: false,
+          message:
+            'El Web App de Google Apps Script actual no tiene activo el módulo de correo. En Configuración General → Google Sheets, copie el código actualizado, ejecute «autorizarEnvioCorreos» y publique una «Nueva versión».',
+        };
+      }
+
+      console.error(
+        `[reservation-email] Apps Script error for ${newReservation.reservationCode}: ${scriptRes.message}`
+      );
+      return {
+        sent: false,
+        message:
+          /permission|MailApp|autoriz/i.test(scriptRes.message)
+            ? `${scriptRes.message} — Ejecute «autorizarEnvioCorreos» en Google Apps Script y publique una «Nueva versión», o configure GMAIL_USER y GMAIL_APP_PASSWORD en Vercel.`
+            : scriptRes.message ||
+              'No fue posible enviar el correo de confirmación mediante Google Apps Script.',
+      };
+    };
+
+    const runEmailDelivery = async (): Promise<void> => {
+      if (!hasValidRecipient) {
+        confirmationEmailMode = 'none';
+        confirmationEmailMessage =
+          'No se envió correo automático porque la reservación no incluye una dirección de correo válida.';
+        return;
+      }
+
       try {
         const senderName =
           (store.systemConfig.institutionName || '').trim() ||
@@ -2297,7 +2363,7 @@ export function createApiApp(): express.Express {
           portalOrigin: resolvePortalBaseUrl(req),
         });
 
-        const directStatus = getDirectMailConfigStatus();
+        let smtpErrorMessage = '';
         if (directStatus.configured) {
           const smtpRes = await sendSingleEmailViaDirectSmtp({
             recipientEmail,
@@ -2305,50 +2371,73 @@ export function createApiApp(): express.Express {
             subject: emailPayload.subject,
             textBody: emailPayload.textBody,
             htmlBody: emailPayload.htmlBody,
+            replyTo: store.systemConfig.email,
           });
-          confirmationEmailSent = smtpRes.ok;
-          confirmationEmailMessage = smtpRes.ok
-            ? `Enviamos la confirmación y su pase digital a ${recipientEmail}.`
-            : smtpRes.message;
-        } else if (store.googleSheets.webhookUrl) {
-          const scriptRes = await sendNewsletterViaGoogleAppsScript(
-            store.googleSheets.webhookUrl,
-            {
-              subject: emailPayload.subject,
-              htmlBody: emailPayload.htmlBody,
-              textBody: emailPayload.textBody,
-              senderName,
-              recipients: [
-                {
-                  email: recipientEmail,
-                  name: newReservation.visitorName,
-                  subject: emailPayload.subject,
-                  htmlBody: emailPayload.htmlBody,
-                  textBody: emailPayload.textBody,
-                },
-              ],
-            }
+          if (smtpRes.ok) {
+            confirmationEmailSent = true;
+            confirmationEmailMode = 'smtp';
+            confirmationEmailMessage = `Enviamos la confirmación y su pase digital a ${recipientEmail}.`;
+            return;
+          }
+          smtpErrorMessage = smtpRes.message;
+          console.error(
+            `[reservation-email] Direct SMTP failed for ${newReservation.reservationCode}: ${smtpErrorMessage}`
           );
-          confirmationEmailSent =
-            Boolean(scriptRes.ok) && scriptRes.mailSupported === true;
-          confirmationEmailMessage = confirmationEmailSent
-            ? `Enviamos la confirmación y su pase digital a ${recipientEmail}.`
-            : scriptRes.message ||
-              'No fue posible enviar el correo de confirmación en este momento.';
-        } else {
-          confirmationEmailMessage =
-            'El servicio de correo aún no está configurado en el servidor.';
         }
-      } catch {
+
+        if (store.googleSheets.webhookUrl) {
+          const scriptAttempt = await sendConfirmationViaAppsScript(
+            senderName,
+            emailPayload
+          );
+          confirmationEmailSent = scriptAttempt.sent;
+          confirmationEmailMode = scriptAttempt.sent ? 'apps_script' : 'error';
+          confirmationEmailMessage = scriptAttempt.sent
+            ? scriptAttempt.message
+            : smtpErrorMessage
+              ? `${smtpErrorMessage} | Respaldo Apps Script: ${scriptAttempt.message}`
+              : scriptAttempt.message;
+          return;
+        }
+
+        if (smtpErrorMessage) {
+          confirmationEmailMode = 'error';
+          confirmationEmailMessage = smtpErrorMessage;
+          return;
+        }
+
+        confirmationEmailMode = 'none';
+        confirmationEmailMessage =
+          'El servicio de correo aún no está configurado en el servidor (configure GMAIL_USER y GMAIL_APP_PASSWORD en Vercel o conecte Google Apps Script con permisos de correo).';
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'Error inesperado';
+        console.error(
+          `[reservation-email] Unexpected error for ${newReservation.reservationCode}: ${detail}`
+        );
         confirmationEmailSent = false;
+        confirmationEmailMode = 'error';
         confirmationEmailMessage =
           'No fue posible enviar el correo de confirmación en este momento.';
       }
+    };
+
+    if (directStatus.configured) {
+      // Run Sheets sync and direct SMTP in parallel to stay well within serverless timeouts.
+      await Promise.all([runSheetsSync(), runEmailDelivery()]);
+    } else {
+      // Avoid concurrent calls to the same Google Apps Script deployment.
+      await runSheetsSync();
+      await runEmailDelivery();
     }
+
+    store.reservations = [newReservation, ...store.reservations];
+    writeStore(store);
+    markStoreHydratedNow();
 
     res.status(201).json({
       reservation: newReservation,
       confirmationEmailSent,
+      confirmationEmailMode,
       confirmationEmailMessage,
     });
   });
