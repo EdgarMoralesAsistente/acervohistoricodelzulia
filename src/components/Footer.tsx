@@ -26,8 +26,8 @@ export function Footer({
 
   return (
     <footer id="contacto" className="bg-[#0F2C59] text-[#F9F9F7]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-10 lg:gap-12 pb-12 border-b border-white/15">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-7 md:gap-10 lg:gap-12 pb-8 md:pb-12 border-b border-white/15">
           {/* Block 1: Institutional Identity */}
           <div className="md:col-span-5 space-y-4">
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#E6C98F]">
@@ -46,7 +46,7 @@ export function Footer({
             <h3 className="font-sans text-xs font-semibold uppercase tracking-[0.16em] text-[#E6C98F]">
               Navegación
             </h3>
-            <ul className="space-y-2.5 text-sm text-[#E2E8F0]">
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-2 md:block md:space-y-2.5 text-sm text-[#E2E8F0]">
               <li>
                 <a
                   href="#institucion"

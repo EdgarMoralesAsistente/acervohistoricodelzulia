@@ -10,10 +10,10 @@ export function FeaturedPieceSection({ onOpenFeaturedModal }: FeaturedPieceSecti
   return (
     <section
       aria-labelledby="pieza-destacada-heading"
-      className="bg-[#F1F0EC] border-y border-[#E2E8F0] py-16 lg:py-20"
+      className="bg-[#F1F0EC] border-y border-[#E2E8F0] py-10 lg:py-20"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-10 lg:gap-14 items-center">
           {/* Museum Artifact Visual */}
           <div className="lg:col-span-5">
             <figure className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
@@ -21,7 +21,7 @@ export function FeaturedPieceSection({ onOpenFeaturedModal }: FeaturedPieceSecti
                 src={FEATURED_PIECE.imageUrl}
                 alt={FEATURED_PIECE.imageAlt}
                 fallbackLabel={FEATURED_PIECE.title}
-                aspectClassName="aspect-[3/4]"
+                aspectClassName="aspect-[4/3] sm:aspect-[3/4]"
               />
               <figcaption className="px-4 py-3 text-xs font-serif italic text-[#4A5568] border-t border-[#E2E8F0]">
                 {FEATURED_PIECE.caption}
