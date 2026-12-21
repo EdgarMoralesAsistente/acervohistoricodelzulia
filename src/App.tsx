@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  ArrowUp,
-  CalendarCheck,
-  CheckCircle2,
-  MailX,
-  RotateCcw,
-  X,
-} from 'lucide-react';
+import { AlertCircle, CalendarCheck, CheckCircle2, MailX, RotateCcw, X } from 'lucide-react';
 import { AdminPortal } from './components/AdminPortal';
 import { ArchiveNetworkSection } from './components/ArchiveNetworkSection';
 import { AuthorContactModal } from './components/AuthorContactModal';
@@ -166,16 +158,6 @@ export default function App() {
   const [maxBasketItems, setMaxBasketItems] = useState<number>(5);
   const [basketWarning, setBasketWarning] = useState<string>('');
   const [reservationOpen, setReservationOpen] = useState<boolean>(false);
-  const [showScrollTop, setShowScrollTop] = useState<boolean>(false);
-
-  useEffect(() => {
-    const onScroll = () => {
-      setShowScrollTop(window.scrollY > 420);
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
 
   const [unsubscribeModal, setUnsubscribeModal] = useState<{
     open: boolean;
@@ -1170,11 +1152,7 @@ export default function App() {
 
       {/* Compact floating reservation shortcut when basket has items */}
       {basketItems.length > 0 && !reservationOpen && (
-        <div
-          className={`fixed bottom-4 right-4 z-30 ${
-            viewMode === 'search' ? 'hidden md:block' : ''
-          }`}
-        >
+        <div className="fixed bottom-4 right-4 z-30">
           <button
             type="button"
             onClick={() => setReservationOpen(true)}
@@ -1190,20 +1168,6 @@ export default function App() {
             </span>
           </button>
         </div>
-      )}
-
-      {/* Mobile-only discreet back-to-top floating button */}
-      {showScrollTop && !reservationOpen && (
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          aria-label="Subir al inicio de la página"
-          className={`md:hidden fixed right-4 z-30 inline-flex items-center justify-center w-10 h-10 rounded-full bg-white/95 text-[#0F2C59] border border-[#E2E8F0] shadow-md backdrop-blur-sm active:scale-95 transition-transform cursor-pointer ${
-            basketItems.length > 0 ? 'bottom-20' : 'bottom-5'
-          }`}
-        >
-          <ArrowUp className="w-4 h-4" aria-hidden="true" />
-        </button>
       )}
 
       <DocumentModal

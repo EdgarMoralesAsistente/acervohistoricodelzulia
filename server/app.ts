@@ -29,7 +29,6 @@ import {
   sendSingleEmailViaDirectSmtp,
   sendTestEmailViaDirectSmtp,
 } from './mailer.ts';
-import { buildReservationConfirmationEmail } from './reservationEmail.ts';
 import {
   generateInventoryRegistroId,
   generateLoanCode,
@@ -2282,74 +2281,8 @@ export function createApiApp(): express.Express {
     writeStore(store);
     markStoreHydratedNow();
 
-    let confirmationEmailSent = false;
-    let confirmationEmailMessage = '';
-    const recipientEmail = (newReservation.visitorEmail || '').trim();
-    if (recipientEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
-      try {
-        const senderName =
-          (store.systemConfig.institutionName || '').trim() ||
-          'Acervo Histórico del Estado Zulia';
-        const emailPayload = buildReservationConfirmationEmail({
-          reservation: newReservation,
-          systemConfig: store.systemConfig,
-          slotEndTime: slot.endTime,
-          portalOrigin: resolvePortalBaseUrl(req),
-        });
-
-        const directStatus = getDirectMailConfigStatus();
-        if (directStatus.configured) {
-          const smtpRes = await sendSingleEmailViaDirectSmtp({
-            recipientEmail,
-            senderName,
-            subject: emailPayload.subject,
-            textBody: emailPayload.textBody,
-            htmlBody: emailPayload.htmlBody,
-          });
-          confirmationEmailSent = smtpRes.ok;
-          confirmationEmailMessage = smtpRes.ok
-            ? `Enviamos la confirmación y su pase digital a ${recipientEmail}.`
-            : smtpRes.message;
-        } else if (store.googleSheets.webhookUrl) {
-          const scriptRes = await sendNewsletterViaGoogleAppsScript(
-            store.googleSheets.webhookUrl,
-            {
-              subject: emailPayload.subject,
-              htmlBody: emailPayload.htmlBody,
-              textBody: emailPayload.textBody,
-              senderName,
-              recipients: [
-                {
-                  email: recipientEmail,
-                  name: newReservation.visitorName,
-                  subject: emailPayload.subject,
-                  htmlBody: emailPayload.htmlBody,
-                  textBody: emailPayload.textBody,
-                },
-              ],
-            }
-          );
-          confirmationEmailSent =
-            Boolean(scriptRes.ok) && scriptRes.mailSupported === true;
-          confirmationEmailMessage = confirmationEmailSent
-            ? `Enviamos la confirmación y su pase digital a ${recipientEmail}.`
-            : scriptRes.message ||
-              'No fue posible enviar el correo de confirmación en este momento.';
-        } else {
-          confirmationEmailMessage =
-            'El servicio de correo aún no está configurado en el servidor.';
-        }
-      } catch {
-        confirmationEmailSent = false;
-        confirmationEmailMessage =
-          'No fue posible enviar el correo de confirmación en este momento.';
-      }
-    }
-
     res.status(201).json({
       reservation: newReservation,
-      confirmationEmailSent,
-      confirmationEmailMessage,
     });
   });
 

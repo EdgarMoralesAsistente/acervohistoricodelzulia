@@ -17,10 +17,10 @@ export function ConsultationSection({
     <section
       id="consulta"
       aria-labelledby="consulta-heading"
-      className="py-10 lg:py-20 bg-[#F9F9F7] scroll-mt-20"
+      className="py-16 lg:py-20 bg-[#F9F9F7] scroll-mt-20"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-10 lg:gap-14 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
           {/* Left Column: Consultation Steps & Regulations */}
           <div className="lg:col-span-7">
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#B48A3E]">

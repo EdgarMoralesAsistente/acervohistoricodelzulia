@@ -310,8 +310,8 @@ export function HistoricalBulletinSection({
             </div>
           </div>
 
-          {/* Interactive Tag Filter Bar (unboxed typographic tags, hidden on mobile) */}
-          <div className="hidden md:flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
+          {/* Interactive Tag Filter Bar (unboxed typographic tags) */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
             <span className="font-medium text-[#1A1A1A] mr-1">Etiquetas:</span>
             <button
               type="button"
@@ -421,8 +421,8 @@ export function HistoricalBulletinSection({
                       {leadEntry.summary}
                     </p>
 
-                    {/* Clickable unboxed tags (hidden on mobile) */}
-                    <div className="hidden md:flex mt-4 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#4A5568]">
+                    {/* Clickable unboxed tags */}
+                    <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#4A5568]">
                       {leadEntry.tags.map((tag, index) => (
                         <span key={tag} className="inline-flex items-center gap-2">
                           {index > 0 && (
@@ -528,7 +528,7 @@ export function HistoricalBulletinSection({
                             {entry.summary}
                           </p>
 
-                          <div className="hidden md:flex mt-2.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#4A5568]">
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#4A5568]">
                             {entry.tags.slice(0, 3).map((tag, index) => (
                               <span key={tag} className="inline-flex items-center gap-1.5">
                                 {index > 0 && (

@@ -10,9 +10,9 @@ interface CollectionsSectionProps {
 
 export function CollectionsSection({ activeFundId, onExploreFund }: CollectionsSectionProps) {
   return (
-    <section id="colecciones" aria-labelledby="colecciones-heading" className="py-10 lg:py-20">
+    <section id="colecciones" aria-labelledby="colecciones-heading" className="py-16 lg:py-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 md:gap-4 pb-6 md:pb-8 border-b border-[#E2E8F0]">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-[#E2E8F0]">
           <div>
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#B48A3E]">
               Estructura Archivística y Bibliográfica
@@ -29,11 +29,7 @@ export function CollectionsSection({ activeFundId, onExploreFund }: CollectionsS
           </p>
         </div>
 
-        <p className="md:hidden mt-4 text-[11px] font-medium text-[#B48A3E]">
-          Desliza para explorar los 4 fondos →
-        </p>
-
-        <div className="mt-3 md:mt-10 flex overflow-x-auto snap-x snap-mandatory gap-4 -mx-4 px-4 pb-2 no-scrollbar md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-2 md:gap-8">
+        <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-8">
           {COLLECTION_FUNDS.map((fund) => {
             const isSelected = activeFundId === fund.id;
             const anchorId = fund.id === 'biblioteca-zuliana' ? 'biblioteca' : undefined;
@@ -42,7 +38,7 @@ export function CollectionsSection({ activeFundId, onExploreFund }: CollectionsS
               <article
                 key={fund.id}
                 id={anchorId}
-                className={`w-[85vw] max-w-[340px] shrink-0 snap-start md:w-auto md:max-w-none md:shrink bg-white border rounded-lg overflow-hidden flex flex-col transition-colors scroll-mt-24 ${
+                className={`bg-white border rounded-lg overflow-hidden flex flex-col transition-colors scroll-mt-24 ${
                   isSelected ? 'border-[#0F2C59]' : 'border-[#E2E8F0]'
                 }`}
               >
@@ -53,7 +49,7 @@ export function CollectionsSection({ activeFundId, onExploreFund }: CollectionsS
                   aspectClassName="aspect-[16/10]"
                 />
 
-                <div className="p-5 sm:p-7 flex-1 flex flex-col justify-between gap-5 sm:gap-6">
+                <div className="p-6 sm:p-7 flex-1 flex flex-col justify-between gap-6">
                   <div>
                     {/* Quiet unboxed metadata line */}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#4A5568]">
