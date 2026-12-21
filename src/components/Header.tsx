@@ -56,12 +56,12 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 bg-[#F9F9F7]/92 backdrop-blur-md border-b border-[#E2E8F0]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-4 xl:gap-6 h-16">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-4 xl:gap-6 h-16">
           {/* Zone 1: Single-line institutional wordmark */}
           <a
             href="#inicio"
             onClick={handleBrandClick}
-            className="font-serif text-base sm:text-lg font-semibold tracking-tight text-[#0F2C59] whitespace-nowrap shrink-0 hover:opacity-85 transition-opacity"
+            className="font-serif text-[15px] sm:text-lg font-semibold tracking-tight text-[#0F2C59] truncate min-w-0 sm:whitespace-nowrap sm:shrink-0 hover:opacity-85 transition-opacity"
           >
             Acervo Histórico del Estado Zulia
           </a>
@@ -83,8 +83,8 @@ export function Header({
             ))}
           </nav>
 
-          {/* Zone 3: Primary Catalog subpage CTA + Admin console access + mobile hamburger */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Zone 3: Primary Catalog subpage CTA + Admin console access + mobile quick search + mobile hamburger */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onOpenCatalog}
@@ -107,6 +107,23 @@ export function Header({
             >
               <Lock className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
               <span>Administración</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenCatalog();
+              }}
+              aria-current={isCatalogActive ? 'page' : undefined}
+              aria-label="Abrir Catálogo Digital"
+              className={`sm:hidden inline-flex items-center justify-center w-10 h-10 rounded-md transition-colors cursor-pointer ${
+                isCatalogActive
+                  ? 'text-white bg-[#0B2246] ring-2 ring-[#B48A3E]/60'
+                  : 'text-white bg-[#0F2C59] hover:bg-[#0B2246]'
+              }`}
+            >
+              <Search className="w-4 h-4 text-[#E6C98F]" aria-hidden="true" />
             </button>
 
             <button

@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Mail,
   Search,
   Trash2,
   UserCheck,
@@ -194,6 +195,8 @@ export function ReservationModal({
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [confirmedReservation, setConfirmedReservation] =
     useState<ReadingRoomReservation | null>(null);
+  const [confirmationEmailSent, setConfirmationEmailSent] = useState<boolean>(false);
+  const [confirmationEmailMessage, setConfirmationEmailMessage] = useState<string>('');
 
   const todayIso = getTodayIso();
 
@@ -552,6 +555,8 @@ export function ReservationModal({
 
       const data = (await response.json()) as {
         reservation?: ReadingRoomReservation;
+        confirmationEmailSent?: boolean;
+        confirmationEmailMessage?: string;
         error?: string;
       };
 
@@ -561,6 +566,8 @@ export function ReservationModal({
       }
 
       setConfirmedReservation(data.reservation);
+      setConfirmationEmailSent(Boolean(data.confirmationEmailSent));
+      setConfirmationEmailMessage(data.confirmationEmailMessage || '');
       onClearBasket();
       notifySyncChange('public');
       onReservationCreated?.();
@@ -621,6 +628,15 @@ export function ReservationModal({
                 <p className="mt-1 text-sm text-[#4A5568] leading-relaxed">
                   Su solicitud fue registrada en la bandeja de la Sala de Lectura. Presente el código de reservación al ingresar con su documento de identidad vigente.
                 </p>
+                {confirmationEmailSent && (
+                  <p className="mt-2.5 inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md">
+                    <Mail className="w-3.5 h-3.5 text-[#B48A3E] shrink-0" aria-hidden="true" />
+                    <span>
+                      {confirmationEmailMessage ||
+                        `Enviamos su pase digital y confirmación a ${confirmedReservation.visitorEmail}.`}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
 
