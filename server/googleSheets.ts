@@ -26,6 +26,9 @@ import type {
   EmailCampaignBlock,
   EmailCampaignBlockType,
   ExternalSheetSourceConfig,
+  HeritageReportRecord,
+  HeritageReportSource,
+  HeritageReportStatus,
   InventoryAccessibilityOption,
   InventoryRecord,
   MessageTemplate,
@@ -59,7 +62,8 @@ export type GoogleSheetTableName =
   | 'Personal'
   | 'Roles'
   | 'Configuracion'
-  | 'Plantillas';
+  | 'Plantillas'
+  | 'Informes_Patrimonio';
 
 export interface GoogleSheetSyncPayload {
   sheetName: GoogleSheetTableName;
@@ -1028,6 +1032,65 @@ export function buildTemplatesSheet(
   };
 }
 
+export const HERITAGE_REPORTS_HEADERS: string[] = [
+  'ID_Informe',
+  'Codigo_Oficio',
+  'Referencia_Oficial',
+  'Fecha_Creacion',
+  'Estado',
+  'Destinatario',
+  'Cargo',
+  'Institucion_Destino',
+  'Email_Destino',
+  'Telefono_Destino',
+  'Tema_Patrimonio',
+  'Alcance_Busqueda',
+  'Titulo',
+  'Narrativa',
+  'Bibliografia_JSON',
+  'Nota_Firma',
+  'Creado_Por',
+  'Ultimo_Canal_Envio',
+  'Enviado_A',
+  'Fecha_Envio',
+  'Ultima_Actualizacion',
+];
+
+export function buildHeritageReportsSheet(
+  reports: HeritageReportRecord[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    sheetName: 'Informes_Patrimonio',
+    keyField: 'ID_Informe',
+    headers: HERITAGE_REPORTS_HEADERS,
+    rows: reports.map((r) => ({
+      ID_Informe: sanitizeSheetCell(r.id),
+      Codigo_Oficio: sanitizeSheetCell(r.reportCode),
+      Referencia_Oficial: sanitizeSheetCell(r.officialReference || ''),
+      Fecha_Creacion: sanitizeSheetCell(r.createdAt),
+      Estado: sanitizeSheetCell(r.status),
+      Destinatario: sanitizeSheetCell(r.recipientName),
+      Cargo: sanitizeSheetCell(r.recipientRole || ''),
+      Institucion_Destino: sanitizeSheetCell(r.recipientInstitution || ''),
+      Email_Destino: sanitizeSheetCell(r.recipientEmail || ''),
+      Telefono_Destino: sanitizeSheetCell(r.recipientPhone || ''),
+      Tema_Patrimonio: sanitizeSheetCell(r.topic),
+      Alcance_Busqueda: sanitizeSheetCell(r.searchScopeLabel),
+      Titulo: sanitizeSheetCell(r.title),
+      Narrativa: sanitizeSheetCell(r.narrative),
+      Bibliografia_JSON: sanitizeSheetCell(JSON.stringify(r.sources ?? [])),
+      Nota_Firma: sanitizeSheetCell(r.signerNote || ''),
+      Creado_Por: sanitizeSheetCell(r.createdBy),
+      Ultimo_Canal_Envio: sanitizeSheetCell(r.lastSentChannel || ''),
+      Enviado_A: sanitizeSheetCell(r.lastSentTo || ''),
+      Fecha_Envio: sanitizeSheetCell(r.lastSentAt || ''),
+      Ultima_Actualizacion: sanitizeSheetCell(r.updatedAt),
+    })),
+    replaceAll,
+  };
+}
+
 export function buildAllBackendSheets(
   store: ArchiveStoreState
 ): GoogleSheetSyncPayload[] {
@@ -1045,6 +1108,7 @@ export function buildAllBackendSheets(
     buildRolesSheet(store.roles, true),
     buildConfigSheet(store.systemConfig, store.availability),
     buildTemplatesSheet(store.messageTemplates ?? [], true),
+    buildHeritageReportsSheet(store.heritageReports ?? [], true),
   ];
 }
 
@@ -1426,6 +1490,7 @@ export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise
   ok: boolean;
   readSupported: boolean;
   sheets?: Partial<Record<GoogleSheetTableName, Array<Record<string, string>>>>;
+  existingSheets?: string[];
   message: string;
 }> {
   const validation = validateGoogleSheetsWebhookUrl(webhookUrl);
@@ -1488,6 +1553,7 @@ export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise
     const parsed = JSON.parse(rawText) as {
       ok?: boolean;
       readSupported?: boolean;
+      existingSheets?: string[];
       data?: Partial<Record<GoogleSheetTableName, Array<Record<string, string>>>>;
       message?: string;
       error?: string;
@@ -1514,6 +1580,9 @@ export async function readAllSheetsFromGoogleSheets(webhookUrl: string): Promise
       ok: true,
       readSupported: true,
       sheets: parsed.data,
+      existingSheets: Array.isArray(parsed.existingSheets)
+        ? parsed.existingSheets.map((s) => String(s || '').trim()).filter(Boolean)
+        : undefined,
       message: parsed.message || 'Datos recuperados desde Google Sheets.',
     };
   } catch (err) {
@@ -3347,6 +3416,81 @@ export function parseTemplatesSheetRows(
   return result;
 }
 
+export function parseHeritageReportsSheetRows(
+  rows: Array<Record<string, string>>
+): HeritageReportRecord[] {
+  const result: HeritageReportRecord[] = [];
+  const seen = new Set<string>();
 
+  for (const row of rows) {
+    const id = getRowCell(row, 'ID_Informe');
+    const title = getRowCell(row, 'Titulo');
+    const topic = getRowCell(row, 'Tema_Patrimonio');
+    if (!id || (!title && !topic) || seen.has(id)) continue;
+    seen.add(id);
 
+    const rawStatus = getRowCell(row, 'Estado');
+    const status: HeritageReportStatus =
+      rawStatus === 'Emitido' || rawStatus === 'Enviado' ? rawStatus : 'Borrador';
 
+    let sources: HeritageReportSource[] = [];
+    const rawBib = getRowCell(row, 'Bibliografia_JSON');
+    if (rawBib) {
+      try {
+        const parsed = JSON.parse(rawBib);
+        if (Array.isArray(parsed)) {
+          sources = parsed.filter(
+            (s): s is HeritageReportSource =>
+              Boolean(s) && typeof s === 'object' && typeof s.title === 'string'
+          );
+        }
+      } catch {
+        sources = [];
+      }
+    }
+
+    const rawChannel = getRowCell(row, 'Ultimo_Canal_Envio').toLowerCase();
+    const lastSentChannel =
+      rawChannel === 'email' || rawChannel === 'whatsapp'
+        ? (rawChannel as 'email' | 'whatsapp')
+        : undefined;
+
+    const createdAt = getRowCell(row, 'Fecha_Creacion') || new Date().toISOString();
+    const updatedAt = getRowCell(row, 'Ultima_Actualizacion') || createdAt;
+    const officialReference = getRowCell(row, 'Referencia_Oficial');
+    const recipientRole = getRowCell(row, 'Cargo');
+    const recipientInstitution = getRowCell(row, 'Institucion_Destino');
+    const recipientEmail = getRowCell(row, 'Email_Destino');
+    const recipientPhone = getRowCell(row, 'Telefono_Destino');
+    const signerNote = getRowCell(row, 'Nota_Firma');
+    const lastSentTo = getRowCell(row, 'Enviado_A');
+    const lastSentAt = getRowCell(row, 'Fecha_Envio');
+
+    result.push({
+      id,
+      reportCode: getRowCell(row, 'Codigo_Oficio') || id,
+      status,
+      ...(officialReference ? { officialReference } : {}),
+      recipientName: getRowCell(row, 'Destinatario') || 'Solicitante institucional',
+      ...(recipientRole ? { recipientRole } : {}),
+      ...(recipientInstitution ? { recipientInstitution } : {}),
+      ...(recipientEmail ? { recipientEmail } : {}),
+      ...(recipientPhone ? { recipientPhone } : {}),
+      topic: topic || title,
+      searchScopeLabel:
+        getRowCell(row, 'Alcance_Busqueda') || 'Biblioteca de Temas Zulianos',
+      title: title || `Informe Patrimonial: ${topic}`,
+      narrative: getRowCell(row, 'Narrativa'),
+      sources,
+      ...(signerNote ? { signerNote } : {}),
+      createdBy: getRowCell(row, 'Creado_Por') || 'Personal autorizado',
+      createdAt,
+      updatedAt,
+      ...(lastSentAt ? { lastSentAt } : {}),
+      ...(lastSentChannel ? { lastSentChannel } : {}),
+      ...(lastSentTo ? { lastSentTo } : {}),
+    });
+  }
+
+  return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}

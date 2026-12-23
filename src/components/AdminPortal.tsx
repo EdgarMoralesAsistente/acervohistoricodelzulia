@@ -24,6 +24,9 @@ import type {
   AvailabilityConfig,
   BlogArticleRecord,
   GoogleSheetsConfig,
+  HeritageReportRecord,
+  HeritageReportSource,
+  HeritageReportStatus,
   InventoryRecord,
   LoanItemRecord,
   LoanStatus,
@@ -51,6 +54,7 @@ import { notifySyncChange, subscribeSyncChange } from '../utils/syncChannel';
 import { AdminBlogTab } from './admin/AdminBlogTab';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminExternalGazettesTab } from './admin/AdminExternalGazettesTab';
+import { AdminHeritageReportsTab } from './admin/AdminHeritageReportsTab';
 import type { BulkImportSummary } from './admin/AdminInventoryBulkModal';
 import { AdminInventoryTab } from './admin/AdminInventoryTab';
 import { AdminLoansTab } from './admin/AdminLoansTab';
@@ -76,6 +80,7 @@ type AdminTab =
   | 'gazettes'
   | 'scientific-articles'
   | 'reports'
+  | 'heritage-reports'
   | 'blog'
   | 'press'
   | 'config';
@@ -88,6 +93,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   gazettes: 'Gacetas Oficiales y Bases Externas',
   'scientific-articles': 'Artículos Científicos y Publicaciones Seriadas',
   reports: 'Reportes de Gestión Institucional',
+  'heritage-reports': 'Informes Patrimoniales (Dossier Histórico)',
   blog: 'Gestión Editorial del Blog',
   press: 'Gestión de Prensa y Eventos',
   config: 'Configuración General, Usuarios y Permisos',
@@ -332,6 +338,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>([]);
+  const [heritageReports, setHeritageReports] = useState<HeritageReportRecord[]>([]);
 
   // Cross-tab selections and async flags
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
@@ -472,6 +479,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           roles: AdminRoleDefinition[];
           staffAccounts: StaffAccount[];
           messageTemplates?: MessageTemplate[];
+          heritageReports?: HeritageReportRecord[];
           mailTransport?: {
             configured: boolean;
             senderEmail: string;
@@ -494,6 +502,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               'gazettes',
               'scientific-articles',
               'reports',
+              'heritage-reports',
               'blog',
               'press',
               'config',
@@ -506,7 +515,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                   )
                 : tab === 'gazettes' || tab === 'scientific-articles'
                   ? Boolean(data.currentUser?.permissions?.inventory?.view)
-                  : Boolean(data.currentUser?.permissions?.[tab]?.view);
+                  : tab === 'heritage-reports'
+                    ? Boolean(data.currentUser?.permissions?.reports?.view)
+                    : Boolean(data.currentUser?.permissions?.[tab]?.view);
             if (!canViewWithPerms(activeTabRef.current)) {
               const firstAllowed = tabOrder.find(canViewWithPerms);
               if (firstAllowed) {
@@ -605,6 +616,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         setRoles(data.roles ?? []);
         setStaffAccounts(data.staffAccounts ?? []);
         setMessageTemplates(data.messageTemplates ?? []);
+        setHeritageReports(data.heritageReports ?? []);
         if (data.mailTransport) {
           setMailTransport(data.mailTransport);
         }
@@ -2539,6 +2551,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         roles?: AdminRoleDefinition[];
         staffAccounts?: StaffAccount[];
         messageTemplates?: MessageTemplate[];
+        heritageReports?: HeritageReportRecord[];
         googleSheets?: GoogleSheetsConfig;
         error?: string;
       };
@@ -2578,6 +2591,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       if (Array.isArray(data.staffAccounts)) setStaffAccounts(data.staffAccounts);
       if (Array.isArray(data.messageTemplates)) {
         setMessageTemplates(data.messageTemplates);
+      }
+      if (Array.isArray(data.heritageReports)) {
+        setHeritageReports(data.heritageReports);
       }
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
       setStatusFeedback(
@@ -2764,6 +2780,235 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
   };
 
+  const handleGenerateHeritageNarrative = async (payload: {
+    topic: string;
+    officialReference?: string;
+    recipientName?: string;
+    recipientRole?: string;
+    recipientInstitution?: string;
+    sources: HeritageReportSource[];
+  }): Promise<{ ok: boolean; title?: string; narrative?: string; error?: string }> => {
+    if (!authToken) {
+      return { ok: false, error: 'Sesión expirada. Ingrese nuevamente.' };
+    }
+    try {
+      const res = await fetch('/api/admin/heritage-reports/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, error: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        title?: string;
+        narrative?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.narrative) {
+        return {
+          ok: false,
+          error: data.error || 'No se pudo generar la narración histórica.',
+        };
+      }
+      return { ok: true, title: data.title, narrative: data.narrative };
+    } catch {
+      return {
+        ok: false,
+        error: 'Error de conexión al generar el informe patrimonial.',
+      };
+    }
+  };
+
+  const handleSaveHeritageReport = async (payload: {
+    id?: string;
+    status: HeritageReportStatus;
+    officialReference?: string;
+    recipientName: string;
+    recipientRole?: string;
+    recipientInstitution?: string;
+    recipientEmail?: string;
+    recipientPhone?: string;
+    topic: string;
+    searchScopeLabel: string;
+    title: string;
+    narrative: string;
+    sources: HeritageReportSource[];
+    signerNote?: string;
+  }): Promise<{
+    ok: boolean;
+    report?: HeritageReportRecord;
+    message?: string;
+    error?: string;
+  }> => {
+    if (!authToken) {
+      return { ok: false, error: 'Sesión expirada. Ingrese nuevamente.' };
+    }
+    try {
+      const isEdit = Boolean(payload.id);
+      const url = isEdit
+        ? `/api/admin/heritage-reports/${encodeURIComponent(payload.id!)}`
+        : '/api/admin/heritage-reports';
+      const res = await fetch(url, {
+        method: isEdit ? 'PATCH' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, error: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json()) as {
+        report?: HeritageReportRecord;
+        heritageReports?: HeritageReportRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.report) {
+        return {
+          ok: false,
+          error: data.error || 'No se pudo guardar el informe patrimonial.',
+        };
+      }
+      if (Array.isArray(data.heritageReports)) {
+        setHeritageReports(data.heritageReports);
+      } else {
+        setHeritageReports((prev) =>
+          isEdit
+            ? prev.map((r) => (r.id === data.report!.id ? data.report! : r))
+            : [data.report!, ...prev]
+        );
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(data.message || 'Informe guardado en el historial.');
+      return { ok: true, report: data.report, message: data.message };
+    } catch {
+      return {
+        ok: false,
+        error: 'Error de conexión al guardar el informe patrimonial.',
+      };
+    }
+  };
+
+  const handleDeleteHeritageReport = async (
+    id: string
+  ): Promise<{ ok: boolean; message?: string; error?: string }> => {
+    if (!authToken) {
+      return { ok: false, error: 'Sesión expirada. Ingrese nuevamente.' };
+    }
+    try {
+      const res = await fetch(
+        `/api/admin/heritage-reports/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, error: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json()) as {
+        heritageReports?: HeritageReportRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: data.error || 'No se pudo eliminar el informe.',
+        };
+      }
+      if (Array.isArray(data.heritageReports)) {
+        setHeritageReports(data.heritageReports);
+      } else {
+        setHeritageReports((prev) => prev.filter((r) => r.id !== id));
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(data.message || 'Informe eliminado del historial.');
+      return { ok: true, message: data.message };
+    } catch {
+      return {
+        ok: false,
+        error: 'Error de conexión al eliminar el informe.',
+      };
+    }
+  };
+
+  const handleSendHeritageReportEmail = async (
+    id: string,
+    payload: { recipientEmail: string; subject: string; introNote: string }
+  ): Promise<{ ok: boolean; report?: HeritageReportRecord; message: string }> => {
+    if (!authToken) {
+      return { ok: false, message: 'Sesión expirada. Ingrese nuevamente.' };
+    }
+    try {
+      const res = await fetch(
+        `/api/admin/heritage-reports/${encodeURIComponent(id)}/send-email`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, message: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        report?: HeritageReportRecord;
+        heritageReports?: HeritageReportRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || data.ok === false) {
+        return {
+          ok: false,
+          message:
+            data.error ||
+            data.message ||
+            'No se pudo enviar el informe por correo electrónico.',
+        };
+      }
+      if (Array.isArray(data.heritageReports)) {
+        setHeritageReports(data.heritageReports);
+      } else if (data.report) {
+        setHeritageReports((prev) =>
+          prev.map((r) => (r.id === data.report!.id ? data.report! : r))
+        );
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        data.message || 'Informe patrimonial enviado por correo correctamente.'
+      );
+      return {
+        ok: true,
+        report: data.report,
+        message: data.message || 'Informe enviado correctamente.',
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Error de conexión al enviar el informe por correo.',
+      };
+    }
+  };
+
   const todayYmd = getLocalTodayYmd().ymd;
   const birthdayContacts = useMemo(
     () => collectBirthdayContacts(registeredUsers, staffAccounts),
@@ -2918,6 +3163,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
     }
     if (mod === 'gazettes' || mod === 'scientific-articles') {
       return hasModulePermission('inventory', 'view');
+    }
+    if (mod === 'heritage-reports') {
+      return hasModulePermission('reports', 'view');
     }
     return hasModulePermission(mod, 'view');
   };
@@ -3114,18 +3362,45 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
             )}
 
             {canViewModule('reports') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('reports')}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  activeTab === 'reports'
-                    ? 'bg-white text-[#0F2C59]'
-                    : 'text-[#E2E8F0] hover:bg-white/10'
-                }`}
-              >
-                <FileBarChart2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Reportes</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('reports')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'reports'
+                      ? 'bg-white text-[#0F2C59]'
+                      : 'text-[#E2E8F0] hover:bg-white/10'
+                  }`}
+                >
+                  <FileBarChart2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Reportes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('heritage-reports')}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'heritage-reports'
+                      ? 'bg-white text-[#0F2C59]'
+                      : 'text-[#E2E8F0] hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Informes Patrimoniales</span>
+                  </span>
+                  {heritageReports.length > 0 && (
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
+                        activeTab === 'heritage-reports'
+                          ? 'bg-[#0F2C59] text-white'
+                          : 'bg-white/15 text-[#E6C98F]'
+                      }`}
+                    >
+                      {heritageReports.length}
+                    </span>
+                  )}
+                </button>
+              </>
             )}
 
             {canViewModule('blog') && (
@@ -3489,18 +3764,41 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
           {activeTab === 'reports' && (
             <AdminReportsTab
+              authToken={authToken}
               reservations={reservations}
               loans={loans}
               registeredUsers={registeredUsers}
               blogPosts={blogPosts}
               pressPosts={pressPosts}
               inventory={inventory}
+              heritageReports={heritageReports}
+              newsletterSubscribers={newsletterSubscribers}
+              newsletterCampaigns={newsletterCampaigns}
+              pressCampaigns={pressCampaigns}
+              messageTemplates={messageTemplates}
+              staffAccounts={staffAccounts}
               systemConfig={systemConfig}
               currentUserInstitution={currentUser?.institution}
               hasGlobalInstitutionAccess={Boolean(
                 currentUser?.hasGlobalInstitutionAccess
               )}
               canExportDelete={hasModulePermission('reports', 'exportDelete')}
+            />
+          )}
+
+          {activeTab === 'heritage-reports' && (
+            <AdminHeritageReportsTab
+              authToken={authToken}
+              inventory={inventory}
+              systemConfig={systemConfig}
+              heritageReports={heritageReports}
+              canCreateEdit={hasModulePermission('reports', 'createEdit')}
+              canApproveManage={hasModulePermission('reports', 'approveManage')}
+              canExportDelete={hasModulePermission('reports', 'exportDelete')}
+              onGenerateNarrative={handleGenerateHeritageNarrative}
+              onSaveReport={handleSaveHeritageReport}
+              onDeleteReport={handleDeleteHeritageReport}
+              onSendReportEmail={handleSendHeritageReportEmail}
             />
           )}
 

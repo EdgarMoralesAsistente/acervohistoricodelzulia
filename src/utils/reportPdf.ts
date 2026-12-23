@@ -46,6 +46,7 @@ export interface ReportPdfInput {
   filtersSummary: string;
   includeKpis: boolean;
   kpis: Array<{ label: string; value: string }>;
+  executiveSummary?: string;
   includeCharts: boolean;
   charts: ReportChartSpec[];
   supplementaryTables?: ReportSummaryTable[];
@@ -466,6 +467,101 @@ export function generateReportPdf(input: ReportPdfInput): GeneratedReportPdf {
     });
 
     cursorY += cardHeight + 6;
+  }
+
+  // Optional Executive Narrative Summary Box
+  const cleanedSummary = (input.executiveSummary || '').replace(/\r\n/g, '\n').trim();
+  if (cleanedSummary) {
+    const paragraphs = cleanedSummary
+      .split(/\n{2,}/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+
+    if (paragraphs.length > 0) {
+      const boxPadX = 6;
+      const boxPadTop = 5.5;
+      const boxPadBottom = 5;
+      const textWidth = contentWidth - boxPadX * 2 - 2;
+      const lineHeight = 4.3;
+
+      doc.setFont('times', 'normal');
+      doc.setFontSize(9.5);
+      const splitParagraphs = paragraphs.map(
+        (p) => doc.splitTextToSize(p, textWidth) as string[]
+      );
+
+      let pIdx = 0;
+      let isFirstChunk = true;
+
+      while (pIdx < splitParagraphs.length) {
+        const availableH = pageHeight - 18 - cursorY;
+        const headerH = isFirstChunk ? 6 : 5;
+        if (availableH < headerH + boxPadTop + boxPadBottom + lineHeight * 2) {
+          doc.addPage();
+          cursorY = 14;
+        }
+
+        const maxBodyH = pageHeight - 18 - cursorY - headerH - boxPadTop - boxPadBottom;
+        const chunkParagraphs: string[][] = [];
+        let usedBodyH = 0;
+
+        while (pIdx < splitParagraphs.length) {
+          const lines = splitParagraphs[pIdx];
+          const paraGap = chunkParagraphs.length > 0 ? 2.4 : 0;
+          const neededH = paraGap + lines.length * lineHeight;
+
+          if (chunkParagraphs.length > 0 && usedBodyH + neededH > maxBodyH) {
+            break;
+          }
+
+          if (chunkParagraphs.length === 0 && neededH > maxBodyH) {
+            const fitLines = Math.max(2, Math.floor(maxBodyH / lineHeight));
+            chunkParagraphs.push(lines.slice(0, fitLines));
+            usedBodyH += fitLines * lineHeight;
+            splitParagraphs[pIdx] = lines.slice(fitLines);
+            break;
+          }
+
+          chunkParagraphs.push(lines);
+          usedBodyH += neededH;
+          pIdx += 1;
+        }
+
+        const totalBoxH = boxPadTop + headerH + usedBodyH + boxPadBottom;
+
+        // Parchment card fill + border + left bronze bar
+        doc.setFillColor(249, 249, 247);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(marginX, cursorY, contentWidth, totalBoxH, 1.5, 1.5, 'FD');
+
+        doc.setFillColor(180, 138, 62);
+        doc.rect(marginX, cursorY, 1.8, totalBoxH, 'F');
+
+        let textY = cursorY + boxPadTop + 2.8;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(180, 138, 62);
+        doc.text(
+          isFirstChunk ? 'RESUMEN EJECUTIVO' : 'RESUMEN EJECUTIVO (CONTINUACIÓN)',
+          marginX + boxPadX + 1.5,
+          textY
+        );
+        textY += headerH;
+
+        doc.setFont('times', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(30, 41, 59);
+        chunkParagraphs.forEach((lines, idx) => {
+          if (idx > 0) textY += 2.4;
+          doc.text(lines, marginX + boxPadX + 1.5, textY);
+          textY += lines.length * lineHeight;
+        });
+
+        cursorY += totalBoxH + 5.5;
+        isFirstChunk = false;
+      }
+    }
   }
 
   // Optional Analytical Charts Grid

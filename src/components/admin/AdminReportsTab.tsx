@@ -1,20 +1,31 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BarChart3,
+  Calendar,
   Download,
   FileCode2,
   FileSpreadsheet,
+  Loader2,
   Lock,
   Printer,
   QrCode,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import type {
   BlogArticleRecord,
+  ExternalGazettesAnalyticsResponse,
+  HeritageReportRecord,
   InventoryRecord,
+  MessageTemplate,
+  NewsletterCampaignRecord,
+  NewsletterSubscriberRecord,
   ReadingRoomLoan,
   ReadingRoomReservation,
   RegisteredUser,
   ReservationStatus,
+  StaffAccount,
   SystemGeneralConfig,
   UserProfileType,
 } from '../../types/archive';
@@ -32,12 +43,19 @@ import { ReportPdfPreviewModal } from './ReportPdfPreviewModal';
 import { AuthorAttributionLink } from '../AuthorContactModal';
 
 interface AdminReportsTabProps {
+  authToken?: string;
   reservations: ReadingRoomReservation[];
   loans: ReadingRoomLoan[];
   registeredUsers: RegisteredUser[];
   blogPosts: BlogArticleRecord[];
   pressPosts?: BlogArticleRecord[];
   inventory?: InventoryRecord[];
+  heritageReports?: HeritageReportRecord[];
+  newsletterSubscribers?: NewsletterSubscriberRecord[];
+  newsletterCampaigns?: NewsletterCampaignRecord[];
+  pressCampaigns?: NewsletterCampaignRecord[];
+  messageTemplates?: MessageTemplate[];
+  staffAccounts?: StaffAccount[];
   systemConfig: SystemGeneralConfig;
   currentUserInstitution?: string;
   hasGlobalInstitutionAccess?: boolean;
@@ -46,6 +64,8 @@ interface AdminReportsTabProps {
 
 type ReportsWorkspaceSection = 'management' | 'qr';
 type ReportType =
+  | 'platform_overview'
+  | 'heritage_reports'
   | 'general'
   | 'loans'
   | 'funds'
@@ -54,9 +74,23 @@ type ReportType =
   | 'blog'
   | 'press';
 
+type PeriodPresetId = 'this_month' | 'last_quarter' | 'this_year' | 'all_time';
+
 const DEFAULT_FALLBACK_INSTITUTION = 'Acervo Histórico';
 
 const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }> = [
+  {
+    id: 'platform_overview',
+    label: 'Informe General de Gestión Integral (Todos los Módulos)',
+    description:
+      'Consolidado ejecutivo de todos los módulos: atención en sala, inventario, Gacetas Oficiales, Artículos Científicos, Informes Patrimoniales, editorial, boletines, plantillas y personal.',
+  },
+  {
+    id: 'heritage_reports',
+    label: 'Informe de Métricas de Informes Patrimoniales',
+    description:
+      'Métricas de informes históricos emitidos, estado, instituciones solicitantes, fuentes citadas por origen, envíos y evolución mensual.',
+  },
   {
     id: 'general',
     label: 'Informe Integral de Gestión (Archivo y Biblioteca)',
@@ -121,13 +155,78 @@ function normalizeInst(value?: string): string {
     : trimmed;
 }
 
+function formatLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getPeriodPresetRange(preset: PeriodPresetId): { from: string; to: string } {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+
+  if (preset === 'this_month') {
+    return {
+      from: formatLocalYmd(new Date(year, month, 1)),
+      to: formatLocalYmd(new Date(year, month + 1, 0)),
+    };
+  }
+  if (preset === 'last_quarter') {
+    return {
+      from: formatLocalYmd(new Date(year, month - 2, 1)),
+      to: formatLocalYmd(new Date(year, month + 1, 0)),
+    };
+  }
+  if (preset === 'this_year') {
+    return {
+      from: formatLocalYmd(new Date(year, 0, 1)),
+      to: formatLocalYmd(new Date(year, 11, 31)),
+    };
+  }
+  return { from: '', to: '' };
+}
+
+function extractIsoDatePart(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return formatLocalYmd(parsed);
+}
+
+function matchesDateRange(rawDate: string | undefined, from: string, to: string): boolean {
+  if (!from && !to) return true;
+  const part = extractIsoDatePart(rawDate);
+  if (!part) return false;
+  if (from && part < from) return false;
+  if (to && part > to) return false;
+  return true;
+}
+
+const PERIOD_PRESETS: Array<{ id: PeriodPresetId; label: string }> = [
+  { id: 'this_month', label: 'Este mes' },
+  { id: 'last_quarter', label: 'Último trimestre' },
+  { id: 'this_year', label: 'Este año' },
+  { id: 'all_time', label: 'Histórico' },
+];
+
 export function AdminReportsTab({
+  authToken,
   reservations,
   loans,
   registeredUsers,
   blogPosts,
   pressPosts = [],
   inventory = [],
+  heritageReports = [],
+  newsletterSubscribers = [],
+  newsletterCampaigns = [],
+  pressCampaigns = [],
+  messageTemplates = [],
+  staffAccounts = [],
   systemConfig,
   currentUserInstitution = DEFAULT_FALLBACK_INSTITUTION,
   hasGlobalInstitutionAccess = true,
@@ -145,6 +244,10 @@ export function AdminReportsTab({
   const [profileFilter, setProfileFilter] = useState<'Todos' | UserProfileType>('Todos');
   const [selectedInstitutions, setSelectedInstitutions] = useState<string[]>([]);
   const [includeKpis, setIncludeKpis] = useState<boolean>(true);
+  const [includeExecutiveSummary, setIncludeExecutiveSummary] = useState<boolean>(false);
+  const [executiveSummary, setExecutiveSummary] = useState<string>('');
+  const [isGeneratingSummary, setIsGeneratingSummary] = useState<boolean>(false);
+  const [summaryError, setSummaryError] = useState<string>('');
   const [includeCharts, setIncludeCharts] = useState<boolean>(true);
   const [includeTable, setIncludeTable] = useState<boolean>(true);
   const [signerNote, setSignerNote] = useState<string>(
@@ -152,6 +255,91 @@ export function AdminReportsTab({
   );
   const [previewPdf, setPreviewPdf] = useState<GeneratedReportPdf | null>(null);
   const [previewPdfTitle, setPreviewPdfTitle] = useState<string>('');
+  const [externalAnalytics, setExternalAnalytics] =
+    useState<ExternalGazettesAnalyticsResponse | null>(null);
+  const [externalAnalyticsLoading, setExternalAnalyticsLoading] = useState<boolean>(false);
+  const [externalAnalyticsError, setExternalAnalyticsError] = useState<string>('');
+  const [hasLoadedExternalAnalytics, setHasLoadedExternalAnalytics] =
+    useState<boolean>(false);
+
+  const loadExternalAnalytics = useCallback(
+    async (forceRefresh = false) => {
+      if (!authToken) return;
+      setExternalAnalyticsLoading(true);
+      setExternalAnalyticsError('');
+      try {
+        const res = await fetch(
+          `/api/admin/external-sheets/analytics${forceRefresh ? '?refresh=1' : ''}`,
+          {
+            headers: {
+              Authorization: `Bearer ${authToken}`,
+            },
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as Partial<
+          ExternalGazettesAnalyticsResponse & { error?: string }
+        >;
+        if (!res.ok) {
+          throw new Error(
+            data.error ||
+              'No se pudieron consultar en vivo las bases de Gacetas Oficiales y Artículos Científicos.'
+          );
+        }
+        setExternalAnalytics(data as ExternalGazettesAnalyticsResponse);
+        setHasLoadedExternalAnalytics(true);
+      } catch (err) {
+        setExternalAnalyticsError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudieron consultar en vivo las bases externas.'
+        );
+        setHasLoadedExternalAnalytics(true);
+      } finally {
+        setExternalAnalyticsLoading(false);
+      }
+    },
+    [authToken]
+  );
+
+  useEffect(() => {
+    if (
+      reportType === 'platform_overview' &&
+      authToken &&
+      !hasLoadedExternalAnalytics &&
+      !externalAnalyticsLoading
+    ) {
+      void loadExternalAnalytics(false);
+    }
+  }, [
+    reportType,
+    authToken,
+    hasLoadedExternalAnalytics,
+    externalAnalyticsLoading,
+    loadExternalAnalytics,
+  ]);
+
+  const activePeriodPreset = useMemo<PeriodPresetId | null>(() => {
+    if (!dateFrom && !dateTo) return 'all_time';
+    for (const preset of PERIOD_PRESETS) {
+      if (preset.id === 'all_time') continue;
+      const range = getPeriodPresetRange(preset.id);
+      if (range.from === dateFrom && range.to === dateTo) return preset.id;
+    }
+    return null;
+  }, [dateFrom, dateTo]);
+
+  const periodSummaryLabel = useMemo(() => {
+    if (dateFrom && dateTo) return `${dateFrom} a ${dateTo}`;
+    if (dateFrom) return `Desde ${dateFrom}`;
+    if (dateTo) return `Hasta ${dateTo}`;
+    return 'Histórico completo';
+  }, [dateFrom, dateTo]);
+
+  const handleApplyPeriodPreset = (preset: PeriodPresetId) => {
+    const range = getPeriodPresetRange(preset);
+    setDateFrom(range.from);
+    setDateTo(range.to);
+  };
 
   const lockedInstitution = useMemo(() => {
     if (hasGlobalInstitutionAccess) return '';
@@ -282,6 +470,62 @@ export function AdminReportsTab({
     filteredLoans,
   ]);
 
+  const filteredHeritageReports = useMemo(() => {
+    return heritageReports.filter((rep) => {
+      if (!matchesDateRange(rep.createdAt || rep.updatedAt, dateFrom, dateTo)) {
+        return false;
+      }
+      if (effectiveInstitutionSet.size > 0) {
+        const matchesSource = rep.sources.some((s) =>
+          matchesSelectedInstitution(s.institution)
+        );
+        const matchesRecipient =
+          Boolean(rep.recipientInstitution) &&
+          matchesSelectedInstitution(rep.recipientInstitution);
+        return matchesSource || matchesRecipient;
+      }
+      return true;
+    });
+  }, [heritageReports, dateFrom, dateTo, effectiveInstitutionSet, matchesSelectedInstitution]);
+
+  const filteredBlogPosts = useMemo(
+    () => blogPosts.filter((p) => matchesDateRange(p.date || p.updatedAt, dateFrom, dateTo)),
+    [blogPosts, dateFrom, dateTo]
+  );
+
+  const filteredPressPosts = useMemo(
+    () => pressPosts.filter((p) => matchesDateRange(p.date || p.updatedAt, dateFrom, dateTo)),
+    [pressPosts, dateFrom, dateTo]
+  );
+
+  const filteredNewsletterSubscribers = useMemo(
+    () =>
+      newsletterSubscribers.filter((sub) =>
+        matchesDateRange(sub.createdAt, dateFrom, dateTo)
+      ),
+    [newsletterSubscribers, dateFrom, dateTo]
+  );
+
+  const filteredNewsletterCampaigns = useMemo(
+    () =>
+      newsletterCampaigns.filter((c) => matchesDateRange(c.createdAt, dateFrom, dateTo)),
+    [newsletterCampaigns, dateFrom, dateTo]
+  );
+
+  const filteredPressCampaigns = useMemo(
+    () => pressCampaigns.filter((c) => matchesDateRange(c.createdAt, dateFrom, dateTo)),
+    [pressCampaigns, dateFrom, dateTo]
+  );
+
+  const filteredStaffAccounts = useMemo(() => {
+    if (effectiveInstitutionSet.size === 0) return staffAccounts;
+    return staffAccounts.filter(
+      (st) =>
+        st.institution === 'Todas las instituciones' ||
+        matchesSelectedInstitution(st.institution)
+    );
+  }, [staffAccounts, effectiveInstitutionSet, matchesSelectedInstitution]);
+
   const reportPayload = useMemo<{
     generatedAt: string;
     headers: string[];
@@ -298,6 +542,699 @@ export function AdminReportsTab({
       const matched = items.filter((it) => matchesSelectedInstitution(it.institution));
       return matched;
     };
+
+    if (reportType === 'heritage_reports') {
+      const headers = [
+        'Codigo_Informe',
+        'Oficio_Referencia',
+        'Fecha',
+        'Estado',
+        'Destinatario',
+        'Institucion_Solicitante',
+        'Tema_Patrimonio',
+        'Fuentes_Citadas',
+        'Base_Consultada',
+        'Ultimo_Envio',
+      ];
+
+      const sortedReports = [...filteredHeritageReports].sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
+
+      const rows = sortedReports.map((rep) => [
+        rep.reportCode,
+        rep.officialReference || 'Sin oficio',
+        extractIsoDatePart(rep.createdAt || rep.updatedAt) || '—',
+        rep.status,
+        rep.recipientName || '—',
+        rep.recipientInstitution || 'No especificada',
+        rep.topic || rep.title,
+        rep.sources.length,
+        rep.searchScopeLabel || 'Biblioteca de Temas Zulianos',
+        rep.lastSentAt
+          ? `${extractIsoDatePart(rep.lastSentAt)} (${
+              rep.lastSentChannel === 'whatsapp' ? 'WhatsApp' : 'Email'
+            })`
+          : 'Sin enviar',
+      ]);
+
+      const totalReports = sortedReports.length;
+      const sentCount = sortedReports.filter((r) => r.status === 'Enviado').length;
+      const pendingCount = sortedReports.filter((r) => r.status !== 'Enviado').length;
+      const totalSources = sortedReports.reduce((sum, r) => sum + r.sources.length, 0);
+      const avgSources =
+        totalReports > 0 ? (totalSources / totalReports).toFixed(1) : '0.0';
+      const emailSentCount = sortedReports.filter(
+        (r) => r.lastSentChannel === 'email' && Boolean(r.lastSentAt)
+      ).length;
+
+      const kpis = [
+        { label: 'Informes generados', value: String(totalReports) },
+        { label: 'Enviados a solicitantes', value: String(sentCount) },
+        { label: 'Borradores / Emitidos pendientes', value: String(pendingCount) },
+        { label: 'Fuentes citadas (total / prom.)', value: `${totalSources} (${avgSources})` },
+      ];
+
+      const statusDonut = [
+        {
+          label: 'Enviado',
+          value: sentCount,
+          color: '#166534',
+        },
+        {
+          label: 'Emitido',
+          value: sortedReports.filter((r) => r.status === 'Emitido').length,
+          color: '#0F2C59',
+        },
+        {
+          label: 'Borrador',
+          value: sortedReports.filter((r) => r.status === 'Borrador').length,
+          color: '#B48A3E',
+        },
+      ];
+
+      const institutionMap = new Map<string, number>();
+      const sourceTypeMap = new Map<string, number>([
+        ['Inventario / Biblioteca', 0],
+        ['Gaceta Oficial', 0],
+        ['Artículo Científico', 0],
+      ]);
+      const monthMap = new Map<string, number>();
+
+      for (const rep of sortedReports) {
+        const inst = (rep.recipientInstitution || '').trim() || 'No especificada';
+        institutionMap.set(inst, (institutionMap.get(inst) ?? 0) + 1);
+
+        const ym = extractIsoDatePart(rep.createdAt || rep.updatedAt).slice(0, 7) || 'Sin fecha';
+        monthMap.set(ym, (monthMap.get(ym) ?? 0) + 1);
+
+        for (const src of rep.sources) {
+          const label =
+            src.sourceType === 'gaceta'
+              ? 'Gaceta Oficial'
+              : src.sourceType === 'articulo'
+                ? 'Artículo Científico'
+                : 'Inventario / Biblioteca';
+          sourceTypeMap.set(label, (sourceTypeMap.get(label) ?? 0) + 1);
+        }
+      }
+
+      const institutionBars = Array.from(institutionMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([label, value], idx) => ({
+          label,
+          value,
+          color: palette[idx % palette.length],
+        }));
+
+      const sourceTypeBars = Array.from(sourceTypeMap.entries())
+        .filter(([, value]) => value > 0)
+        .map(([label, value], idx) => ({
+          label,
+          value,
+          hint:
+            totalSources > 0 ? `${Math.round((value / totalSources) * 100)}%` : undefined,
+          color: palette[idx % palette.length],
+        }));
+
+      const monthlyBars = Array.from(monthMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .slice(-12)
+        .map(([ym, value]) => ({
+          label: ym,
+          value,
+          color: '#0F2C59',
+        }));
+
+      const charts: ReportChartSpec[] = [
+        {
+          id: 'heritage-status-donut',
+          title: 'Informes por Estado Operativo',
+          subtitle: 'Proporción entre borradores, informes emitidos y enviados',
+          kind: 'donut',
+          unitLabel: 'informes',
+          insight:
+            totalReports > 0
+              ? `Envíos registrados por correo: ${emailSentCount} · Tasa de envío: ${Math.round(
+                  (sentCount / totalReports) * 100
+                )}%.`
+              : undefined,
+          data: statusDonut,
+        },
+        {
+          id: 'heritage-monthly-vbar',
+          title: 'Evolución Mensual de Emisión',
+          subtitle: 'Cantidad de informes patrimoniales generados por mes',
+          kind: 'vbar',
+          unitLabel: 'informes',
+          data: monthlyBars,
+        },
+        {
+          id: 'heritage-institution-hbar',
+          title: 'Instituciones / Despachos Solicitantes',
+          subtitle: 'Organismos atendidos con documentación histórica formal',
+          kind: 'hbar',
+          unitLabel: 'informes',
+          insight: institutionBars[0]
+            ? `Principal solicitante: ${institutionBars[0].label} (${institutionBars[0].value}).`
+            : undefined,
+          data: institutionBars,
+        },
+        {
+          id: 'heritage-source-type-hbar',
+          title: 'Origen de Fuentes Bibliográficas Citadas',
+          subtitle: 'Distribución documental empleada para sustentar las narraciones',
+          kind: 'hbar',
+          unitLabel: 'citas',
+          data: sourceTypeBars,
+        },
+      ];
+
+      const summaryRows: Array<Array<string | number>> = [
+        [
+          'Informes Patrimoniales',
+          'Todos',
+          heritageReports.length,
+          totalReports,
+          `Enviados: ${sentCount} · Pendientes: ${pendingCount}`,
+        ],
+        [
+          'Fuentes bibliográficas citadas',
+          'En informes',
+          heritageReports.reduce((sum, r) => sum + r.sources.length, 0),
+          totalSources,
+          `Promedio de ${avgSources} fuentes por informe`,
+        ],
+        [
+          'Envíos por Email',
+          'Canales',
+          heritageReports.filter((r) => r.lastSentChannel === 'email' && r.lastSentAt).length,
+          emailSentCount,
+          'Correos despachados desde el módulo',
+        ],
+        [
+          'Envíos por WhatsApp',
+          'Canales',
+          heritageReports.filter((r) => r.lastSentChannel === 'whatsapp' && r.lastSentAt).length,
+          sortedReports.filter((r) => r.lastSentChannel === 'whatsapp' && r.lastSentAt).length,
+          'Registros marcados con envío por WhatsApp',
+        ],
+      ];
+
+      const supplementaryTables: ReportSummaryTable[] = [
+        {
+          id: 'heritage-metrics-summary',
+          title: 'Resumen Ejecutivo de Indicadores de Informes Patrimoniales',
+          subtitle: 'Consolidado histórico frente al período filtrado seleccionado',
+          headers: ['Indicador', 'Categoría', 'Total Histórico', 'En Período', 'Detalle'],
+          rows: summaryRows,
+        },
+      ];
+
+      return { generatedAt, headers, rows, kpis, charts, supplementaryTables };
+    }
+
+    if (reportType === 'platform_overview') {
+      const totalInventoryRecords = filteredInventory.length;
+      const totalInventoryCopies = filteredInventory.reduce(
+        (sum, item) => sum + (Number(item.copiesCount) || 0),
+        0
+      );
+
+      const completedReservationsPeriod = filteredReservations.filter(
+        (r) => r.status === 'Completada'
+      ).length;
+      const activeLoansPeriod = filteredLoans.filter(
+        (l) => l.status === 'Activo en sala'
+      ).length;
+      const returnedLoansPeriod = filteredLoans.filter(
+        (l) => l.status === 'Devuelto'
+      ).length;
+
+      const heritageSentPeriod = filteredHeritageReports.filter(
+        (r) => r.status === 'Enviado'
+      ).length;
+      const heritageSourcesPeriod = filteredHeritageReports.reduce(
+        (sum, r) => sum + r.sources.length,
+        0
+      );
+
+      const blogPublishedTotal = blogPosts.filter((p) => p.status === 'Publicado').length;
+      const blogPublishedPeriod = filteredBlogPosts.filter(
+        (p) => p.status === 'Publicado'
+      ).length;
+      const pressPublishedTotal = pressPosts.filter((p) => p.status === 'Publicado').length;
+      const pressPublishedPeriod = filteredPressPosts.filter(
+        (p) => p.status === 'Publicado'
+      ).length;
+
+      const activeSubscribersTotal = newsletterSubscribers.filter(
+        (s) => s.status === 'Activo'
+      ).length;
+      const unsubscribedTotal = newsletterSubscribers.filter(
+        (s) => s.status === 'Dado de baja'
+      ).length;
+      const allCampaignsTotal = newsletterCampaigns.length + pressCampaigns.length;
+      const allCampaignsPeriod =
+        filteredNewsletterCampaigns.length + filteredPressCampaigns.length;
+      const totalEmailsSentPeriod = [
+        ...filteredNewsletterCampaigns,
+        ...filteredPressCampaigns,
+      ].reduce((sum, c) => sum + (Number(c.sentCount) || 0), 0);
+      const totalEmailsSentAll = [...newsletterCampaigns, ...pressCampaigns].reduce(
+        (sum, c) => sum + (Number(c.sentCount) || 0),
+        0
+      );
+
+      const emailTemplatesCount = messageTemplates.filter(
+        (t) => t.channel === 'email'
+      ).length;
+      const whatsappTemplatesCount = messageTemplates.filter(
+        (t) => t.channel === 'whatsapp'
+      ).length;
+      const activeStaffCount = filteredStaffAccounts.filter(
+        (s) => s.status === 'Activo'
+      ).length;
+
+      const liveGazettesTotal = externalAnalytics?.totalRecords ?? null;
+      const liveArticlesTotal = externalAnalytics?.scientificArticlesTotal ?? null;
+      const extStatusNote = externalAnalyticsLoading
+        ? 'Consultando en vivo...'
+        : externalAnalyticsError
+          ? 'No disponible en este momento'
+          : externalAnalytics
+            ? `Consultado en vivo (${externalAnalytics.generatedAt.slice(0, 10)})`
+            : 'Pendiente de consulta en vivo';
+
+      const gazettesDisplayTotal =
+        liveGazettesTotal !== null ? liveGazettesTotal : 0;
+      const articlesDisplayTotal =
+        liveArticlesTotal !== null ? liveArticlesTotal : 0;
+      const totalPatrimonialCatalog =
+        totalInventoryRecords + gazettesDisplayTotal + articlesDisplayTotal;
+
+      const totalOperationalActivityPeriod =
+        filteredReservations.length +
+        filteredLoans.length +
+        filteredHeritageReports.length +
+        filteredBlogPosts.length +
+        filteredPressPosts.length +
+        allCampaignsPeriod;
+
+      const kpis = [
+        {
+          label: 'Acervo catalogado total',
+          value: externalAnalytics
+            ? totalPatrimonialCatalog.toLocaleString('es-VE')
+            : `${totalInventoryRecords.toLocaleString('es-VE')}+`,
+        },
+        {
+          label: 'Actividad operativa (período)',
+          value: totalOperationalActivityPeriod.toLocaleString('es-VE'),
+        },
+        {
+          label: 'Informes patrimoniales (período)',
+          value: filteredHeritageReports.length.toLocaleString('es-VE'),
+        },
+        {
+          label: 'Suscriptores activos / envíos',
+          value: `${activeSubscribersTotal.toLocaleString('es-VE')} / ${totalEmailsSentPeriod.toLocaleString('es-VE')}`,
+        },
+      ];
+
+      const headers = [
+        'Modulo',
+        'Alcance',
+        'Total_Historico_Vivo',
+        'Actividad_Periodo',
+        'Indicador_Clave',
+        'Observacion',
+      ];
+
+      const masterEntries: Array<{
+        module: string;
+        scope: string;
+        total: string | number;
+        period: string | number;
+        indicator: string;
+        note: string;
+      }> = [
+        {
+          module: 'Reservaciones (CRM)',
+          scope: institutionsSummaryLabel,
+          total: reservations.length,
+          period: filteredReservations.length,
+          indicator: `Completadas: ${completedReservationsPeriod}`,
+          note: `Canceladas en período: ${
+            filteredReservations.filter((r) => r.status === 'Cancelada').length
+          }`,
+        },
+        {
+          module: 'Préstamos en Sala',
+          scope: institutionsSummaryLabel,
+          total: loans.length,
+          period: filteredLoans.length,
+          indicator: `Devueltos: ${returnedLoansPeriod}`,
+          note: `En consulta actualmente (período): ${activeLoansPeriod}`,
+        },
+        {
+          module: 'Inventario Patrimonial',
+          scope: institutionsSummaryLabel,
+          total: totalInventoryRecords,
+          period: totalInventoryRecords,
+          indicator: `${totalInventoryCopies.toLocaleString('es-VE')} ejemplares físicos`,
+          note: 'Acervo base acumulado (filtro por institución)',
+        },
+        {
+          module: 'Gacetas Oficiales (Base Externa)',
+          scope: 'En vivo',
+          total: liveGazettesTotal !== null ? liveGazettesTotal : 'N/D',
+          period: 'Base viva',
+          indicator: externalAnalytics
+            ? `Decretos: ${externalAnalytics.decreesTotal.toLocaleString('es-VE')} · Nac.: ${externalAnalytics.naturalizationsTotal.toLocaleString('es-VE')}`
+            : extStatusNote,
+          note: externalAnalytics
+            ? `${externalAnalytics.configuredSourcesCount} fuente(s) · Con imagen: ${externalAnalytics.withImageTotal.toLocaleString('es-VE')}`
+            : externalAnalyticsError || 'Conecte o actualice para ver cifras reales',
+        },
+        {
+          module: 'Artículos Científicos (Base Externa)',
+          scope: 'En vivo',
+          total: liveArticlesTotal !== null ? liveArticlesTotal : 'N/D',
+          period: 'Base viva',
+          indicator: externalAnalytics
+            ? `${externalAnalytics.scientificUniquePublicationsTotal.toLocaleString('es-VE')} publicaciones · ${externalAnalytics.scientificUniqueAuthorsTotal.toLocaleString('es-VE')} autores`
+            : extStatusNote,
+          note: externalAnalytics
+            ? `Con PDF: ${externalAnalytics.scientificWithPdfTotal.toLocaleString('es-VE')} · Con imagen: ${externalAnalytics.scientificWithImageTotal.toLocaleString('es-VE')}`
+            : externalAnalyticsError || 'Conecte o actualice para ver cifras reales',
+        },
+        {
+          module: 'Informes Patrimoniales',
+          scope: institutionsSummaryLabel,
+          total: heritageReports.length,
+          period: filteredHeritageReports.length,
+          indicator: `Enviados: ${heritageSentPeriod} · ${heritageSourcesPeriod} citas`,
+          note: `Borradores/Emitidos en período: ${
+            filteredHeritageReports.filter((r) => r.status !== 'Enviado').length
+          }`,
+        },
+        {
+          module: 'Usuarios e Investigadores',
+          scope: 'Padrón',
+          total: registeredUsers.length,
+          period: filteredUsers.length,
+          indicator: `Perfiles visibles: ${filteredUsers.length}`,
+          note: 'Registro histórico filtrado por perfil/institución',
+        },
+        {
+          module: 'Blog Institucional',
+          scope: 'Editorial',
+          total: blogPosts.length,
+          period: filteredBlogPosts.length,
+          indicator: `Publicados: ${blogPublishedPeriod} (hist. ${blogPublishedTotal})`,
+          note: 'Producción divulgativa del portal',
+        },
+        {
+          module: 'Prensa y Eventos',
+          scope: 'Editorial',
+          total: pressPosts.length,
+          period: filteredPressPosts.length,
+          indicator: `Publicados: ${pressPublishedPeriod} (hist. ${pressPublishedTotal})`,
+          note: 'Cobertura noticiosa y agenda pública',
+        },
+        {
+          module: 'Boletines — Suscriptores',
+          scope: 'Comunicación',
+          total: newsletterSubscribers.length,
+          period: filteredNewsletterSubscribers.length,
+          indicator: `Activos: ${activeSubscribersTotal}`,
+          note: `Dados de baja: ${unsubscribedTotal}`,
+        },
+        {
+          module: 'Boletines — Campañas (Blog y Prensa)',
+          scope: 'Comunicación',
+          total: allCampaignsTotal,
+          period: allCampaignsPeriod,
+          indicator: `${totalEmailsSentPeriod.toLocaleString('es-VE')} correos enviados`,
+          note: `Histórico acumulado: ${totalEmailsSentAll.toLocaleString('es-VE')} envíos`,
+        },
+        {
+          module: 'Plantillas de Mensajes',
+          scope: 'Configuración',
+          total: messageTemplates.length,
+          period: messageTemplates.length,
+          indicator: `Email: ${emailTemplatesCount} · WhatsApp: ${whatsappTemplatesCount}`,
+          note: 'Catálogo vigente para envíos operativos',
+        },
+        {
+          module: 'Personal y Roles',
+          scope: institutionsSummaryLabel,
+          total: staffAccounts.length,
+          period: filteredStaffAccounts.length,
+          indicator: `Activos: ${activeStaffCount}`,
+          note: `Suspendidos: ${
+            filteredStaffAccounts.filter((s) => s.status === 'Suspendido').length
+          }`,
+        },
+      ];
+
+      const rows = masterEntries.map((entry) => [
+        entry.module,
+        entry.scope,
+        entry.total,
+        entry.period,
+        entry.indicator,
+        entry.note,
+      ]);
+
+      const charts: ReportChartSpec[] = [
+        {
+          id: 'overview-collections-hbar',
+          title: 'Volumen Documental por Colección y Base',
+          subtitle: 'Comparativo entre inventario local y bases externas consultadas en vivo',
+          kind: 'hbar',
+          unitLabel: 'registros',
+          insight: externalAnalytics
+            ? `Total consolidado: ${totalPatrimonialCatalog.toLocaleString('es-VE')} registros entre inventario, Gacetas y Artículos.`
+            : 'Las bases externas de Gacetas y Artículos se suman al completarse la consulta en vivo.',
+          data: [
+            {
+              label: 'Inventario Patrimonial',
+              value: totalInventoryRecords,
+              color: '#0F2C59',
+            },
+            {
+              label: 'Gacetas Oficiales (En vivo)',
+              value: gazettesDisplayTotal,
+              hint: liveGazettesTotal === null ? 'Sin datos vivos aún' : undefined,
+              color: '#B48A3E',
+            },
+            {
+              label: 'Artículos Científicos (En vivo)',
+              value: articlesDisplayTotal,
+              hint: liveArticlesTotal === null ? 'Sin datos vivos aún' : undefined,
+              color: '#166534',
+            },
+          ],
+        },
+        {
+          id: 'overview-reservations-donut',
+          title: 'Estado Operativo de Reservaciones',
+          subtitle: 'Comportamiento de solicitudes en sala durante el período evaluado',
+          kind: 'donut',
+          unitLabel: 'turnos',
+          data: [
+            {
+              label: 'Completada',
+              value: completedReservationsPeriod,
+              color: '#166534',
+            },
+            {
+              label: 'Confirmada',
+              value: filteredReservations.filter((r) => r.status === 'Confirmada').length,
+              color: '#0F2C59',
+            },
+            {
+              label: 'En sala',
+              value: filteredReservations.filter((r) => r.status === 'En sala').length,
+              color: '#1D4ED8',
+            },
+            {
+              label: 'Pendiente',
+              value: filteredReservations.filter((r) => r.status === 'Pendiente').length,
+              color: '#D97706',
+            },
+            {
+              label: 'Cancelada',
+              value: filteredReservations.filter((r) => r.status === 'Cancelada').length,
+              color: '#991B1B',
+            },
+          ],
+        },
+        {
+          id: 'overview-activity-vbar',
+          title: 'Actividad por Área en el Período',
+          subtitle: 'Gestión operativa, editorial, documental y de comunicación',
+          kind: 'vbar',
+          unitLabel: 'acciones',
+          data: [
+            { label: 'Reservas', value: filteredReservations.length, color: '#0F2C59' },
+            { label: 'Préstamos', value: filteredLoans.length, color: '#1D4ED8' },
+            {
+              label: 'Inf. Patrim.',
+              value: filteredHeritageReports.length,
+              color: '#B48A3E',
+            },
+            { label: 'Blog', value: filteredBlogPosts.length, color: '#166534' },
+            { label: 'Prensa', value: filteredPressPosts.length, color: '#0E7490' },
+            { label: 'Campañas', value: allCampaignsPeriod, color: '#475569' },
+          ],
+        },
+      ];
+
+      const instActivityMap = new Map<string, number>();
+      for (const r of filteredReservations) {
+        for (const it of scopeItems(r.items)) {
+          const name = normalizeInst(it.institution);
+          instActivityMap.set(name, (instActivityMap.get(name) ?? 0) + 1);
+        }
+      }
+      for (const inv of filteredInventory) {
+        const name = normalizeInst(inv.institution);
+        if (!instActivityMap.has(name)) {
+          instActivityMap.set(name, 0);
+        }
+      }
+      const instDemandBars = Array.from(instActivityMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([label, value], idx) => ({
+          label,
+          value,
+          color: palette[idx % palette.length],
+        }));
+
+      if (instDemandBars.some((b) => b.value > 0)) {
+        charts.push({
+          id: 'overview-institution-hbar',
+          title: 'Demanda de Piezas por Institución',
+          subtitle: 'Consultas solicitadas en reservaciones dentro del período',
+          kind: 'hbar',
+          unitLabel: 'piezas',
+          data: instDemandBars,
+        });
+      }
+
+      const supplementaryTables: ReportSummaryTable[] = [
+        {
+          id: 'overview-master-table',
+          title: 'Matriz Consolidada de Todos los Módulos',
+          subtitle:
+            'Totales históricos/en vivo comparados frente a la actividad del período seleccionado',
+          headers: [
+            'Módulo',
+            'Alcance',
+            'Total Histórico / Vivo',
+            'Actividad Período',
+            'Indicador Clave y Observación',
+          ],
+          rows: masterEntries.map((entry) => [
+            entry.module,
+            entry.scope,
+            typeof entry.total === 'number'
+              ? entry.total.toLocaleString('es-VE')
+              : entry.total,
+            typeof entry.period === 'number'
+              ? entry.period.toLocaleString('es-VE')
+              : entry.period,
+            `${entry.indicator} — ${entry.note}`,
+          ]),
+        },
+        {
+          id: 'overview-bulletins-table',
+          title: 'Boletines, Suscriptores y Campañas de Comunicación',
+          subtitle: 'Desglose de difusión por correo electrónico (Blog y Prensa)',
+          headers: ['Componente', 'Estado', 'Total Histórico', 'En Período', 'Detalle'],
+          rows: [
+            [
+              'Suscriptores del Boletín',
+              'Activos',
+              activeSubscribersTotal.toLocaleString('es-VE'),
+              filteredNewsletterSubscribers
+                .filter((s) => s.status === 'Activo')
+                .length.toLocaleString('es-VE'),
+              `Total histórico con bajas: ${newsletterSubscribers.length.toLocaleString('es-VE')}`,
+            ],
+            [
+              'Campañas de Blog',
+              'Enviadas / Reg.',
+              newsletterCampaigns.length.toLocaleString('es-VE'),
+              filteredNewsletterCampaigns.length.toLocaleString('es-VE'),
+              `Correos enviados en período: ${filteredNewsletterCampaigns
+                .reduce((sum, c) => sum + (Number(c.sentCount) || 0), 0)
+                .toLocaleString('es-VE')}`,
+            ],
+            [
+              'Campañas de Prensa',
+              'Enviadas / Reg.',
+              pressCampaigns.length.toLocaleString('es-VE'),
+              filteredPressCampaigns.length.toLocaleString('es-VE'),
+              `Correos enviados en período: ${filteredPressCampaigns
+                .reduce((sum, c) => sum + (Number(c.sentCount) || 0), 0)
+                .toLocaleString('es-VE')}`,
+            ],
+            [
+              'Plantillas de Mensajes',
+              'Vigentes',
+              messageTemplates.length.toLocaleString('es-VE'),
+              messageTemplates.length.toLocaleString('es-VE'),
+              `Email: ${emailTemplatesCount} · WhatsApp: ${whatsappTemplatesCount}`,
+            ],
+          ],
+        },
+      ];
+
+      if (externalAnalytics && externalAnalytics.sources.length > 0) {
+        supplementaryTables.push({
+          id: 'overview-external-sources',
+          title: 'Bases de Datos Externas Conectadas (En Vivo)',
+          subtitle:
+            'Cifras leídas directamente desde Google Sheets externos de Gacetas Oficiales y Artículos Científicos',
+          headers: [
+            'Base Externa',
+            'Categoría',
+            'Registros Vivos',
+            'Con Digital / PDF',
+            'Rango y Estado',
+          ],
+          rows: externalAnalytics.sources.map((src) => {
+            const isArticle = src.schemaType === 'scientific_articles';
+            return [
+              src.sourceName,
+              isArticle ? 'Artículos' : 'Gacetas',
+              src.error ? 'Error' : src.totalRows.toLocaleString('es-VE'),
+              src.error
+                ? '—'
+                : (isArticle
+                    ? src.withPdfCount ?? src.withImageCount
+                    : src.withImageCount
+                  ).toLocaleString('es-VE'),
+              src.error
+                ? src.error
+                : [
+                    src.yearMin && src.yearMax ? `${src.yearMin}–${src.yearMax}` : '',
+                    src.enabledInPublicCatalog ? 'Público' : 'Solo admin',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Activa',
+            ];
+          }),
+        });
+      }
+
+      return { generatedAt, headers, rows, kpis, charts, supplementaryTables };
+    }
 
     if (reportType === 'loans') {
       const headers = [
@@ -1450,17 +2387,113 @@ export function AdminReportsTab({
     return { generatedAt, headers, rows, kpis, charts };
   }, [
     reportType,
+    reservations,
+    loans,
+    registeredUsers,
     filteredReservations,
     filteredLoans,
     filteredInventory,
     filteredUsers,
+    heritageReports,
+    filteredHeritageReports,
     blogPosts,
+    filteredBlogPosts,
     pressPosts,
+    filteredPressPosts,
+    newsletterSubscribers,
+    filteredNewsletterSubscribers,
+    newsletterCampaigns,
+    filteredNewsletterCampaigns,
+    pressCampaigns,
+    filteredPressCampaigns,
+    messageTemplates,
+    staffAccounts,
+    filteredStaffAccounts,
+    externalAnalytics,
+    externalAnalyticsLoading,
+    externalAnalyticsError,
     effectiveInstitutions,
     effectiveInstitutionSet,
     matchesSelectedInstitution,
     institutionsSummaryLabel,
   ]);
+
+  const handleGenerateExecutiveSummary = async () => {
+    if (!authToken) {
+      setSummaryError(
+        'Inicie sesión administrativa nuevamente para redactar el resumen ejecutivo.'
+      );
+      return;
+    }
+    setIsGeneratingSummary(true);
+    setSummaryError('');
+    try {
+      const moduleRows =
+        reportType === 'platform_overview'
+          ? reportPayload.rows.map((row) => ({
+              label: String(row[0] ?? ''),
+              total: String(row[2] ?? ''),
+              period: String(row[3] ?? ''),
+              indicator: String(row[4] ?? ''),
+              note: String(row[5] ?? ''),
+            }))
+          : reportType === 'heritage_reports'
+            ? reportPayload.supplementaryTables?.[0]?.rows.map((row) => ({
+                label: String(row[0] ?? ''),
+                total: String(row[2] ?? ''),
+                period: String(row[3] ?? ''),
+                indicator: String(row[4] ?? ''),
+              })) ?? []
+            : reportPayload.rows.slice(0, 20).map((row) => ({
+                label: String(row[0] ?? ''),
+                indicator: row
+                  .slice(1, 5)
+                  .map((v) => String(v ?? ''))
+                  .filter(Boolean)
+                  .join(' · '),
+              }));
+
+      const highlights = reportPayload.charts
+        .map((c) => c.insight)
+        .filter((ins): ins is string => Boolean(ins));
+
+      const res = await fetch('/api/admin/reports/executive-summary', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          reportTitle,
+          periodLabel: periodSummaryLabel,
+          institutionsLabel: institutionsSummaryLabel,
+          kpis: reportPayload.kpis,
+          moduleRows,
+          highlights,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        summary?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.summary) {
+        throw new Error(
+          data.error || 'No fue posible redactar el resumen ejecutivo en este momento.'
+        );
+      }
+      setExecutiveSummary(data.summary);
+      setIncludeExecutiveSummary(true);
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible redactar el resumen ejecutivo en este momento.'
+      );
+    } finally {
+      setIsGeneratingSummary(false);
+    }
+  };
 
   const handleDownloadCsv = () => {
     if (!canExportDelete) return;
@@ -1491,6 +2524,10 @@ export function AdminReportsTab({
       },
       generatedAt: reportPayload.generatedAt,
       kpis: includeKpis ? reportPayload.kpis : undefined,
+      executiveSummary:
+        includeExecutiveSummary && executiveSummary.trim()
+          ? executiveSummary.trim()
+          : undefined,
       summaryTables:
         (includeCharts || includeTable) && reportPayload.supplementaryTables?.length
           ? reportPayload.supplementaryTables
@@ -1536,6 +2573,10 @@ export function AdminReportsTab({
       filtersSummary: filterParts.join(' · '),
       includeKpis,
       kpis: reportPayload.kpis,
+      executiveSummary:
+        includeExecutiveSummary && executiveSummary.trim()
+          ? executiveSummary.trim()
+          : undefined,
       includeCharts,
       charts: reportPayload.charts,
       supplementaryTables: reportPayload.supplementaryTables,
@@ -1669,6 +2710,9 @@ export function AdminReportsTab({
                   onChange={(e) => {
                     const nextType = e.target.value as ReportType;
                     setReportType(nextType);
+                    setExecutiveSummary('');
+                    setIncludeExecutiveSummary(false);
+                    setSummaryError('');
                     const found = REPORT_TYPES.find((t) => t.id === nextType);
                     if (found) setReportTitle(found.label);
                   }}
@@ -1705,6 +2749,62 @@ export function AdminReportsTab({
                   className="w-full px-3.5 py-2 text-sm font-mono bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
                 />
               </div>
+
+              <div className="md:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4A5568]">
+                    <Calendar className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                    <span>Período rápido:</span>
+                  </span>
+                  {PERIOD_PRESETS.map((preset) => {
+                    const isActive = activePeriodPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleApplyPeriodPreset(preset.id)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                          isActive
+                            ? 'bg-[#0F2C59] text-white border-[#0F2C59]'
+                            : 'bg-[#F9F9F7] text-[#0F2C59] border-[#E2E8F0] hover:border-[#0F2C59]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {reportType === 'platform_overview' && (
+                  <button
+                    type="button"
+                    onClick={() => void loadExternalAnalytics(true)}
+                    disabled={externalAnalyticsLoading || !authToken}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#CBD5E1] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        externalAnalyticsLoading ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {externalAnalyticsLoading
+                        ? 'Actualizando bases externas...'
+                        : 'Actualizar Gacetas y Artículos'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {reportType === 'platform_overview' && externalAnalyticsError && (
+                <div className="md:col-span-2 lg:col-span-4 flex items-start gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    No se pudieron leer en vivo las bases externas: {externalAnalyticsError}
+                  </span>
+                </div>
+              )}
 
               <div className="md:col-span-2">
                 <label className="block text-xs font-medium text-[#1A1A1A] mb-1.5">
@@ -1786,6 +2886,15 @@ export function AdminReportsTab({
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={includeExecutiveSummary}
+                  onChange={(e) => setIncludeExecutiveSummary(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                />
+                <span>Incluir resumen ejecutivo narrativo</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={includeCharts}
                   onChange={(e) => setIncludeCharts(e.target.checked)}
                   className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
@@ -1801,6 +2910,53 @@ export function AdminReportsTab({
                 />
                 <span>Incluir tabla de registros detallados</span>
               </label>
+            </div>
+
+            <div className="rounded-md border border-[#E2E8F0] bg-[#F9F9F7] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#0F2C59]">
+                    Resumen ejecutivo narrativo (opcional para directivos)
+                  </p>
+                  <p className="text-[11px] text-[#4A5568]">
+                    Redacte una síntesis formal basada estrictamente en los indicadores de este reporte y edítela antes de descargar el PDF.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateExecutiveSummary()}
+                  disabled={isGeneratingSummary || !authToken}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded-md transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                >
+                  {isGeneratingSummary ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-[#E6C98F]" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isGeneratingSummary
+                      ? 'Redactando resumen...'
+                      : 'Redactar resumen ejecutivo'}
+                  </span>
+                </button>
+              </div>
+
+              {summaryError && (
+                <div className="flex items-start gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{summaryError}</span>
+                </div>
+              )}
+
+              {(includeExecutiveSummary || executiveSummary.trim().length > 0) && (
+                <textarea
+                  rows={5}
+                  value={executiveSummary}
+                  onChange={(e) => setExecutiveSummary(e.target.value)}
+                  placeholder="Pulse «Redactar resumen ejecutivo» o escriba aquí su síntesis institucional para incluirla en la vista previa y en el PDF..."
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-[#CBD5E1] rounded-md text-[#1A1A1A] leading-relaxed font-serif"
+                />
+              )}
             </div>
 
             <div>
@@ -1855,6 +3011,24 @@ export function AdminReportsTab({
                     </p>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {includeExecutiveSummary && executiveSummary.trim() && (
+              <div className="bg-[#F9F9F7] border border-[#E2E8F0] border-l-4 border-l-[#B48A3E] rounded-md p-5 space-y-2.5">
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#B48A3E]">
+                  Resumen Ejecutivo
+                </p>
+                <div className="space-y-2.5 text-sm font-serif text-[#1E293B] leading-relaxed">
+                  {executiveSummary
+                    .replace(/\r\n/g, '\n')
+                    .split(/\n{2,}/)
+                    .map((para) => para.trim())
+                    .filter(Boolean)
+                    .map((para, idx) => (
+                      <p key={idx}>{para}</p>
+                    ))}
+                </div>
               </div>
             )}
 

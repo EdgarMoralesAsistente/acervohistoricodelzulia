@@ -4,6 +4,7 @@ import {
   buildBlogSheet,
   buildCampaignsSheet,
   buildConfigSheet,
+  buildHeritageReportsSheet,
   buildInventorySheet,
   buildLoansSheet,
   buildPressCampaignsSheet,
@@ -34,6 +35,11 @@ import {
   buildCustomReservationEmail,
   buildReservationConfirmationEmail,
 } from './reservationEmail.ts';
+import {
+  buildHeritageReportEmail,
+  generateHeritageNarrativeWithGemini,
+  generateReportExecutiveSummaryWithGemini,
+} from './heritageReportService.ts';
 import {
   generateInventoryRegistroId,
   generateLoanCode,
@@ -106,6 +112,10 @@ import type {
   LoanItemConditionStatus,
   LoanItemRecord,
   LoanStatus,
+  HeritageReportRecord,
+  HeritageReportSource,
+  HeritageReportSourceType,
+  HeritageReportStatus,
   MessageTemplate,
   MessageTemplateChannel,
   ModulePermissionSet,
@@ -3115,6 +3125,7 @@ export function createApiApp(): express.Express {
       newsletterCampaigns: store.newsletterCampaigns,
       pressCampaigns: store.pressCampaigns,
       messageTemplates: store.messageTemplates ?? [],
+      heritageReports: store.heritageReports ?? [],
       roles: store.roles,
       staffAccounts: scopedStaff,
       mailTransport: getDirectMailConfigStatus(),
@@ -4308,6 +4319,7 @@ export function createApiApp(): express.Express {
         newsletterCampaigns: result.store.newsletterCampaigns,
         pressCampaigns: result.store.pressCampaigns,
         messageTemplates: result.store.messageTemplates ?? [],
+        heritageReports: result.store.heritageReports ?? [],
         roles: result.store.roles,
         staffAccounts: filterStaffForProfile(result.store.staffAccounts, actorProfile),
         googleSheets: result.store.googleSheets,
@@ -4619,6 +4631,589 @@ export function createApiApp(): express.Express {
         deletedId: target.id,
         messageTemplates: store.messageTemplates,
         googleSheets: store.googleSheets,
+      });
+    }
+  );
+
+  // ============================================================================
+  // HERITAGE REPORTS (Informes Patrimoniales)
+  // ============================================================================
+
+  const normalizeHeritageSourcesInput = (raw: unknown): HeritageReportSource[] => {
+    if (!Array.isArray(raw)) return [];
+    const normalized: HeritageReportSource[] = [];
+    for (let i = 0; i < Math.min(raw.length, 40); i += 1) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const title = sanitizeText(obj.title, 320);
+      if (!title) continue;
+      const rawType = sanitizeText(obj.sourceType, 20).toLowerCase();
+      const sourceType: HeritageReportSourceType =
+        rawType === 'gaceta' || rawType === 'articulo' ? rawType : 'inventario';
+      const analyticalSummary =
+        typeof obj.analyticalSummary === 'string'
+          ? obj.analyticalSummary.replace(/\r\n/g, '\n').trim().slice(0, 6000)
+          : '';
+      normalized.push({
+        citationNumber: i + 1,
+        sourceId: sanitizeText(obj.sourceId, 120) || `src-${i + 1}`,
+        sourceType,
+        title,
+        ...(sanitizeText(obj.subtitle, 280)
+          ? { subtitle: sanitizeText(obj.subtitle, 280) }
+          : {}),
+        ...(sanitizeText(obj.authors, 280)
+          ? { authors: sanitizeText(obj.authors, 280) }
+          : {}),
+        ...(sanitizeText(obj.publicationDate, 80)
+          ? { publicationDate: sanitizeText(obj.publicationDate, 80) }
+          : {}),
+        ...(sanitizeText(obj.publisher, 200)
+          ? { publisher: sanitizeText(obj.publisher, 200) }
+          : {}),
+        ...(sanitizeText(obj.edition, 120)
+          ? { edition: sanitizeText(obj.edition, 120) }
+          : {}),
+        ...(sanitizeText(obj.collection, 160)
+          ? { collection: sanitizeText(obj.collection, 160) }
+          : {}),
+        ...(sanitizeText(obj.subFondo, 160)
+          ? { subFondo: sanitizeText(obj.subFondo, 160) }
+          : {}),
+        ...(sanitizeText(obj.institution, 160)
+          ? { institution: sanitizeText(obj.institution, 160) }
+          : {}),
+        ...(sanitizeText(obj.topographicSignature, 120)
+          ? { topographicSignature: sanitizeText(obj.topographicSignature, 120) }
+          : {}),
+        ...(sanitizeText(obj.externalUrl, 400)
+          ? { externalUrl: sanitizeText(obj.externalUrl, 400) }
+          : {}),
+        analyticalSummary,
+      });
+    }
+    return normalized.map((s, idx) => ({ ...s, citationNumber: idx + 1 }));
+  };
+
+  // Admin: List heritage reports
+  app.get(
+    '/api/admin/heritage-reports',
+    requireAdminAuth,
+    requirePermission('reports', 'view'),
+    async (_req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      res.json({ heritageReports: store.heritageReports ?? [] });
+    }
+  );
+
+  // Admin: Generate long narrative heritage report from selected sources' Resumen Analítico using Gemini
+  app.post(
+    '/api/admin/heritage-reports/generate',
+    requireAdminAuth,
+    requirePermission('reports', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = req.body as Record<string, unknown>;
+      const topic = sanitizeText(body.topic, 240);
+      const sources = normalizeHeritageSourcesInput(body.sources);
+
+      if (!topic) {
+        res.status(400).json({
+          error: 'Indique el tema o patrimonio sobre el cual desea redactar el informe.',
+        });
+        return;
+      }
+      if (sources.length === 0) {
+        res.status(400).json({
+          error: 'Seleccione al menos una fuente documental antes de generar el informe.',
+        });
+        return;
+      }
+
+      try {
+        const generated = await generateHeritageNarrativeWithGemini({
+          topic,
+          officialReference: sanitizeText(body.officialReference, 120) || undefined,
+          recipientName: sanitizeText(body.recipientName, 160) || undefined,
+          recipientRole: sanitizeText(body.recipientRole, 160) || undefined,
+          recipientInstitution:
+            sanitizeText(body.recipientInstitution, 180) || undefined,
+          sources,
+          institutionName: store.systemConfig.institutionName,
+        });
+        res.json({
+          ok: true,
+          title: generated.title,
+          narrative: generated.narrative,
+          sources,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'No fue posible generar la narración histórica.';
+        console.error('[heritage-reports/generate] Error:', msg);
+        res.status(502).json({ error: msg });
+      }
+    }
+  );
+
+  // Admin: Generate optional executive narrative summary strictly grounded in report KPIs & module totals
+  app.post(
+    '/api/admin/reports/executive-summary',
+    requireAdminAuth,
+    requirePermission('reports', 'view'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const body = req.body as Record<string, unknown>;
+      const reportTitle = sanitizeText(body.reportTitle, 240) || 'Informe de Gestión';
+      const periodLabel = sanitizeText(body.periodLabel, 140) || 'Histórico completo';
+      const institutionsLabel =
+        sanitizeText(body.institutionsLabel, 240) || 'Todas las instituciones';
+
+      const rawKpis = Array.isArray(body.kpis) ? body.kpis : [];
+      const kpis = rawKpis
+        .slice(0, 12)
+        .map((entry) => {
+          const obj = entry as Record<string, unknown>;
+          return {
+            label: sanitizeText(obj?.label, 120),
+            value: sanitizeText(obj?.value, 80),
+          };
+        })
+        .filter((k) => k.label && k.value);
+
+      const rawRows = Array.isArray(body.moduleRows) ? body.moduleRows : [];
+      const moduleRows = rawRows
+        .slice(0, 40)
+        .map((entry) => {
+          const obj = entry as Record<string, unknown>;
+          return {
+            label: sanitizeText(obj?.label, 140),
+            total: sanitizeText(obj?.total, 80) || undefined,
+            period: sanitizeText(obj?.period, 80) || undefined,
+            indicator: sanitizeText(obj?.indicator, 140) || undefined,
+            note: sanitizeText(obj?.note, 180) || undefined,
+          };
+        })
+        .filter((r) => r.label);
+
+      const rawHighlights = Array.isArray(body.highlights) ? body.highlights : [];
+      const highlights = rawHighlights
+        .slice(0, 12)
+        .map((h) => sanitizeText(h, 220))
+        .filter(Boolean);
+
+      if (kpis.length === 0 && moduleRows.length === 0) {
+        res.status(400).json({
+          error:
+            'No hay indicadores ni datos consolidados suficientes para redactar el resumen ejecutivo.',
+        });
+        return;
+      }
+
+      try {
+        const summary = await generateReportExecutiveSummaryWithGemini({
+          reportTitle,
+          periodLabel,
+          institutionsLabel,
+          kpis,
+          moduleRows,
+          highlights,
+          institutionName: store.systemConfig.institutionName,
+        });
+        res.json({ ok: true, summary });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'No fue posible redactar el resumen ejecutivo.';
+        console.error('[reports/executive-summary] Error:', msg);
+        res.status(502).json({ error: msg });
+      }
+    }
+  );
+
+  // Admin: Create / save heritage report (auto-syncs Informes_Patrimonio sheet)
+  app.post(
+    '/api/admin/heritage-reports',
+    requireAdminAuth,
+    requirePermission('reports', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const body = req.body as Record<string, unknown>;
+
+      const topic = sanitizeText(body.topic, 240);
+      const title = sanitizeText(body.title, 240);
+      const narrative =
+        typeof body.narrative === 'string'
+          ? body.narrative.replace(/\r\n/g, '\n').trim().slice(0, 60000)
+          : '';
+      const sources = normalizeHeritageSourcesInput(body.sources);
+
+      if (!topic || !title || !narrative) {
+        res.status(400).json({
+          error: 'Complete el tema, el título y el contenido narrativo del informe.',
+        });
+        return;
+      }
+
+      const rawStatus = sanitizeText(body.status, 20);
+      const status: HeritageReportStatus =
+        rawStatus === 'Emitido' || rawStatus === 'Enviado' ? rawStatus : 'Borrador';
+
+      const year = new Date().getFullYear();
+      const existingCount = (store.heritageReports ?? []).length;
+      const reportCode =
+        sanitizeText(body.reportCode, 60) ||
+        `INF-PAT-${year}-${String(existingCount + 1).padStart(3, '0')}`;
+      const nowIso = new Date().toISOString();
+
+      const newReport: HeritageReportRecord = {
+        id: `hrep-${crypto.randomUUID().slice(0, 10)}`,
+        reportCode,
+        status,
+        ...(sanitizeText(body.officialReference, 120)
+          ? { officialReference: sanitizeText(body.officialReference, 120) }
+          : {}),
+        recipientName:
+          sanitizeText(body.recipientName, 160) || 'Autoridad / Funcionario Solicitante',
+        ...(sanitizeText(body.recipientRole, 160)
+          ? { recipientRole: sanitizeText(body.recipientRole, 160) }
+          : {}),
+        ...(sanitizeText(body.recipientInstitution, 180)
+          ? { recipientInstitution: sanitizeText(body.recipientInstitution, 180) }
+          : {}),
+        ...(sanitizeText(body.recipientEmail, 160)
+          ? { recipientEmail: sanitizeText(body.recipientEmail, 160) }
+          : {}),
+        ...(sanitizeText(body.recipientPhone, 60)
+          ? { recipientPhone: sanitizeText(body.recipientPhone, 60) }
+          : {}),
+        topic,
+        searchScopeLabel:
+          sanitizeText(body.searchScopeLabel, 180) || 'Biblioteca de Temas Zulianos',
+        title,
+        narrative,
+        sources,
+        ...(sanitizeText(body.signerNote, 360)
+          ? { signerNote: sanitizeText(body.signerNote, 360) }
+          : {}),
+        createdBy: authReq.adminStaff?.fullName || 'Personal autorizado',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      store.heritageReports = [newReport, ...(store.heritageReports ?? [])];
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildHeritageReportsSheet([newReport], false)
+        );
+        store.googleSheets.lastSyncAt = new Date().toISOString();
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.status(201).json({
+        report: newReport,
+        heritageReports: store.heritageReports,
+        googleSheets: store.googleSheets,
+        message: `Informe ${newReport.reportCode} guardado en el historial.`,
+      });
+    }
+  );
+
+  // Admin: Update heritage report
+  app.patch(
+    '/api/admin/heritage-reports/:id',
+    requireAdminAuth,
+    requirePermission('reports', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const reports = store.heritageReports ?? [];
+      const idx = reports.findIndex((r) => r.id === req.params.id);
+      if (idx < 0) {
+        res.status(404).json({ error: 'Informe patrimonial no encontrado.' });
+        return;
+      }
+
+      const existing = reports[idx];
+      const body = req.body as Record<string, unknown>;
+      const rawStatus =
+        body.status !== undefined ? sanitizeText(body.status, 20) : existing.status;
+      const status: HeritageReportStatus =
+        rawStatus === 'Emitido' || rawStatus === 'Enviado' ? rawStatus : 'Borrador';
+
+      const title =
+        body.title !== undefined ? sanitizeText(body.title, 240) : existing.title;
+      const topic =
+        body.topic !== undefined ? sanitizeText(body.topic, 240) : existing.topic;
+      const narrative =
+        body.narrative !== undefined && typeof body.narrative === 'string'
+          ? body.narrative.replace(/\r\n/g, '\n').trim().slice(0, 60000)
+          : existing.narrative;
+
+      if (!topic || !title || !narrative) {
+        res.status(400).json({
+          error: 'Complete el tema, el título y el contenido narrativo del informe.',
+        });
+        return;
+      }
+
+      const nextSources =
+        body.sources !== undefined
+          ? normalizeHeritageSourcesInput(body.sources)
+          : existing.sources;
+
+      const updated: HeritageReportRecord = {
+        ...existing,
+        status,
+        topic,
+        title,
+        narrative,
+        sources: nextSources,
+        officialReference:
+          body.officialReference !== undefined
+            ? sanitizeText(body.officialReference, 120) || undefined
+            : existing.officialReference,
+        recipientName:
+          body.recipientName !== undefined
+            ? sanitizeText(body.recipientName, 160) || existing.recipientName
+            : existing.recipientName,
+        recipientRole:
+          body.recipientRole !== undefined
+            ? sanitizeText(body.recipientRole, 160) || undefined
+            : existing.recipientRole,
+        recipientInstitution:
+          body.recipientInstitution !== undefined
+            ? sanitizeText(body.recipientInstitution, 180) || undefined
+            : existing.recipientInstitution,
+        recipientEmail:
+          body.recipientEmail !== undefined
+            ? sanitizeText(body.recipientEmail, 160) || undefined
+            : existing.recipientEmail,
+        recipientPhone:
+          body.recipientPhone !== undefined
+            ? sanitizeText(body.recipientPhone, 60) || undefined
+            : existing.recipientPhone,
+        searchScopeLabel:
+          body.searchScopeLabel !== undefined
+            ? sanitizeText(body.searchScopeLabel, 180) || existing.searchScopeLabel
+            : existing.searchScopeLabel,
+        signerNote:
+          body.signerNote !== undefined
+            ? sanitizeText(body.signerNote, 360) || undefined
+            : existing.signerNote,
+        updatedAt: new Date().toISOString(),
+      };
+
+      store.heritageReports = reports.map((r, i) => (i === idx ? updated : r));
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildHeritageReportsSheet([updated], false)
+        );
+        store.googleSheets.lastSyncAt = new Date().toISOString();
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        report: updated,
+        heritageReports: store.heritageReports,
+        googleSheets: store.googleSheets,
+        message: `Informe ${updated.reportCode} actualizado.`,
+      });
+    }
+  );
+
+  // Admin: Delete heritage report
+  app.delete(
+    '/api/admin/heritage-reports/:id',
+    requireAdminAuth,
+    requirePermission('reports', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const reports = store.heritageReports ?? [];
+      const target = reports.find((r) => r.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Informe patrimonial no encontrado.' });
+        return;
+      }
+
+      store.heritageReports = reports.filter((r) => r.id !== req.params.id);
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await deleteGoogleSheetRows(
+          store.googleSheets.webhookUrl,
+          'Informes_Patrimonio',
+          'ID_Informe',
+          [target.id]
+        );
+        store.googleSheets.lastSyncAt = new Date().toISOString();
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        ok: true,
+        deletedId: target.id,
+        heritageReports: store.heritageReports,
+        googleSheets: store.googleSheets,
+        message: `Informe ${target.reportCode} eliminado del historial.`,
+      });
+    }
+  );
+
+  // Admin: Send full heritage report in the body of an institutional email (no attachment)
+  app.post(
+    '/api/admin/heritage-reports/:id/send-email',
+    requireAdminAuth,
+    requirePermission('reports', 'approveManage'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const reports = store.heritageReports ?? [];
+      const idx = reports.findIndex((r) => r.id === req.params.id);
+      if (idx < 0) {
+        res.status(404).json({
+          error: 'Guarde primero el informe patrimonial antes de enviarlo por correo.',
+        });
+        return;
+      }
+
+      const existing = reports[idx];
+      const body = req.body as {
+        recipientEmail?: unknown;
+        subject?: unknown;
+        introNote?: unknown;
+      };
+      const recipientEmail = (
+        sanitizeText(body.recipientEmail, 160) ||
+        existing.recipientEmail ||
+        ''
+      ).trim();
+
+      if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+        res.status(400).json({
+          error: 'Indique una dirección de correo electrónico válida para el destinatario.',
+        });
+        return;
+      }
+
+      const subject = sanitizeText(body.subject, 240);
+      const introNote =
+        typeof body.introNote === 'string'
+          ? body.introNote.replace(/\r\n/g, '\n').trim().slice(0, 2000)
+          : '';
+
+      const senderName =
+        (store.systemConfig.institutionName || '').trim() ||
+        'Acervo Histórico del Estado Zulia';
+
+      const emailPayload = buildHeritageReportEmail({
+        report: existing,
+        systemConfig: store.systemConfig,
+        subject: subject || undefined,
+        introNote: introNote || undefined,
+        portalOrigin: resolvePortalBaseUrl(req),
+      });
+
+      const directStatus = getDirectMailConfigStatus();
+      let sentOk = false;
+      let sentMode: 'smtp' | 'apps_script' | null = null;
+      let smtpError = '';
+
+      if (directStatus.configured) {
+        const smtpRes = await sendSingleEmailViaDirectSmtp({
+          recipientEmail,
+          senderName,
+          subject: emailPayload.subject,
+          textBody: emailPayload.textBody,
+          htmlBody: emailPayload.htmlBody,
+          replyTo: store.systemConfig.email,
+        });
+        if (smtpRes.ok) {
+          sentOk = true;
+          sentMode = 'smtp';
+        } else {
+          smtpError = smtpRes.message;
+        }
+      }
+
+      if (!sentOk && store.googleSheets.webhookUrl) {
+        const scriptRes = await sendNewsletterViaGoogleAppsScript(
+          store.googleSheets.webhookUrl,
+          {
+            subject: emailPayload.subject,
+            htmlBody: emailPayload.htmlBody,
+            textBody: emailPayload.textBody,
+            senderName,
+            recipients: [
+              {
+                email: recipientEmail,
+                name: existing.recipientName,
+              },
+            ],
+          }
+        );
+        if (scriptRes.ok && scriptRes.mailSupported === true) {
+          sentOk = true;
+          sentMode = 'apps_script';
+        } else {
+          res.status(502).json({
+            error: smtpError
+              ? `${smtpError} | Respaldo Apps Script: ${scriptRes.message}`
+              : scriptRes.mailSupported !== true && scriptRes.ok
+                ? 'El Web App de Google Apps Script no incluye el módulo de correo actualizado.'
+                : scriptRes.message || 'No fue posible enviar el informe por correo.',
+          });
+          return;
+        }
+      }
+
+      if (!sentOk) {
+        res.status(502).json({
+          error:
+            smtpError ||
+            'El servicio de correo no está configurado en el servidor (configure GMAIL_USER / GMAIL_APP_PASSWORD o Google Apps Script).',
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updated: HeritageReportRecord = {
+        ...existing,
+        recipientEmail,
+        status: 'Enviado',
+        lastSentAt: nowIso,
+        lastSentChannel: 'email',
+        lastSentTo: recipientEmail,
+        updatedAt: nowIso,
+      };
+      store.heritageReports = reports.map((r, i) => (i === idx ? updated : r));
+      if (store.googleSheets.autoSync && store.googleSheets.webhookUrl) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildHeritageReportsSheet([updated], false)
+        );
+        store.googleSheets.lastSyncAt = nowIso;
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        ok: true,
+        mode: sentMode,
+        report: updated,
+        heritageReports: store.heritageReports,
+        googleSheets: store.googleSheets,
+        message: `Informe ${updated.reportCode} enviado correctamente a ${recipientEmail}.`,
       });
     }
   );
@@ -5202,7 +5797,7 @@ export function createApiApp(): express.Express {
   app.get(
     '/api/admin/external-sheets/analytics',
     requireAdminAuth,
-    requireAnyPermission(['dashboard', 'inventory'], 'view'),
+    requireAnyPermission(['dashboard', 'inventory', 'reports'], 'view'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const sources = getConfiguredExternalGazetteSources(store);

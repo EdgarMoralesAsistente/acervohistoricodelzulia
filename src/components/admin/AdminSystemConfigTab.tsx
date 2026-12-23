@@ -172,7 +172,8 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Personal',
   'Roles',
   'Configuracion',
-  'Plantillas'
+  'Plantillas',
+  'Informes_Patrimonio'
 ];
 
 function autorizarEnvioCorreos() {
@@ -214,10 +215,14 @@ function doGet(e) {
     ALL_SHEETS.forEach(function(name) {
       data[name] = readSheetRows_(ss, name);
     });
+    var existingSheets = ss.getSheets().map(function(sh) {
+      return sh.getName();
+    });
     return ContentService
       .createTextOutput(JSON.stringify({
         ok: true,
         readSupported: true,
+        existingSheets: existingSheets,
         data: data
       }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -380,8 +385,16 @@ function doPost(e) {
     ALL_SHEETS.forEach(function(name) {
       dataMap[name] = readSheetRows_(ss, name);
     });
+    var existingPostSheets = ss.getSheets().map(function(sh) {
+      return sh.getName();
+    });
     return ContentService
-      .createTextOutput(JSON.stringify({ ok: true, readSupported: true, data: dataMap }))
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        readSupported: true,
+        existingSheets: existingPostSheets,
+        data: dataMap
+      }))
       .setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -4325,7 +4338,7 @@ export function AdminSystemConfigTab({
                 Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 13 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles, Configuración y Plantillas, además de habilitar el envío de correos del Blog y Prensa y Eventos.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 14 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles, Configuración, Plantillas e Informes Patrimoniales, además de habilitar el envío de correos del Blog y Prensa y Eventos.
               </p>
             </div>
 
@@ -4401,7 +4414,7 @@ export function AdminSystemConfigTab({
                     >
                       {syncingSheets
                         ? 'Sincronizando todas las hojas...'
-                        : 'Enviar todo a Sheets (13 hojas)'}
+                        : 'Enviar todo a Sheets (14 hojas)'}
                     </button>
                     {onPullAllSheets && (
                       <button

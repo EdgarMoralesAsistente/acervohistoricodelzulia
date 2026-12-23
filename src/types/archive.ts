@@ -796,6 +796,47 @@ export interface MessageTemplate {
   updatedAt: string;
 }
 
+export type HeritageReportStatus = 'Borrador' | 'Emitido' | 'Enviado';
+export type HeritageReportSourceType = 'inventario' | 'gaceta' | 'articulo';
 
+export interface HeritageReportSource {
+  citationNumber: number;
+  sourceId: string;
+  sourceType: HeritageReportSourceType;
+  title: string;
+  subtitle?: string;
+  authors?: string;
+  publicationDate?: string;
+  publisher?: string;
+  edition?: string;
+  collection?: string;
+  subFondo?: string;
+  institution?: string;
+  topographicSignature?: string;
+  externalUrl?: string;
+  analyticalSummary: string;
+}
 
-
+export interface HeritageReportRecord {
+  id: string;
+  reportCode: string;
+  status: HeritageReportStatus;
+  officialReference?: string;
+  recipientName: string;
+  recipientRole?: string;
+  recipientInstitution?: string;
+  recipientEmail?: string;
+  recipientPhone?: string;
+  topic: string;
+  searchScopeLabel: string;
+  title: string;
+  narrative: string;
+  sources: HeritageReportSource[];
+  signerNote?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  lastSentAt?: string;
+  lastSentChannel?: 'email' | 'whatsapp';
+  lastSentTo?: string;
+}

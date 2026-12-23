@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildHeritageReportsSheet,
+  buildTemplatesSheet,
   parseAvailabilityFromConfigRows,
   parseBlogSheetRows,
   parseCampaignsSheetRows,
+  parseHeritageReportsSheetRows,
   parseInventorySheetRows,
   parseLoansSheetRows,
   parsePressCampaignsSheetRows,
@@ -17,6 +20,7 @@ import {
   parseUsersSheetRows,
   readAllSheetsFromGoogleSheets,
   readSingleSheetFromGoogleSheets,
+  syncSheetsBatch,
   validateGoogleSheetsWebhookUrl,
 } from './googleSheets.ts';
 import {
@@ -422,6 +426,7 @@ function createInitialStore(): ArchiveStoreState {
     newsletterCampaigns: [],
     pressCampaigns: [],
     messageTemplates: createSeedMessageTemplates(),
+    heritageReports: [],
     roles: createSeedRoles(),
     staffAccounts: createSeedStaffAccounts(),
     adminCredential: null,
@@ -774,6 +779,9 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
   if (!Array.isArray(store.messageTemplates)) {
     store.messageTemplates = createSeedMessageTemplates();
   }
+  if (!Array.isArray(store.heritageReports)) {
+    store.heritageReports = [];
+  }
 
   const existingSuperRole = store.roles.find((r) => r.id === 'role-superadmin');
   if (!existingSuperRole) {
@@ -932,6 +940,9 @@ export function readStore(): ArchiveStoreState {
         messageTemplates: Array.isArray(parsed.messageTemplates)
           ? parsed.messageTemplates
           : createSeedMessageTemplates(),
+        heritageReports: Array.isArray(parsed.heritageReports)
+          ? parsed.heritageReports
+          : [],
         roles:
           Array.isArray(parsed.roles) && parsed.roles.length > 0
             ? parsed.roles
@@ -1154,6 +1165,10 @@ export async function ensureAvailabilityHydratedFromSheets(
   return availabilityHydrationInFlight;
 }
 
+const AUTO_CREATE_RETRY_COOLDOWN_MS = 10 * 60 * 1000;
+let lastAutoCreateAttemptAt = 0;
+let autoCreatedForWebhookUrl = '';
+
 export async function ensureStoreHydratedFromSheets(
   force = false
 ): Promise<{
@@ -1361,6 +1376,19 @@ export async function ensureStoreHydratedFromSheets(
         }
       }
 
+      if (
+        Array.isArray(sheets.Informes_Patrimonio) &&
+        sheets.Informes_Patrimonio.length > 0
+      ) {
+        const parsedReports = parseHeritageReportsSheetRows(
+          sheets.Informes_Patrimonio
+        );
+        if (parsedReports.length > 0) {
+          store.heritageReports = parsedReports;
+          changed = true;
+        }
+      }
+
       if (Array.isArray(sheets.Roles) && sheets.Roles.length > 0) {
         store.roles = parseRolesSheetRows(sheets.Roles, store.roles);
         changed = true;
@@ -1376,6 +1404,61 @@ export async function ensureStoreHydratedFromSheets(
       }
 
       ensureProtectedSuperAdmin(store);
+
+      // Non-destructively ensure newer tabs (Plantillas, Informes_Patrimonio) exist in Google Sheets
+      const existingSheetNames = readRes.existingSheets
+        ? new Set(readRes.existingSheets.map((n) => n.trim()))
+        : null;
+      const isPlantillasMissing = existingSheetNames
+        ? !existingSheetNames.has('Plantillas')
+        : !Object.prototype.hasOwnProperty.call(sheets, 'Plantillas');
+      const isHeritageReportsMissing = existingSheetNames
+        ? !existingSheetNames.has('Informes_Patrimonio')
+        : !Object.prototype.hasOwnProperty.call(sheets, 'Informes_Patrimonio');
+
+      const missingPayloads = [];
+      if (isPlantillasMissing) {
+        missingPayloads.push(buildTemplatesSheet(store.messageTemplates ?? [], false));
+      }
+      if (isHeritageReportsMissing) {
+        missingPayloads.push(
+          buildHeritageReportsSheet(store.heritageReports ?? [], false)
+        );
+      }
+
+      const nowAfterRead = Date.now();
+      const alreadyVerifiedThisUrl = autoCreatedForWebhookUrl === webhookUrl;
+      const canAttemptAutoCreate =
+        missingPayloads.length > 0 &&
+        (!alreadyVerifiedThisUrl || (Boolean(existingSheetNames) && force)) &&
+        (lastAutoCreateAttemptAt === 0 ||
+          alreadyVerifiedThisUrl ||
+          nowAfterRead - lastAutoCreateAttemptAt > AUTO_CREATE_RETRY_COOLDOWN_MS);
+
+      let autoCreatedMessage = '';
+      if (canAttemptAutoCreate) {
+        lastAutoCreateAttemptAt = nowAfterRead;
+        try {
+          const syncRes = await syncSheetsBatch(webhookUrl, missingPayloads);
+          if (syncRes.ok) {
+            autoCreatedForWebhookUrl = webhookUrl;
+            const createdNames = missingPayloads.map((p) => p.sheetName).join(', ');
+            autoCreatedMessage = ` Hojas verificadas/creadas automáticamente: ${createdNames}.`;
+            console.log(`[sheets-schema]${autoCreatedMessage}`);
+          } else {
+            console.warn(
+              '[sheets-schema] No se pudieron crear hojas faltantes automáticamente:',
+              syncRes.message
+            );
+          }
+        } catch (err) {
+          console.warn(
+            '[sheets-schema] Error al crear hojas faltantes automáticamente:',
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      }
+
       const completedAt = Date.now();
       lastSheetsHydrationAt = completedAt;
       lastConfigHydrationAt = completedAt;
@@ -1387,9 +1470,10 @@ export async function ensureStoreHydratedFromSheets(
         store,
         syncedFromSheets: changed,
         readSupported: true,
-        message: changed
-          ? `Datos sincronizados desde Google Sheets (${store.inventory.length} registros en inventario, ${store.reservations.length} reservaciones, ${store.loans.length} préstamos).`
-          : 'Google Sheets consultado sin diferencias pendientes.',
+        message:
+          (changed
+            ? `Datos sincronizados desde Google Sheets (${store.inventory.length} registros en inventario, ${store.reservations.length} reservaciones, ${store.loans.length} préstamos).`
+            : 'Google Sheets consultado sin diferencias pendientes.') + autoCreatedMessage,
       };
     } finally {
       hydrationInFlight = null;
