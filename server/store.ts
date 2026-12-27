@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildGuidedToursSheet,
   buildHeritageReportsSheet,
   buildTemplatesSheet,
   parseAvailabilityFromConfigRows,
   parseBlogSheetRows,
   parseCampaignsSheetRows,
+  parseGuidedToursSheetRows,
   parseHeritageReportsSheetRows,
   parseInventorySheetRows,
   parseLoansSheetRows,
@@ -426,6 +428,7 @@ function createInitialStore(): ArchiveStoreState {
     newsletterCampaigns: [],
     pressCampaigns: [],
     messageTemplates: createSeedMessageTemplates(),
+    guidedTours: [],
     heritageReports: [],
     roles: createSeedRoles(),
     staffAccounts: createSeedStaffAccounts(),
@@ -779,6 +782,9 @@ function ensureProtectedSuperAdmin(store: ArchiveStoreState): ArchiveStoreState 
   if (!Array.isArray(store.messageTemplates)) {
     store.messageTemplates = createSeedMessageTemplates();
   }
+  if (!Array.isArray(store.guidedTours)) {
+    store.guidedTours = [];
+  }
   if (!Array.isArray(store.heritageReports)) {
     store.heritageReports = [];
   }
@@ -940,6 +946,7 @@ export function readStore(): ArchiveStoreState {
         messageTemplates: Array.isArray(parsed.messageTemplates)
           ? parsed.messageTemplates
           : createSeedMessageTemplates(),
+        guidedTours: Array.isArray(parsed.guidedTours) ? parsed.guidedTours : [],
         heritageReports: Array.isArray(parsed.heritageReports)
           ? parsed.heritageReports
           : [],
@@ -1389,6 +1396,17 @@ export async function ensureStoreHydratedFromSheets(
         }
       }
 
+      if (
+        Array.isArray(sheets.Visitas_Guiadas) &&
+        sheets.Visitas_Guiadas.length > 0
+      ) {
+        const parsedTours = parseGuidedToursSheetRows(sheets.Visitas_Guiadas);
+        if (parsedTours.length > 0) {
+          store.guidedTours = parsedTours;
+          changed = true;
+        }
+      }
+
       if (Array.isArray(sheets.Roles) && sheets.Roles.length > 0) {
         store.roles = parseRolesSheetRows(sheets.Roles, store.roles);
         changed = true;
@@ -1415,6 +1433,9 @@ export async function ensureStoreHydratedFromSheets(
       const isHeritageReportsMissing = existingSheetNames
         ? !existingSheetNames.has('Informes_Patrimonio')
         : !Object.prototype.hasOwnProperty.call(sheets, 'Informes_Patrimonio');
+      const isGuidedToursMissing = existingSheetNames
+        ? !existingSheetNames.has('Visitas_Guiadas')
+        : !Object.prototype.hasOwnProperty.call(sheets, 'Visitas_Guiadas');
 
       const missingPayloads = [];
       if (isPlantillasMissing) {
@@ -1424,6 +1445,9 @@ export async function ensureStoreHydratedFromSheets(
         missingPayloads.push(
           buildHeritageReportsSheet(store.heritageReports ?? [], false)
         );
+      }
+      if (isGuidedToursMissing) {
+        missingPayloads.push(buildGuidedToursSheet(store.guidedTours ?? [], false));
       }
 
       const nowAfterRead = Date.now();

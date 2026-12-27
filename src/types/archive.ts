@@ -637,6 +637,8 @@ export interface SystemGeneralConfig {
   glovesForPre1900: boolean;
   autoCreateLoanOnCheckIn: boolean;
   publicReservationsEnabled: boolean;
+  guidedToursEnabled?: boolean;
+  maxGuidedTourAttendeesPerSlot?: number;
   inventoryClasses?: string[];
   inventoryCollections?: string[];
   inventoryConservationStates?: string[];
@@ -839,4 +841,77 @@ export interface HeritageReportRecord {
   lastSentAt?: string;
   lastSentChannel?: 'email' | 'whatsapp';
   lastSentTo?: string;
+}
+
+export type GuidedTourStatus =
+  | 'Pendiente'
+  | 'Confirmada'
+  | 'En recorrido'
+  | 'Realizada'
+  | 'Cancelada';
+
+export type GuidedTourVisitorType =
+  | 'Institución Educativa'
+  | 'Turista / Particular';
+
+export type GuidedTourEducationLevel =
+  | 'Primaria'
+  | 'Secundaria'
+  | 'Universitario'
+  | 'Mixto / Otro';
+
+export type GuidedTourOriginType = 'Reservación previa' | 'Sin cita previa';
+
+export interface GuidedTourRecord {
+  id: string;
+  tourCode: string;
+  institution: string;
+  date: string;
+  timeSlot: string;
+  status: GuidedTourStatus;
+  originType: GuidedTourOriginType;
+  visitorType: GuidedTourVisitorType;
+  groupName: string;
+  educationLevel?: GuidedTourEducationLevel;
+  gradeOrSemester?: string;
+  contactName: string;
+  contactIdNumber?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  originCity?: string;
+  originCountry?: string;
+  preferredLanguage?: string;
+  studentsCount?: number;
+  companionsCount?: number;
+  expectedAttendees: number;
+  actualAttendees?: number;
+  interestNotes?: string;
+  assignedGuide?: string;
+  internalNotes?: string;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  sheetsSyncStatus: 'Pendiente' | 'Sincronizado' | 'No configurado' | 'Error';
+  sheetsSyncedAt?: string;
+}
+
+export interface GuidedTourDaySlotAvailability {
+  time: string;
+  endTime?: string;
+  label: string;
+  capacityAttendees: number;
+  bookedAttendees: number;
+  remainingAttendees: number;
+  toursCount: number;
+  available: boolean;
+}
+
+export interface GuidedTourDayAvailability {
+  date: string;
+  isOpen: boolean;
+  reason?: string;
+  maxAttendeesPerSlot: number;
+  slots: GuidedTourDaySlotAvailability[];
 }

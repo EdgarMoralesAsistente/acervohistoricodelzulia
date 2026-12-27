@@ -255,6 +255,8 @@ export const DEFAULT_SYSTEM_CONFIG: SystemGeneralConfig = {
   glovesForPre1900: true,
   autoCreateLoanOnCheckIn: true,
   publicReservationsEnabled: true,
+  guidedToursEnabled: true,
+  maxGuidedTourAttendeesPerSlot: 40,
   inventoryClasses: ['Libro', 'Revista', 'Documento', 'Foto', 'Mapa', 'Plano'],
   inventoryCollections: [
     'Archivo Histórico',
@@ -1657,6 +1659,69 @@ Ya tenemos sus materiales previstos para consulta. Si necesita reprogramar, aví
       body: `Hola {primer_nombre}, muchas gracias por visitar *{sede}* hoy 🙏✨
 
 Estamos esforzándonos cada día por ofrecerle el mejor servicio. Si disfrutó la atención y nuestra plataforma, nos encantaría y ayudaría mucho que compartiera su experiencia en sus redes sociales. ¡Hasta una próxima investigación!`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-email-visita-confirmacion',
+      name: 'Visita guiada: Confirmación',
+      channel: 'email',
+      subject: 'Confirmación de visita guiada en {sede} · Código {codigo}',
+      description: 'Confirmación para grupos escolares o turistas con visita guiada reservada.',
+      body: `Estimado(a) {primer_nombre},
+
+Nos complace confirmar su visita guiada en {sede}. Será un honor recibirles para recorrer nuestras instalaciones y compartir la historia viva del Estado Zulia.
+
+Detalles de su recorrido:
+• Código: {codigo}
+• Fecha: {fecha}
+• Hora: {hora}
+• Grupo / Motivo: {tema}
+
+Recomendaciones para el recorrido:
+• Llegar 10 minutos antes de la hora pautada.
+• Mantener el grupo acompañado durante el recorrido por las salas históricas.
+• Evitar el uso de flash fotográfico ante documentos y piezas patrimoniales.
+
+¡Les esperamos con mucho entusiasmo!`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-email-visita-agradecimiento',
+      name: 'Visita guiada: Agradecimiento',
+      channel: 'email',
+      subject: '¡Gracias por visitar {sede}! · Código {codigo}',
+      description: 'Agradecimiento luego de completar una visita guiada escolar o turística.',
+      body: `Estimado(a) {primer_nombre},
+
+Muchas gracias por acompañarnos en la visita guiada a {sede} junto a su grupo («{tema}»).
+
+Esperamos que el recorrido haya sido enriquecedor e inspirador. Las puertas del {institucion} permanecen siempre abiertas para nuevas actividades educativas, culturales y de investigación.
+
+Si desea compartir fotografías o un comentario en sus redes sociales, nos ayudará enormemente a que más instituciones y visitantes descubran nuestro patrimonio.`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-wa-visita-confirmacion',
+      name: 'Visita guiada: Confirmación',
+      channel: 'whatsapp',
+      description: 'Confirmación rápida por WhatsApp para visitas guiadas.',
+      body: `Hola {primer_nombre} 👋 Le escribimos de *{sede}* para confirmar su *visita guiada* (*{codigo}*) ✅
+
+📅 Fecha: {fecha}
+⏰ Hora: {hora}
+👥 Grupo / Motivo: {tema}
+
+Recomendación: llegar 10 minutos antes y evitar flash fotográfico. ¡Será un gusto recibirles!`,
+      updatedAt,
+    },
+    {
+      id: 'tpl-wa-visita-agradecimiento',
+      name: 'Visita guiada: Agradecimiento',
+      channel: 'whatsapp',
+      description: 'Agradecimiento por WhatsApp tras concluir el recorrido guiado.',
+      body: `Hola {primer_nombre}, muchas gracias por su visita guiada a *{sede}* hoy 🏛️✨
+
+Esperamos que hayan disfrutado mucho el recorrido con *{tema}*. ¡Las puertas del {institucion} siempre están abiertas para ustedes!`,
       updatedAt,
     },
   ];

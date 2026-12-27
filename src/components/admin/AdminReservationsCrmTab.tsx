@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   AvailabilityConfig,
+  GuidedTourRecord,
   MessageTemplate,
   MessageTemplateChannel,
   ReadingRoomLoan,
@@ -27,6 +28,7 @@ import type {
   StaffAccount,
   UserProfileType,
 } from '../../types/archive';
+import { AdminGuidedToursPanel } from './AdminGuidedToursPanel';
 import { ReservationMessageModal } from './ReservationMessageModal';
 
 interface AdminReservationsCrmTabProps {
@@ -55,8 +57,25 @@ interface AdminReservationsCrmTabProps {
   onOpenLoanById: (loanId: string) => void;
   messageTemplates?: MessageTemplate[];
   institutionName?: string;
+  institutionCity?: string;
+  institutionAddress?: string;
+  institutionPhone?: string;
+  institutionEmail?: string;
   onSendReservationEmail?: (
     reservationId: string,
+    payload: { subject: string; messageBody: string }
+  ) => Promise<{ ok: boolean; message: string }>;
+  guidedTours?: GuidedTourRecord[];
+  onCreateGuidedTour?: (
+    payload: Partial<GuidedTourRecord>
+  ) => Promise<{ ok: boolean; message?: string }>;
+  onUpdateGuidedTour?: (
+    id: string,
+    payload: Partial<GuidedTourRecord>
+  ) => Promise<{ ok: boolean; message?: string }>;
+  onDeleteGuidedTour?: (id: string) => Promise<void>;
+  onSendGuidedTourEmail?: (
+    id: string,
     payload: { subject: string; messageBody: string }
   ) => Promise<{ ok: boolean; message: string }>;
 }
@@ -156,8 +175,18 @@ export function AdminReservationsCrmTab({
   onOpenLoanById,
   messageTemplates = [],
   institutionName = 'Acervo Histórico del Estado Zulia',
+  institutionCity,
+  institutionAddress,
+  institutionPhone,
+  institutionEmail,
   onSendReservationEmail,
+  guidedTours = [],
+  onCreateGuidedTour,
+  onUpdateGuidedTour,
+  onDeleteGuidedTour,
+  onSendGuidedTourEmail,
 }: AdminReservationsCrmTabProps) {
+  const [crmSection, setCrmSection] = useState<'books' | 'tours'>('books');
   const [viewMode, setViewMode] = useState<CrmViewMode>('table');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'Todas' | ReservationStatus>('Todas');
@@ -422,6 +451,93 @@ export function AdminReservationsCrmTab({
 
   return (
     <div className="space-y-5">
+      {/* CRM Primary Section Switcher: Books vs Guided Tours */}
+      <div
+        role="tablist"
+        aria-label="Secciones del CRM de Reservaciones"
+        className="flex flex-wrap items-center gap-2 bg-white border border-[#E2E8F0] rounded-lg p-1.5 w-fit"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={crmSection === 'books'}
+          onClick={() => setCrmSection('books')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            crmSection === 'books'
+              ? 'bg-[#0F2C59] text-white'
+              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+          }`}
+        >
+          <span>Libros y Documentos en Sala</span>
+          <span
+            className={`px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded ${
+              crmSection === 'books'
+                ? 'bg-white/15 text-[#E6C98F]'
+                : 'bg-[#F1F5F9] text-[#4A5568]'
+            }`}
+          >
+            {reservations.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={crmSection === 'tours'}
+          onClick={() => setCrmSection('tours')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+            crmSection === 'tours'
+              ? 'bg-[#0F2C59] text-white'
+              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+          }`}
+        >
+          <span>Visitas Guiadas</span>
+          <span
+            className={`px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded ${
+              crmSection === 'tours'
+                ? 'bg-white/15 text-[#E6C98F]'
+                : 'bg-[#F1F5F9] text-[#4A5568]'
+            }`}
+          >
+            {guidedTours.length}
+          </span>
+        </button>
+      </div>
+
+      {crmSection === 'tours' ? (
+        <AdminGuidedToursPanel
+          guidedTours={guidedTours}
+          staffAccounts={staffAccounts}
+          configuredInstitutions={configuredInstitutions}
+          currentUserInstitution={currentUserInstitution}
+          hasGlobalInstitutionAccess={hasGlobalInstitutionAccess}
+          canCreateEdit={canCreateEdit}
+          canApproveManage={canApproveManage}
+          canDeleteExport={canDeleteExport}
+          messageTemplates={messageTemplates}
+          institutionName={institutionName}
+          institutionCity={institutionCity}
+          institutionAddress={institutionAddress}
+          institutionPhone={institutionPhone}
+          institutionEmail={institutionEmail}
+          onCreateTour={
+            onCreateGuidedTour ??
+            (async () => ({
+              ok: false,
+              message: 'La creación de visitas guiadas no está disponible.',
+            }))
+          }
+          onUpdateTour={
+            onUpdateGuidedTour ??
+            (async () => ({
+              ok: false,
+              message: 'La actualización de visitas guiadas no está disponible.',
+            }))
+          }
+          onDeleteTour={onDeleteGuidedTour}
+          onSendTourEmail={onSendGuidedTourEmail}
+        />
+      ) : (
+        <>
       {/* Institutional Scope & Role Matrix Banner */}
       <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-2.5 text-xs text-[#1A1A1A]">
@@ -1423,6 +1539,8 @@ export function AdminReservationsCrmTab({
           }))
         }
       />
+        </>
+      )}
     </div>
   );
 }

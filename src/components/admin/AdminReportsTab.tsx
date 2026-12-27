@@ -16,6 +16,7 @@ import {
 import type {
   BlogArticleRecord,
   ExternalGazettesAnalyticsResponse,
+  GuidedTourRecord,
   HeritageReportRecord,
   InventoryRecord,
   MessageTemplate,
@@ -51,6 +52,7 @@ interface AdminReportsTabProps {
   pressPosts?: BlogArticleRecord[];
   inventory?: InventoryRecord[];
   heritageReports?: HeritageReportRecord[];
+  guidedTours?: GuidedTourRecord[];
   newsletterSubscribers?: NewsletterSubscriberRecord[];
   newsletterCampaigns?: NewsletterCampaignRecord[];
   pressCampaigns?: NewsletterCampaignRecord[];
@@ -65,6 +67,7 @@ interface AdminReportsTabProps {
 type ReportsWorkspaceSection = 'management' | 'qr';
 type ReportType =
   | 'platform_overview'
+  | 'guided_tours'
   | 'heritage_reports'
   | 'general'
   | 'loans'
@@ -83,7 +86,13 @@ const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }
     id: 'platform_overview',
     label: 'Informe General de Gestión Integral (Todos los Módulos)',
     description:
-      'Consolidado ejecutivo de todos los módulos: atención en sala, inventario, Gacetas Oficiales, Artículos Científicos, Informes Patrimoniales, editorial, boletines, plantillas y personal.',
+      'Consolidado ejecutivo de todos los módulos: atención en sala, visitas guiadas, inventario, Gacetas Oficiales, Artículos Científicos, Informes Patrimoniales, editorial, boletines, plantillas y personal.',
+  },
+  {
+    id: 'guided_tours',
+    label: 'Informe de Visitas Guiadas y Atención al Visitante',
+    description:
+      'Métricas de visitas programadas y sin cita previa, total de personas atendidas, instituciones educativas vs. turistas, niveles educativos y evolución mensual.',
   },
   {
     id: 'heritage_reports',
@@ -222,6 +231,7 @@ export function AdminReportsTab({
   pressPosts = [],
   inventory = [],
   heritageReports = [],
+  guidedTours = [],
   newsletterSubscribers = [],
   newsletterCampaigns = [],
   pressCampaigns = [],
@@ -488,6 +498,18 @@ export function AdminReportsTab({
     });
   }, [heritageReports, dateFrom, dateTo, effectiveInstitutionSet, matchesSelectedInstitution]);
 
+  const filteredGuidedTours = useMemo(() => {
+    return guidedTours.filter((tour) => {
+      if (!matchesDateRange(tour.date || tour.createdAt, dateFrom, dateTo)) {
+        return false;
+      }
+      if (effectiveInstitutionSet.size > 0) {
+        return matchesSelectedInstitution(tour.institution);
+      }
+      return true;
+    });
+  }, [guidedTours, dateFrom, dateTo, effectiveInstitutionSet, matchesSelectedInstitution]);
+
   const filteredBlogPosts = useMemo(
     () => blogPosts.filter((p) => matchesDateRange(p.date || p.updatedAt, dateFrom, dateTo)),
     [blogPosts, dateFrom, dateTo]
@@ -542,6 +564,234 @@ export function AdminReportsTab({
       const matched = items.filter((it) => matchesSelectedInstitution(it.institution));
       return matched;
     };
+
+    if (reportType === 'guided_tours') {
+      const headers = [
+        'Codigo_Visita',
+        'Fecha',
+        'Hora',
+        'Origen',
+        'Tipo_Visitante',
+        'Institucion_o_Grupo',
+        'Nivel_Educativo',
+        'Responsable',
+        'Asistentes_Esperados',
+        'Asistentes_Reales',
+        'Guia_Asignado',
+        'Estado',
+      ];
+
+      const sortedTours = [...filteredGuidedTours].sort((a, b) =>
+        `${b.date || ''} ${b.timeSlot || ''}`.localeCompare(`${a.date || ''} ${a.timeSlot || ''}`)
+      );
+
+      const rows = sortedTours.map((t) => [
+        t.tourCode,
+        t.date || '—',
+        t.timeSlot || '—',
+        t.originType,
+        t.visitorType,
+        t.groupName || t.contactName || '—',
+        t.educationLevel || '—',
+        t.contactName || '—',
+        t.expectedAttendees,
+        t.actualAttendees ?? (t.status === 'Realizada' ? t.expectedAttendees : 0),
+        t.assignedGuide || 'Sin asignar',
+        t.status,
+      ]);
+
+      const totalTours = sortedTours.length;
+      const completedTours = sortedTours.filter((t) => t.status === 'Realizada');
+      const walkInCount = sortedTours.filter((t) => t.originType === 'Sin cita previa').length;
+      const educationalCount = sortedTours.filter(
+        (t) => t.visitorType === 'Institución Educativa'
+      ).length;
+      const touristCount = sortedTours.filter(
+        (t) => t.visitorType === 'Turista / Particular'
+      ).length;
+      const totalPeopleServed = completedTours.reduce(
+        (sum, t) => sum + (Number(t.actualAttendees ?? t.expectedAttendees) || 0),
+        0
+      );
+      const totalExpectedPeople = sortedTours
+        .filter((t) => t.status !== 'Cancelada')
+        .reduce((sum, t) => sum + (Number(t.expectedAttendees) || 0), 0);
+
+      const kpis = [
+        { label: 'Visitas registradas', value: totalTours.toLocaleString('es-VE') },
+        { label: 'Visitas realizadas', value: completedTours.length.toLocaleString('es-VE') },
+        {
+          label: 'Personas atendidas (real / esp.)',
+          value: `${totalPeopleServed.toLocaleString('es-VE')} / ${totalExpectedPeople.toLocaleString('es-VE')}`,
+        },
+        { label: 'Sin cita previa', value: walkInCount.toLocaleString('es-VE') },
+      ];
+
+      const statusDonut = [
+        { label: 'Realizada', value: completedTours.length, color: '#166534' },
+        {
+          label: 'Confirmada',
+          value: sortedTours.filter((t) => t.status === 'Confirmada').length,
+          color: '#0F2C59',
+        },
+        {
+          label: 'En recorrido',
+          value: sortedTours.filter((t) => t.status === 'En recorrido').length,
+          color: '#1D4ED8',
+        },
+        {
+          label: 'Pendiente',
+          value: sortedTours.filter((t) => t.status === 'Pendiente').length,
+          color: '#B48A3E',
+        },
+        {
+          label: 'Cancelada',
+          value: sortedTours.filter((t) => t.status === 'Cancelada').length,
+          color: '#991B1B',
+        },
+      ];
+
+      const eduMap = new Map<string, number>();
+      const monthMap = new Map<string, number>();
+      const institutionMap = new Map<string, number>();
+      for (const t of sortedTours) {
+        const eduLabel =
+          t.visitorType === 'Turista / Particular'
+            ? 'Turista / Particular'
+            : t.educationLevel || 'Institución educativa';
+        eduMap.set(eduLabel, (eduMap.get(eduLabel) ?? 0) + 1);
+
+        const ym = extractIsoDatePart(t.date || t.createdAt).slice(0, 7) || 'Sin fecha';
+        monthMap.set(ym, (monthMap.get(ym) ?? 0) + 1);
+
+        const inst = (t.institution || '').trim() || DEFAULT_FALLBACK_INSTITUTION;
+        institutionMap.set(inst, (institutionMap.get(inst) ?? 0) + 1);
+      }
+
+      const eduBars = Array.from(eduMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([label, value], idx) => ({
+          label,
+          value,
+          color: palette[idx % palette.length],
+        }));
+
+      const monthlyBars = Array.from(monthMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .slice(-12)
+        .map(([label, value]) => ({
+          label,
+          value,
+          color: '#0F2C59',
+        }));
+
+      const originBars = [
+        {
+          label: 'Reservación previa',
+          value: sortedTours.filter((t) => t.originType === 'Reservación previa').length,
+          color: '#0F2C59',
+        },
+        {
+          label: 'Sin cita previa',
+          value: walkInCount,
+          color: '#B48A3E',
+        },
+      ].filter((b) => b.value > 0);
+
+      const charts: ReportChartSpec[] = [
+        {
+          id: 'tours-status-donut',
+          title: 'Visitas Guiadas por Estado Operativo',
+          subtitle: 'Proporción de recorridos completados, confirmados, pendientes y cancelados',
+          kind: 'donut',
+          unitLabel: 'visitas',
+          insight:
+            totalTours > 0
+              ? `Instituciones educativas: ${educationalCount} · Turistas / particulares: ${touristCount}.`
+              : undefined,
+          data: statusDonut,
+        },
+        {
+          id: 'tours-monthly-vbar',
+          title: 'Evolución Mensual de Visitas Guiadas',
+          subtitle: 'Cantidad de recorridos programados y atendidos por mes',
+          kind: 'vbar',
+          unitLabel: 'visitas',
+          data: monthlyBars,
+        },
+        {
+          id: 'tours-segment-hbar',
+          title: 'Distribución por Nivel Educativo y Segmento',
+          subtitle: 'Primaria, secundaria, universitario y visitantes particulares',
+          kind: 'hbar',
+          unitLabel: 'visitas',
+          data: eduBars,
+        },
+        {
+          id: 'tours-origin-hbar',
+          title: 'Origen de la Solicitud / Registro',
+          subtitle: 'Comparativo entre reservaciones web, registros internos y visitas sin cita previa',
+          kind: 'hbar',
+          unitLabel: 'visitas',
+          data: originBars,
+        },
+      ];
+
+      const summaryRows: Array<Array<string | number>> = [
+        [
+          'Total de visitas guiadas',
+          'General',
+          guidedTours.length,
+          totalTours,
+          `Realizadas: ${completedTours.length} · Canceladas: ${sortedTours.filter((t) => t.status === 'Cancelada').length}`,
+        ],
+        [
+          'Personas atendidas (Realizadas)',
+          'Afluencia',
+          guidedTours
+            .filter((t) => t.status === 'Realizada')
+            .reduce(
+              (sum, t) => sum + (Number(t.actualAttendees ?? t.expectedAttendees) || 0),
+              0
+            ),
+          totalPeopleServed,
+          `Asistentes esperados (activas): ${totalExpectedPeople}`,
+        ],
+        [
+          'Instituciones educativas',
+          'Segmento',
+          guidedTours.filter((t) => t.visitorType === 'Institución Educativa').length,
+          educationalCount,
+          'Colegios, liceos y universidades',
+        ],
+        [
+          'Turistas y particulares',
+          'Segmento',
+          guidedTours.filter((t) => t.visitorType === 'Turista / Particular').length,
+          touristCount,
+          'Visitantes externos y familias',
+        ],
+        [
+          'Llegadas sin cita previa',
+          'Origen',
+          guidedTours.filter((t) => t.originType === 'Sin cita previa').length,
+          walkInCount,
+          'Registradas directamente en recepción',
+        ],
+      ];
+
+      const supplementaryTables: ReportSummaryTable[] = [
+        {
+          id: 'tours-metrics-summary',
+          title: 'Resumen Ejecutivo de Visitas Guiadas',
+          subtitle: 'Consolidado histórico frente al período filtrado seleccionado',
+          headers: ['Indicador', 'Categoría', 'Total Histórico', 'En Período', 'Detalle'],
+          rows: summaryRows,
+        },
+      ];
+
+      return { generatedAt, headers, rows, kpis, charts, supplementaryTables };
+    }
 
     if (reportType === 'heritage_reports') {
       const headers = [
@@ -780,6 +1030,19 @@ export function AdminReportsTab({
         0
       );
 
+      const completedToursPeriod = filteredGuidedTours.filter(
+        (t) => t.status === 'Realizada'
+      ).length;
+      const tourPeopleServedPeriod = filteredGuidedTours
+        .filter((t) => t.status === 'Realizada')
+        .reduce(
+          (sum, t) => sum + (Number(t.actualAttendees ?? t.expectedAttendees) || 0),
+          0
+        );
+      const walkInToursPeriod = filteredGuidedTours.filter(
+        (t) => t.originType === 'Sin cita previa'
+      ).length;
+
       const blogPublishedTotal = blogPosts.filter((p) => p.status === 'Publicado').length;
       const blogPublishedPeriod = filteredBlogPosts.filter(
         (p) => p.status === 'Publicado'
@@ -836,6 +1099,7 @@ export function AdminReportsTab({
 
       const totalOperationalActivityPeriod =
         filteredReservations.length +
+        filteredGuidedTours.length +
         filteredLoans.length +
         filteredHeritageReports.length +
         filteredBlogPosts.length +
@@ -889,6 +1153,14 @@ export function AdminReportsTab({
           note: `Canceladas en período: ${
             filteredReservations.filter((r) => r.status === 'Cancelada').length
           }`,
+        },
+        {
+          module: 'Visitas Guiadas',
+          scope: institutionsSummaryLabel,
+          total: guidedTours.length,
+          period: filteredGuidedTours.length,
+          indicator: `Realizadas: ${completedToursPeriod} · ${tourPeopleServedPeriod.toLocaleString('es-VE')} personas`,
+          note: `Sin cita previa en período: ${walkInToursPeriod}`,
         },
         {
           module: 'Préstamos en Sala',
@@ -1081,6 +1353,7 @@ export function AdminReportsTab({
           unitLabel: 'acciones',
           data: [
             { label: 'Reservas', value: filteredReservations.length, color: '#0F2C59' },
+            { label: 'Visitas', value: filteredGuidedTours.length, color: '#0E7490' },
             { label: 'Préstamos', value: filteredLoans.length, color: '#1D4ED8' },
             {
               label: 'Inf. Patrim.',
@@ -1088,7 +1361,7 @@ export function AdminReportsTab({
               color: '#B48A3E',
             },
             { label: 'Blog', value: filteredBlogPosts.length, color: '#166534' },
-            { label: 'Prensa', value: filteredPressPosts.length, color: '#0E7490' },
+            { label: 'Prensa', value: filteredPressPosts.length, color: '#334155' },
             { label: 'Campañas', value: allCampaignsPeriod, color: '#475569' },
           ],
         },
@@ -2396,6 +2669,8 @@ export function AdminReportsTab({
     filteredUsers,
     heritageReports,
     filteredHeritageReports,
+    guidedTours,
+    filteredGuidedTours,
     blogPosts,
     filteredBlogPosts,
     pressPosts,
@@ -2437,7 +2712,7 @@ export function AdminReportsTab({
               indicator: String(row[4] ?? ''),
               note: String(row[5] ?? ''),
             }))
-          : reportType === 'heritage_reports'
+          : reportType === 'heritage_reports' || reportType === 'guided_tours'
             ? reportPayload.supplementaryTables?.[0]?.rows.map((row) => ({
                 label: String(row[0] ?? ''),
                 total: String(row[2] ?? ''),

@@ -4,6 +4,7 @@ import {
   buildBlogSheet,
   buildCampaignsSheet,
   buildConfigSheet,
+  buildGuidedToursSheet,
   buildHeritageReportsSheet,
   buildInventorySheet,
   buildLoansSheet,
@@ -36,11 +37,16 @@ import {
   buildReservationConfirmationEmail,
 } from './reservationEmail.ts';
 import {
+  buildCustomGuidedTourEmail,
+  buildGuidedTourConfirmationEmail,
+} from './guidedTourEmail.ts';
+import {
   buildHeritageReportEmail,
   generateHeritageNarrativeWithGemini,
   generateReportExecutiveSummaryWithGemini,
 } from './heritageReportService.ts';
 import {
+  generateGuidedTourCode,
   generateInventoryRegistroId,
   generateLoanCode,
   generateRegisteredUserId,
@@ -106,6 +112,11 @@ import type {
   EmailCampaignBlockType,
   ExternalSheetSchemaType,
   ExternalSheetSourceConfig,
+  GuidedTourEducationLevel,
+  GuidedTourOriginType,
+  GuidedTourRecord,
+  GuidedTourStatus,
+  GuidedTourVisitorType,
   InventoryAccessibilityOption,
   InventoryClassType,
   InventoryRecord,
@@ -1785,6 +1796,9 @@ export function createApiApp(): express.Express {
         phone: store.systemConfig.phone,
         readingRoomCapacity: store.systemConfig.readingRoomCapacity,
         publicReservationsEnabled: store.systemConfig.publicReservationsEnabled,
+        guidedToursEnabled: store.systemConfig.guidedToursEnabled ?? true,
+        maxGuidedTourAttendeesPerSlot:
+          store.systemConfig.maxGuidedTourAttendeesPerSlot ?? 40,
       },
     });
   });
@@ -3126,6 +3140,13 @@ export function createApiApp(): express.Express {
       pressCampaigns: store.pressCampaigns,
       messageTemplates: store.messageTemplates ?? [],
       heritageReports: store.heritageReports ?? [],
+      guidedTours: !canSeeReservations
+        ? []
+        : (store.guidedTours ?? []).filter((t) =>
+            !profile || profile.hasGlobalInstitutionAccess
+              ? true
+              : matchesStaffInstitution(t.institution, profile.institution, false)
+          ),
       roles: store.roles,
       staffAccounts: scopedStaff,
       mailTransport: getDirectMailConfigStatus(),
@@ -4320,6 +4341,11 @@ export function createApiApp(): express.Express {
         pressCampaigns: result.store.pressCampaigns,
         messageTemplates: result.store.messageTemplates ?? [],
         heritageReports: result.store.heritageReports ?? [],
+        guidedTours: (result.store.guidedTours ?? []).filter((t) =>
+          actorProfile.hasGlobalInstitutionAccess
+            ? true
+            : matchesStaffInstitution(t.institution, actorProfile.institution, false)
+        ),
         roles: result.store.roles,
         staffAccounts: filterStaffForProfile(result.store.staffAccounts, actorProfile),
         googleSheets: result.store.googleSheets,
@@ -5218,6 +5244,915 @@ export function createApiApp(): express.Express {
     }
   );
 
+  // =========================================================================
+  // Guided Tours (Visitas Guiadas) — Public Booking & Admin CRM Endpoints
+  // =========================================================================
+  function isGuidedTourInStaffScope(
+    tour: GuidedTourRecord,
+    profile: ReturnType<typeof resolveStaffSessionProfile>
+  ): boolean {
+    if (profile.hasGlobalInstitutionAccess) return true;
+    return matchesStaffInstitution(tour.institution, profile.institution, false);
+  }
+
+  function computeGuidedTourDayAvailability(
+    store: ArchiveStoreState,
+    date: string,
+    institutionFilter?: string
+  ) {
+    const maxAttendees = Math.max(
+      1,
+      Math.min(300, Number(store.systemConfig.maxGuidedTourAttendeesPerSlot) || 40)
+    );
+    const blocked = (store.availability.blockedDates ?? []).find((b) => b.date === date);
+    const [yy, mm, dd] = date.split('-').map(Number);
+    const utcDay =
+      yy && mm && dd ? new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay() : -1;
+    const isWeekdayOpen =
+      utcDay >= 0 && (store.availability.enabledWeekdays ?? [1, 2, 3, 4, 5]).includes(utcDay);
+
+    if (blocked) {
+      return {
+        date,
+        isOpen: false,
+        reason: blocked.reason || 'Fecha bloqueada en agenda institucional.',
+        maxAttendeesPerSlot: maxAttendees,
+        slots: [],
+      };
+    }
+    if (!isWeekdayOpen) {
+      return {
+        date,
+        isOpen: false,
+        reason: 'No hay atención ni recorridos programados este día de la semana.',
+        maxAttendeesPerSlot: maxAttendees,
+        slots: [],
+      };
+    }
+
+    const activeTours = (store.guidedTours ?? []).filter(
+      (t) =>
+        t.date === date &&
+        t.status !== 'Cancelada' &&
+        (!institutionFilter ||
+          normalizeInstitutionNameKey(t.institution) ===
+            normalizeInstitutionNameKey(institutionFilter))
+    );
+
+    const enabledSlots = (store.availability.timeSlots ?? [])
+      .filter((s) => s.enabled)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    const slots = enabledSlots.map((slot) => {
+      const slotTours = activeTours.filter((t) => t.timeSlot === slot.time);
+      const bookedAttendees = slotTours.reduce(
+        (sum, t) =>
+          sum + Math.max(0, Number(t.actualAttendees ?? t.expectedAttendees) || 0),
+        0
+      );
+      const remainingAttendees = Math.max(0, maxAttendees - bookedAttendees);
+      return {
+        time: slot.time,
+        ...(slot.endTime ? { endTime: slot.endTime } : {}),
+        label: slot.label,
+        capacityAttendees: maxAttendees,
+        bookedAttendees,
+        remainingAttendees,
+        toursCount: slotTours.length,
+        available: remainingAttendees > 0,
+      };
+    });
+
+    return {
+      date,
+      isOpen: slots.length > 0,
+      ...(slots.length === 0
+        ? { reason: 'No hay franjas horarias habilitadas para visitas guiadas.' }
+        : {}),
+      maxAttendeesPerSlot: maxAttendees,
+      slots,
+    };
+  }
+
+  function sanitizeGuidedTourStatus(raw: unknown, fallback: GuidedTourStatus): GuidedTourStatus {
+    const val = String(raw || '').trim();
+    if (
+      val === 'Pendiente' ||
+      val === 'Confirmada' ||
+      val === 'En recorrido' ||
+      val === 'Realizada' ||
+      val === 'Cancelada'
+    ) {
+      return val;
+    }
+    return fallback;
+  }
+
+  function sanitizeGuidedTourVisitorType(raw: unknown): GuidedTourVisitorType {
+    return String(raw || '').trim() === 'Institución Educativa'
+      ? 'Institución Educativa'
+      : 'Turista / Particular';
+  }
+
+  function sanitizeGuidedTourEducationLevel(
+    raw: unknown
+  ): GuidedTourEducationLevel | undefined {
+    const val = String(raw || '').trim();
+    if (
+      val === 'Primaria' ||
+      val === 'Secundaria' ||
+      val === 'Universitario' ||
+      val === 'Mixto / Otro'
+    ) {
+      return val;
+    }
+    return undefined;
+  }
+
+  function parseOptionalCount(raw: unknown, max = 500): number | undefined {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return undefined;
+    return Math.min(max, Math.round(n));
+  }
+
+  // Public: Guided tour availability by month or single date & institution (synced with general book reservation schedule)
+  app.get('/api/public/guided-tours/availability', async (req, res) => {
+    const forceFresh = req.query.fresh === '1';
+    const { store } = await ensureAvailabilityHydratedFromSheets(forceFresh);
+    const date = sanitizeText(req.query.date, 20);
+    const monthParam = sanitizeText(req.query.month, 20);
+    const institution = sanitizeText(req.query.institution, 160);
+    const maxAttendeesPerSlot = Math.max(
+      1,
+      Math.min(300, Number(store.systemConfig.maxGuidedTourAttendeesPerSlot) || 40)
+    );
+    const enabledSlots = (store.availability.timeSlots ?? [])
+      .filter((s) => s.enabled)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    const sharedConfig = {
+      enabledWeekdays: store.availability.enabledWeekdays ?? [],
+      timeSlots: enabledSlots,
+      maxAttendeesPerSlot,
+    };
+
+    if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
+      const [year, month] = monthParam.split('-').map(Number);
+      const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      const days = [];
+      for (let d = 1; d <= daysInMonth; d += 1) {
+        const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        if (store.systemConfig.guidedToursEnabled === false) {
+          days.push({
+            date: iso,
+            isOpen: false,
+            reason:
+              'Las reservaciones en línea de visitas guiadas están temporalmente deshabilitadas.',
+            maxAttendeesPerSlot,
+            slots: [],
+          });
+        } else {
+          days.push(computeGuidedTourDayAvailability(store, iso, institution || undefined));
+        }
+      }
+      res.json({
+        config: sharedConfig,
+        days,
+      });
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Formato de fecha inválido (use YYYY-MM-DD o month=YYYY-MM).' });
+      return;
+    }
+    if (store.systemConfig.guidedToursEnabled === false) {
+      res.json({
+        date,
+        isOpen: false,
+        reason:
+          'Las reservaciones en línea de visitas guiadas están temporalmente deshabilitadas.',
+        maxAttendeesPerSlot,
+        slots: [],
+      });
+      return;
+    }
+    res.json(computeGuidedTourDayAvailability(store, date, institution || undefined));
+  });
+
+  // Public: Create guided tour reservation request
+  app.post('/api/public/guided-tours', async (req, res) => {
+    const { store } = await ensureAvailabilityHydratedFromSheets(true);
+    if (store.systemConfig.guidedToursEnabled === false) {
+      res.status(403).json({
+        error: 'Las solicitudes en línea de visitas guiadas se encuentran pausadas.',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const date = sanitizeText(body.date, 20);
+    const timeSlot = sanitizeText(body.timeSlot, 20);
+    const configuredInsts =
+      store.systemConfig.inventoryInstitutions &&
+      store.systemConfig.inventoryInstitutions.length > 0
+        ? store.systemConfig.inventoryInstitutions
+        : DEFAULT_INSTITUTION_OPTIONS;
+    const requestedInst = sanitizeText(body.institution, 160);
+    const institution =
+      configuredInsts.find(
+        (i: string) =>
+          normalizeInstitutionNameKey(i) === normalizeInstitutionNameKey(requestedInst)
+      ) ||
+      requestedInst ||
+      configuredInsts[0] ||
+      DEFAULT_INSTITUTION;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: 'Seleccione una fecha válida para la visita.' });
+      return;
+    }
+    if (!timeSlot) {
+      res.status(400).json({ error: 'Seleccione un horario disponible.' });
+      return;
+    }
+
+    const visitorType = sanitizeGuidedTourVisitorType(body.visitorType);
+    const contactName = sanitizeText(body.contactName, 160);
+    const contactEmail = sanitizeText(body.contactEmail, 180).toLowerCase();
+    const contactPhone = sanitizeText(body.contactPhone, 60);
+    const groupName =
+      sanitizeText(body.groupName, 200) ||
+      (visitorType === 'Turista / Particular' ? contactName : '');
+
+    if (!contactName) {
+      res.status(400).json({ error: 'Indique el nombre del contacto o responsable.' });
+      return;
+    }
+    if (visitorType === 'Institución Educativa' && !groupName) {
+      res.status(400).json({
+        error: 'Indique el nombre de la institución educativa o plantel.',
+      });
+      return;
+    }
+    if (!contactEmail && !contactPhone) {
+      res.status(400).json({
+        error: 'Indique al menos un correo electrónico o teléfono/WhatsApp de contacto.',
+      });
+      return;
+    }
+    if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+      res.status(400).json({ error: 'El correo electrónico ingresado no es válido.' });
+      return;
+    }
+
+    const studentsCount =
+      visitorType === 'Institución Educativa'
+        ? parseOptionalCount(body.studentsCount, 300)
+        : undefined;
+    const companionsCount =
+      visitorType === 'Institución Educativa'
+        ? parseOptionalCount(body.companionsCount, 100)
+        : undefined;
+    const expectedInput = parseOptionalCount(body.expectedAttendees, 300);
+    const expectedAttendees = Math.max(
+      1,
+      expectedInput ??
+        ((studentsCount ?? 0) + (companionsCount ?? 0) > 0
+          ? (studentsCount ?? 0) + (companionsCount ?? 0)
+          : 1)
+    );
+
+    const dayAvail = computeGuidedTourDayAvailability(store, date, institution);
+    if (!dayAvail.isOpen) {
+      res.status(409).json({
+        error: dayAvail.reason || 'La fecha seleccionada no está disponible.',
+      });
+      return;
+    }
+    const slotInfo = dayAvail.slots.find((s) => s.time === timeSlot);
+    if (!slotInfo) {
+      res.status(409).json({
+        error: 'El horario seleccionado no se encuentra habilitado.',
+      });
+      return;
+    }
+    if (expectedAttendees > slotInfo.remainingAttendees) {
+      res.status(409).json({
+        error:
+          slotInfo.remainingAttendees === 0
+            ? `El horario ${timeSlot} ya alcanzó el cupo máximo (${dayAvail.maxAttendeesPerSlot} personas). Elija otro bloque o fecha.`
+            : `El horario ${timeSlot} solo tiene cupo para ${slotInfo.remainingAttendees} personas adicionales (máx. ${dayAvail.maxAttendeesPerSlot} por horario).`,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const tourCode = generateGuidedTourCode(
+      institution,
+      store.guidedTours ?? [],
+      Number(date.slice(0, 4)) || new Date().getFullYear(),
+      store.systemConfig.institutionSiglas
+    );
+    const educationLevel =
+      visitorType === 'Institución Educativa'
+        ? sanitizeGuidedTourEducationLevel(body.educationLevel) || 'Secundaria'
+        : undefined;
+
+    const newTour: GuidedTourRecord = {
+      id: `vis-${crypto.randomUUID().slice(0, 8)}`,
+      tourCode,
+      institution,
+      date,
+      timeSlot,
+      status: 'Pendiente',
+      originType: 'Reservación previa',
+      visitorType,
+      groupName: groupName || contactName,
+      ...(educationLevel ? { educationLevel } : {}),
+      ...(visitorType === 'Institución Educativa' && sanitizeText(body.gradeOrSemester, 120)
+        ? { gradeOrSemester: sanitizeText(body.gradeOrSemester, 120) }
+        : {}),
+      contactName,
+      ...(sanitizeText(body.contactIdNumber, 40)
+        ? { contactIdNumber: sanitizeText(body.contactIdNumber, 40) }
+        : {}),
+      ...(contactEmail ? { contactEmail } : {}),
+      ...(contactPhone ? { contactPhone } : {}),
+      ...(sanitizeText(body.originCity, 120)
+        ? { originCity: sanitizeText(body.originCity, 120) }
+        : {}),
+      ...(sanitizeText(body.originCountry, 120)
+        ? { originCountry: sanitizeText(body.originCountry, 120) }
+        : {}),
+      ...(sanitizeText(body.preferredLanguage, 60)
+        ? { preferredLanguage: sanitizeText(body.preferredLanguage, 60) }
+        : {}),
+      ...(studentsCount !== undefined ? { studentsCount } : {}),
+      ...(companionsCount !== undefined ? { companionsCount } : {}),
+      expectedAttendees,
+      ...(sanitizeText(body.interestNotes, 500)
+        ? { interestNotes: sanitizeText(body.interestNotes, 500) }
+        : {}),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      sheetsSyncStatus: store.googleSheets.webhookUrl ? 'Pendiente' : 'No configurado',
+    };
+
+    store.guidedTours = [newTour, ...(store.guidedTours ?? [])];
+
+    const directStatus = getDirectMailConfigStatus();
+    const hasValidEmail = Boolean(
+      contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)
+    );
+    let emailSent = false;
+    let confirmationEmailMode: 'smtp' | 'apps_script' | 'none' | 'error' = 'none';
+    let confirmationEmailMessage = '';
+
+    const runSheetsSync = async (): Promise<void> => {
+      if (!store.googleSheets.webhookUrl || !store.googleSheets.autoSync) {
+        return;
+      }
+      const syncRes = await syncSheetUpsert(
+        store.googleSheets.webhookUrl,
+        buildGuidedToursSheet([newTour], false)
+      );
+      newTour.sheetsSyncStatus = syncRes.ok ? 'Sincronizado' : 'Error';
+      if (syncRes.ok) {
+        newTour.sheetsSyncedAt = new Date().toISOString();
+        store.googleSheets.lastSyncAt = newTour.sheetsSyncedAt;
+      }
+      store.googleSheets.lastSyncStatus = syncRes.message;
+    };
+
+    const runEmailDelivery = async (): Promise<void> => {
+      if (!hasValidEmail) {
+        confirmationEmailMode = 'none';
+        confirmationEmailMessage =
+          'No se envió correo automático porque no se indicó una dirección de correo válida.';
+        return;
+      }
+
+      try {
+        const senderName =
+          (store.systemConfig.institutionName || '').trim() ||
+          'Acervo Histórico del Estado Zulia';
+        const emailPayload = buildGuidedTourConfirmationEmail({
+          tour: newTour,
+          systemConfig: store.systemConfig,
+          portalOrigin: resolvePortalBaseUrl(req),
+          slotEndTime: slotInfo.endTime,
+        });
+
+        let smtpErrorMessage = '';
+        if (directStatus.configured) {
+          const smtpRes = await sendSingleEmailViaDirectSmtp({
+            recipientEmail: contactEmail,
+            senderName,
+            subject: emailPayload.subject,
+            textBody: emailPayload.textBody,
+            htmlBody: emailPayload.htmlBody,
+            replyTo: store.systemConfig.email,
+          });
+          if (smtpRes.ok) {
+            emailSent = true;
+            confirmationEmailMode = 'smtp';
+            confirmationEmailMessage = `Enviamos la confirmación de su visita guiada a ${contactEmail}.`;
+            return;
+          }
+          smtpErrorMessage = smtpRes.message;
+          console.error(
+            `[guided-tour-email] Direct SMTP failed for ${newTour.tourCode}: ${smtpErrorMessage}`
+          );
+        }
+
+        if (store.googleSheets.webhookUrl) {
+          const scriptRes = await sendNewsletterViaGoogleAppsScript(
+            store.googleSheets.webhookUrl,
+            {
+              subject: emailPayload.subject,
+              htmlBody: emailPayload.htmlBody,
+              textBody: emailPayload.textBody,
+              senderName,
+              recipients: [
+                {
+                  email: contactEmail,
+                  name: newTour.contactName,
+                },
+              ],
+            }
+          );
+          if (scriptRes.ok && scriptRes.mailSupported === true) {
+            emailSent = true;
+            confirmationEmailMode = 'apps_script';
+            confirmationEmailMessage = `Enviamos la confirmación de su visita guiada a ${contactEmail}.`;
+            return;
+          }
+          if (scriptRes.ok && scriptRes.mailSupported !== true) {
+            console.error(
+              `[guided-tour-email] Apps Script did not report mailSupported=true for ${newTour.tourCode}.`
+            );
+            confirmationEmailMode = 'error';
+            confirmationEmailMessage =
+              'El correo no pudo enviarse porque el Web App de Google Apps Script no tiene activo el módulo de correo. Ejecute «autorizarEnvioCorreos» y publique una «Nueva versión», o configure GMAIL_USER y GMAIL_APP_PASSWORD en Vercel.';
+            return;
+          }
+          console.error(
+            `[guided-tour-email] Apps Script error for ${newTour.tourCode}: ${scriptRes.message}`
+          );
+          confirmationEmailMode = 'error';
+          confirmationEmailMessage = smtpErrorMessage
+            ? `${smtpErrorMessage} | Respaldo Apps Script: ${scriptRes.message}`
+            : /permission|MailApp|autoriz/i.test(scriptRes.message)
+              ? `${scriptRes.message} — Ejecute «autorizarEnvioCorreos» en Google Apps Script y publique una «Nueva versión».`
+              : scriptRes.message ||
+                'No fue posible enviar el correo de confirmación mediante Google Apps Script.';
+          return;
+        }
+
+        if (smtpErrorMessage) {
+          confirmationEmailMode = 'error';
+          confirmationEmailMessage = smtpErrorMessage;
+          return;
+        }
+
+        confirmationEmailMode = 'none';
+        confirmationEmailMessage =
+          'El servicio de correo aún no está configurado en el servidor (configure GMAIL_USER y GMAIL_APP_PASSWORD en Vercel o conecte Google Apps Script con permisos de correo).';
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'Error inesperado';
+        console.error(
+          `[guided-tour-email] Unexpected error for ${newTour.tourCode}: ${detail}`
+        );
+        emailSent = false;
+        confirmationEmailMode = 'error';
+        confirmationEmailMessage =
+          'No fue posible enviar el correo de confirmación en este momento.';
+      }
+    };
+
+    if (directStatus.configured) {
+      await Promise.all([runSheetsSync(), runEmailDelivery()]);
+    } else {
+      await runSheetsSync();
+      await runEmailDelivery();
+    }
+
+    writeStore(store);
+    markStoreHydratedNow();
+
+    res.status(201).json({
+      ok: true,
+      tour: newTour,
+      emailSent,
+      confirmationEmailMode,
+      confirmationEmailMessage,
+      message: `Solicitud de visita guiada registrada con el código ${newTour.tourCode}.`,
+    });
+  });
+
+  // Admin: List guided tours (scoped by institution)
+  app.get(
+    '/api/admin/guided-tours',
+    requireAdminAuth,
+    requirePermission('reservations', 'view'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const guidedTours = (store.guidedTours ?? []).filter((t) =>
+        isGuidedTourInStaffScope(t, profile)
+      );
+      res.json({ guidedTours });
+    }
+  );
+
+  // Admin: Create scheduled or walk-in (Sin cita previa) guided tour
+  app.post(
+    '/api/admin/guided-tours',
+    requireAdminAuth,
+    requirePermission('reservations', 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const body = req.body as Record<string, unknown>;
+
+      const institutionInput = sanitizeText(body.institution, 160);
+      const institution = profile.hasGlobalInstitutionAccess
+        ? institutionInput || DEFAULT_INSTITUTION
+        : profile.institution || DEFAULT_INSTITUTION;
+
+      const todayYmd = new Date().toISOString().slice(0, 10);
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(sanitizeText(body.date, 20))
+        ? sanitizeText(body.date, 20)
+        : todayYmd;
+      const timeSlot = sanitizeText(body.timeSlot, 20) || '09:00';
+      const originType: GuidedTourOriginType =
+        sanitizeText(body.originType, 40) === 'Reservación previa'
+          ? 'Reservación previa'
+          : 'Sin cita previa';
+      const visitorType = sanitizeGuidedTourVisitorType(body.visitorType);
+      const contactName = sanitizeText(body.contactName, 160);
+      const groupName =
+        sanitizeText(body.groupName, 200) ||
+        (visitorType === 'Turista / Particular' ? contactName : '');
+
+      if (!contactName && !groupName) {
+        res.status(400).json({
+          error: 'Indique al menos el nombre del contacto o de la institución/grupo.',
+        });
+        return;
+      }
+
+      const studentsCount = parseOptionalCount(body.studentsCount, 500);
+      const companionsCount = parseOptionalCount(body.companionsCount, 200);
+      const expectedInput = parseOptionalCount(body.expectedAttendees, 500);
+      const expectedAttendees = Math.max(
+        1,
+        expectedInput ??
+          ((studentsCount ?? 0) + (companionsCount ?? 0) > 0
+            ? (studentsCount ?? 0) + (companionsCount ?? 0)
+            : 1)
+      );
+      const actualAttendees = parseOptionalCount(body.actualAttendees, 500);
+      const defaultStatus: GuidedTourStatus =
+        originType === 'Sin cita previa' ? 'Realizada' : 'Confirmada';
+      const status = sanitizeGuidedTourStatus(body.status, defaultStatus);
+      const nowIso = new Date().toISOString();
+
+      const newTour: GuidedTourRecord = {
+        id: `vis-${crypto.randomUUID().slice(0, 8)}`,
+        tourCode: generateGuidedTourCode(
+          institution,
+          store.guidedTours ?? [],
+          Number(date.slice(0, 4)) || new Date().getFullYear(),
+          store.systemConfig.institutionSiglas
+        ),
+        institution,
+        date,
+        timeSlot,
+        status,
+        originType,
+        visitorType,
+        groupName: groupName || contactName,
+        ...(sanitizeGuidedTourEducationLevel(body.educationLevel)
+          ? { educationLevel: sanitizeGuidedTourEducationLevel(body.educationLevel) }
+          : {}),
+        ...(sanitizeText(body.gradeOrSemester, 120)
+          ? { gradeOrSemester: sanitizeText(body.gradeOrSemester, 120) }
+          : {}),
+        contactName: contactName || groupName,
+        ...(sanitizeText(body.contactIdNumber, 40)
+          ? { contactIdNumber: sanitizeText(body.contactIdNumber, 40) }
+          : {}),
+        ...(sanitizeText(body.contactEmail, 180)
+          ? { contactEmail: sanitizeText(body.contactEmail, 180).toLowerCase() }
+          : {}),
+        ...(sanitizeText(body.contactPhone, 60)
+          ? { contactPhone: sanitizeText(body.contactPhone, 60) }
+          : {}),
+        ...(sanitizeText(body.originCity, 120)
+          ? { originCity: sanitizeText(body.originCity, 120) }
+          : {}),
+        ...(sanitizeText(body.originCountry, 120)
+          ? { originCountry: sanitizeText(body.originCountry, 120) }
+          : {}),
+        ...(sanitizeText(body.preferredLanguage, 60)
+          ? { preferredLanguage: sanitizeText(body.preferredLanguage, 60) }
+          : {}),
+        ...(studentsCount !== undefined ? { studentsCount } : {}),
+        ...(companionsCount !== undefined ? { companionsCount } : {}),
+        expectedAttendees,
+        ...(actualAttendees !== undefined
+          ? { actualAttendees }
+          : status === 'Realizada'
+            ? { actualAttendees: expectedAttendees }
+            : {}),
+        ...(sanitizeText(body.interestNotes, 500)
+          ? { interestNotes: sanitizeText(body.interestNotes, 500) }
+          : {}),
+        ...(sanitizeText(body.assignedGuide, 160)
+          ? { assignedGuide: sanitizeText(body.assignedGuide, 160) }
+          : {}),
+        ...(sanitizeText(body.internalNotes, 1000)
+          ? { internalNotes: sanitizeText(body.internalNotes, 1000) }
+          : {}),
+        ...(sanitizeText(body.actualStartTime, 20)
+          ? { actualStartTime: sanitizeText(body.actualStartTime, 20) }
+          : {}),
+        ...(sanitizeText(body.actualEndTime, 20)
+          ? { actualEndTime: sanitizeText(body.actualEndTime, 20) }
+          : {}),
+        createdBy: profile.fullName,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        sheetsSyncStatus: store.googleSheets.webhookUrl ? 'Pendiente' : 'No configurado',
+      };
+
+      store.guidedTours = [newTour, ...(store.guidedTours ?? [])];
+
+      if (store.googleSheets.webhookUrl && store.googleSheets.autoSync) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildGuidedToursSheet([newTour], false)
+        );
+        newTour.sheetsSyncStatus = syncRes.ok ? 'Sincronizado' : 'Error';
+        if (syncRes.ok) {
+          newTour.sheetsSyncedAt = new Date().toISOString();
+          store.googleSheets.lastSyncAt = newTour.sheetsSyncedAt;
+        }
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.status(201).json({
+        ok: true,
+        tour: newTour,
+        guidedTours: (store.guidedTours ?? []).filter((t) =>
+          isGuidedTourInStaffScope(t, profile)
+        ),
+        googleSheets: store.googleSheets,
+        message: `Visita guiada ${newTour.tourCode} registrada correctamente.`,
+      });
+    }
+  );
+
+  // Admin: Update guided tour status, guide, actual attendees, times, notes
+  app.patch(
+    '/api/admin/guided-tours/:id',
+    requireAdminAuth,
+    requireAnyPermission(['reservations'], 'createEdit'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const idx = (store.guidedTours ?? []).findIndex((t) => t.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Visita guiada no encontrada.' });
+        return;
+      }
+      const existing = store.guidedTours[idx];
+      if (!isGuidedTourInStaffScope(existing, profile)) {
+        res.status(403).json({
+          error: 'No tiene permisos para modificar visitas de otra institución.',
+        });
+        return;
+      }
+
+      const body = req.body as Record<string, unknown>;
+      if (
+        body.status !== undefined &&
+        body.status !== existing.status &&
+        !profile.permissions.reservations.approveManage
+      ) {
+        res.status(403).json({
+          error: 'Su rol no tiene permisos para cambiar el estado de visitas guiadas.',
+        });
+        return;
+      }
+
+      const nextStatus =
+        body.status !== undefined
+          ? sanitizeGuidedTourStatus(body.status, existing.status)
+          : existing.status;
+
+      const nextActualAttendees =
+        body.actualAttendees !== undefined
+          ? body.actualAttendees === '' || body.actualAttendees === null
+            ? undefined
+            : parseOptionalCount(body.actualAttendees, 500)
+          : existing.actualAttendees;
+
+      const updated: GuidedTourRecord = {
+        ...existing,
+        status: nextStatus,
+        ...(body.date && /^\d{4}-\d{2}-\d{2}$/.test(sanitizeText(body.date, 20))
+          ? { date: sanitizeText(body.date, 20) }
+          : {}),
+        ...(body.timeSlot ? { timeSlot: sanitizeText(body.timeSlot, 20) } : {}),
+        ...(body.assignedGuide !== undefined
+          ? { assignedGuide: sanitizeText(body.assignedGuide, 160) || undefined }
+          : {}),
+        ...(body.internalNotes !== undefined
+          ? { internalNotes: sanitizeText(body.internalNotes, 1000) || undefined }
+          : {}),
+        ...(body.actualStartTime !== undefined
+          ? { actualStartTime: sanitizeText(body.actualStartTime, 20) || undefined }
+          : {}),
+        ...(body.actualEndTime !== undefined
+          ? { actualEndTime: sanitizeText(body.actualEndTime, 20) || undefined }
+          : {}),
+        actualAttendees:
+          nextActualAttendees !== undefined
+            ? nextActualAttendees
+            : nextStatus === 'Realizada'
+              ? existing.expectedAttendees
+              : undefined,
+        updatedAt: new Date().toISOString(),
+        sheetsSyncStatus: store.googleSheets.webhookUrl ? 'Pendiente' : 'No configurado',
+      };
+
+      store.guidedTours[idx] = updated;
+
+      if (store.googleSheets.webhookUrl && store.googleSheets.autoSync) {
+        const syncRes = await syncSheetUpsert(
+          store.googleSheets.webhookUrl,
+          buildGuidedToursSheet([updated], false)
+        );
+        updated.sheetsSyncStatus = syncRes.ok ? 'Sincronizado' : 'Error';
+        if (syncRes.ok) {
+          updated.sheetsSyncedAt = new Date().toISOString();
+          store.googleSheets.lastSyncAt = updated.sheetsSyncedAt;
+        }
+        store.googleSheets.lastSyncStatus = syncRes.message;
+      }
+
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        ok: true,
+        tour: updated,
+        guidedTours: (store.guidedTours ?? []).filter((t) =>
+          isGuidedTourInStaffScope(t, profile)
+        ),
+        googleSheets: store.googleSheets,
+      });
+    }
+  );
+
+  // Admin: Delete guided tour
+  app.delete(
+    '/api/admin/guided-tours/:id',
+    requireAdminAuth,
+    requirePermission('reservations', 'exportDelete'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const target = (store.guidedTours ?? []).find((t) => t.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Visita guiada no encontrada.' });
+        return;
+      }
+      if (!isGuidedTourInStaffScope(target, profile)) {
+        res.status(403).json({
+          error: 'No tiene permisos para eliminar visitas de otra institución.',
+        });
+        return;
+      }
+
+      store.guidedTours = (store.guidedTours ?? []).filter((t) => t.id !== req.params.id);
+
+      if (store.googleSheets.webhookUrl && store.googleSheets.autoSync) {
+        const delRes = await deleteGoogleSheetRows(
+          store.googleSheets.webhookUrl,
+          'Visitas_Guiadas',
+          'ID_Visita',
+          [target.id]
+        );
+        store.googleSheets.lastSyncStatus = delRes.message;
+      }
+
+      writeStore(store);
+      markStoreHydratedNow();
+
+      res.json({
+        ok: true,
+        guidedTours: (store.guidedTours ?? []).filter((t) =>
+          isGuidedTourInStaffScope(t, profile)
+        ),
+        googleSheets: store.googleSheets,
+      });
+    }
+  );
+
+  // Admin: Send custom/template email for a guided tour
+  app.post(
+    '/api/admin/guided-tours/:id/send-email',
+    requireAdminAuth,
+    requirePermission('reservations', 'approveManage'),
+    async (req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      const authReq = req as AuthenticatedRequest;
+      const profile = resolveStaffSessionProfile(store, authReq.adminStaff!);
+      const tour = (store.guidedTours ?? []).find((t) => t.id === req.params.id);
+      if (!tour) {
+        res.status(404).json({ error: 'Visita guiada no encontrada.' });
+        return;
+      }
+      if (!isGuidedTourInStaffScope(tour, profile)) {
+        res.status(403).json({
+          error: 'No tiene permisos para enviar correos a visitas de otra institución.',
+        });
+        return;
+      }
+
+      const recipientEmail = (tour.contactEmail || '').trim();
+      if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+        res.status(400).json({
+          error: 'Esta visita guiada no tiene un correo electrónico válido registrado.',
+        });
+        return;
+      }
+
+      const body = req.body as { subject?: unknown; messageBody?: unknown };
+      const subject = sanitizeText(body.subject, 220);
+      const messageBody =
+        typeof body.messageBody === 'string'
+          ? body.messageBody.replace(/\r\n/g, '\n').trim().slice(0, 8000)
+          : '';
+      if (!subject || !messageBody) {
+        res.status(400).json({
+          error: 'Complete el asunto y el mensaje antes de enviar.',
+        });
+        return;
+      }
+
+      const emailPayload = buildCustomGuidedTourEmail({
+        tour,
+        systemConfig: store.systemConfig,
+        subject,
+        messageBody,
+        portalOrigin: resolvePortalBaseUrl(req),
+      });
+
+      const directStatus = getDirectMailConfigStatus();
+      if (!directStatus.configured) {
+        res.status(400).json({
+          error:
+            'El motor de correo directo (GMAIL_USER / GMAIL_APP_PASSWORD) no está configurado en el servidor.',
+        });
+        return;
+      }
+
+      const smtpRes = await sendSingleEmailViaDirectSmtp({
+        recipientEmail,
+        senderName:
+          (store.systemConfig.institutionName || '').trim() ||
+          'Acervo Histórico del Estado Zulia',
+        subject: emailPayload.subject,
+        textBody: emailPayload.textBody,
+        htmlBody: emailPayload.htmlBody,
+        replyTo: store.systemConfig.email,
+      });
+
+      if (!smtpRes.ok) {
+        res.status(502).json({
+          error: smtpRes.message || 'No fue posible enviar el correo electrónico.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        message: `Correo enviado correctamente a ${recipientEmail}.`,
+      });
+    }
+  );
+
   // Admin: Update General System Configuration
   app.put(
     '/api/admin/system-config',
@@ -5443,6 +6378,20 @@ export function createApiApp(): express.Express {
         body.publicReservationsEnabled !== undefined
           ? Boolean(body.publicReservationsEnabled)
           : store.systemConfig.publicReservationsEnabled,
+      guidedToursEnabled:
+        body.guidedToursEnabled !== undefined
+          ? Boolean(body.guidedToursEnabled)
+          : store.systemConfig.guidedToursEnabled ?? true,
+      maxGuidedTourAttendeesPerSlot: (() => {
+        if (body.maxGuidedTourAttendeesPerSlot === undefined) {
+          return store.systemConfig.maxGuidedTourAttendeesPerSlot ?? 40;
+        }
+        const raw = Number(body.maxGuidedTourAttendeesPerSlot);
+        if (!Number.isFinite(raw)) {
+          return store.systemConfig.maxGuidedTourAttendeesPerSlot ?? 40;
+        }
+        return Math.max(1, Math.min(300, Math.round(raw)));
+      })(),
       inventoryClasses: (() => {
         const current = store.systemConfig.inventoryClasses ?? [
           'Libro',

@@ -4,6 +4,7 @@ import {
   BookOpen,
   Cake,
   FilePlus2,
+  Landmark,
   Mail,
   Megaphone,
   RefreshCw,
@@ -17,6 +18,7 @@ import type {
   ExternalGazetteAnalyticsBucket,
   ExternalGazettesAnalyticsResponse,
   ExternalSheetSourceConfig,
+  GuidedTourRecord,
   InventoryRecord,
   NewsletterSubscriberRecord,
   ReadingRoomLoan,
@@ -40,6 +42,7 @@ interface AdminDashboardTabProps {
   blogPosts: BlogArticleRecord[];
   pressPosts?: BlogArticleRecord[];
   inventory?: InventoryRecord[];
+  guidedTours?: GuidedTourRecord[];
   newsletterSubscribers?: NewsletterSubscriberRecord[];
   availability: AvailabilityConfig | null;
   externalGazetteSources?: ExternalSheetSourceConfig[];
@@ -93,6 +96,7 @@ export function AdminDashboardTab({
   blogPosts,
   pressPosts = [],
   inventory = [],
+  guidedTours = [],
   newsletterSubscribers = [],
   availability,
   externalGazetteSources = [],
@@ -764,6 +768,44 @@ export function AdminDashboardTab({
             {analytics.publishedPressCount} Prensa
           </p>
         </div>
+      </div>
+
+      {/* Guided Tours Compact Summary Strip */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3">
+          <div className="w-10 h-10 rounded-md bg-[#F9F9F7] border border-[#E2E8F0] flex items-center justify-center shrink-0">
+            <Landmark className="w-5 h-5 text-[#B48A3E]" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="font-serif text-base font-semibold text-[#1A1A1A]">
+              Visitas Guiadas Institucionales y Turísticas
+            </h2>
+            <p className="text-xs text-[#4A5568] tabular-nums">
+              {guidedTours.length} {guidedTours.length === 1 ? 'visita registrada' : 'visitas registradas'} ·{' '}
+              {guidedTours.filter((t) => t.status === 'Pendiente' || t.status === 'Confirmada').length} próximas/pendientes ·{' '}
+              {guidedTours.filter((t) => t.status === 'Realizada').length} realizadas ·{' '}
+              {guidedTours
+                .filter((t) => t.status === 'Realizada')
+                .reduce(
+                  (sum, t) => sum + (Number(t.actualAttendees ?? t.expectedAttendees) || 0),
+                  0
+                )
+                .toLocaleString('es-VE')}{' '}
+              personas atendidas
+              {guidedTours.filter((t) => t.originType === 'Sin cita previa').length > 0
+                ? ` · ${guidedTours.filter((t) => t.originType === 'Sin cita previa').length} sin cita previa`
+                : ''}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab('reservations')}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#E2E8F0] hover:border-[#0F2C59] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start md:self-auto"
+        >
+          <span>Gestionar en CRM</span>
+          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
       </div>
 
       {/* Institutional Inventory Distribution */}

@@ -24,6 +24,7 @@ import type {
   AvailabilityConfig,
   BlogArticleRecord,
   GoogleSheetsConfig,
+  GuidedTourRecord,
   HeritageReportRecord,
   HeritageReportSource,
   HeritageReportStatus,
@@ -115,6 +116,8 @@ const DEFAULT_SYSTEM_CONFIG_FALLBACK: SystemGeneralConfig = {
   glovesForPre1900: true,
   autoCreateLoanOnCheckIn: true,
   publicReservationsEnabled: true,
+  guidedToursEnabled: true,
+  maxGuidedTourAttendeesPerSlot: 40,
   inventoryInstitutions: [
     'Acervo Histórico',
     'Casa de la Capitulación',
@@ -339,6 +342,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
   const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>([]);
   const [heritageReports, setHeritageReports] = useState<HeritageReportRecord[]>([]);
+  const [guidedTours, setGuidedTours] = useState<GuidedTourRecord[]>([]);
 
   // Cross-tab selections and async flags
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
@@ -480,6 +484,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
           staffAccounts: StaffAccount[];
           messageTemplates?: MessageTemplate[];
           heritageReports?: HeritageReportRecord[];
+          guidedTours?: GuidedTourRecord[];
           mailTransport?: {
             configured: boolean;
             senderEmail: string;
@@ -617,6 +622,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         setStaffAccounts(data.staffAccounts ?? []);
         setMessageTemplates(data.messageTemplates ?? []);
         setHeritageReports(data.heritageReports ?? []);
+        setGuidedTours(data.guidedTours ?? []);
         if (data.mailTransport) {
           setMailTransport(data.mailTransport);
         }
@@ -2552,6 +2558,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         staffAccounts?: StaffAccount[];
         messageTemplates?: MessageTemplate[];
         heritageReports?: HeritageReportRecord[];
+        guidedTours?: GuidedTourRecord[];
         googleSheets?: GoogleSheetsConfig;
         error?: string;
       };
@@ -2594,6 +2601,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
       }
       if (Array.isArray(data.heritageReports)) {
         setHeritageReports(data.heritageReports);
+      }
+      if (Array.isArray(data.guidedTours)) {
+        setGuidedTours(data.guidedTours);
       }
       if (data.googleSheets) setSheetsConfig(data.googleSheets);
       setStatusFeedback(
@@ -2768,6 +2778,193 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
         };
       }
       setStatusFeedback(data.message || 'Correo enviado al usuario correctamente.');
+      return {
+        ok: true,
+        message: data.message || 'Correo enviado correctamente.',
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Error de conexión al enviar el correo electrónico.',
+      };
+    }
+  };
+
+  // --- Handlers: Guided Tours ---
+  const handleCreateGuidedTour = async (
+    payload: Partial<GuidedTourRecord>
+  ): Promise<{ ok: boolean; message?: string }> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch('/api/admin/guided-tours', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, message: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        tour?: GuidedTourRecord;
+        guidedTours?: GuidedTourRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.tour) {
+        const msg = data.error || 'No se pudo registrar la visita guiada.';
+        setStatusError(msg);
+        return { ok: false, message: msg };
+      }
+      if (Array.isArray(data.guidedTours)) {
+        setGuidedTours(data.guidedTours);
+      } else {
+        setGuidedTours((prev) => [data.tour!, ...prev]);
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        data.message ||
+          `Visita guiada ${data.tour.tourCode} registrada (${data.tour.status}).`
+      );
+      notifySyncChange('admin');
+      return { ok: true, message: data.message || `Visita ${data.tour.tourCode} registrada.` };
+    } catch {
+      const msg = 'Error de conexión al registrar la visita guiada.';
+      setStatusError(msg);
+      return { ok: false, message: msg };
+    }
+  };
+
+  const handleUpdateGuidedTour = async (
+    id: string,
+    payload: Partial<GuidedTourRecord>
+  ): Promise<{ ok: boolean; message?: string }> => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/guided-tours/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, message: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        tour?: GuidedTourRecord;
+        guidedTours?: GuidedTourRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.tour) {
+        const msg = data.error || 'No se pudo actualizar la visita guiada.';
+        setStatusError(msg);
+        return { ok: false, message: msg };
+      }
+      if (Array.isArray(data.guidedTours)) {
+        setGuidedTours(data.guidedTours);
+      } else {
+        setGuidedTours((prev) =>
+          prev.map((item) => (item.id === id ? data.tour! : item))
+        );
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback(
+        `Visita guiada ${data.tour.tourCode} actualizada (${data.tour.status}).`
+      );
+      notifySyncChange('admin');
+      return { ok: true, message: `Visita ${data.tour.tourCode} actualizada.` };
+    } catch {
+      const msg = 'Error de conexión al actualizar la visita guiada.';
+      setStatusError(msg);
+      return { ok: false, message: msg };
+    }
+  };
+
+  const handleDeleteGuidedTour = async (id: string) => {
+    setStatusFeedback('');
+    setStatusError('');
+    try {
+      const res = await fetch(`/api/admin/guided-tours/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      if (res.status === 401) {
+        setAuthToken('');
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        guidedTours?: GuidedTourRecord[];
+        googleSheets?: GoogleSheetsConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusError(data.error || 'No se pudo eliminar la visita guiada.');
+        return;
+      }
+      if (Array.isArray(data.guidedTours)) {
+        setGuidedTours(data.guidedTours);
+      } else {
+        setGuidedTours((prev) => prev.filter((item) => item.id !== id));
+      }
+      if (data.googleSheets) setSheetsConfig(data.googleSheets);
+      setStatusFeedback('Visita guiada eliminada del CRM.');
+      notifySyncChange('admin');
+    } catch {
+      setStatusError('Error de conexión al eliminar la visita guiada.');
+    }
+  };
+
+  const handleSendGuidedTourEmail = async (
+    id: string,
+    payload: { subject: string; messageBody: string }
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!authToken) {
+      return { ok: false, message: 'Sesión expirada. Ingrese nuevamente.' };
+    }
+    try {
+      const res = await fetch(
+        `/api/admin/guided-tours/${encodeURIComponent(id)}/send-email`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (res.status === 401) {
+        setAuthToken('');
+        return { ok: false, message: 'Su sesión expiró. Ingrese nuevamente.' };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || data.ok === false) {
+        return {
+          ok: false,
+          message:
+            data.error ||
+            data.message ||
+            'No se pudo enviar el correo sobre la visita guiada.',
+        };
+      }
+      setStatusFeedback(data.message || 'Correo enviado al solicitante correctamente.');
       return {
         ok: true,
         message: data.message || 'Correo enviado correctamente.',
@@ -3608,6 +3805,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               blogPosts={blogPosts}
               pressPosts={pressPosts}
               inventory={inventory}
+              guidedTours={guidedTours}
               newsletterSubscribers={newsletterSubscribers}
               availability={availability}
               externalGazetteSources={systemConfig.externalGazetteSources}
@@ -3667,7 +3865,16 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               }}
               messageTemplates={messageTemplates}
               institutionName={systemConfig.institutionName}
+              institutionCity={systemConfig.city}
+              institutionAddress={systemConfig.address}
+              institutionPhone={systemConfig.phone}
+              institutionEmail={systemConfig.email}
               onSendReservationEmail={handleSendReservationEmail}
+              guidedTours={guidedTours}
+              onCreateGuidedTour={handleCreateGuidedTour}
+              onUpdateGuidedTour={handleUpdateGuidedTour}
+              onDeleteGuidedTour={handleDeleteGuidedTour}
+              onSendGuidedTourEmail={handleSendGuidedTourEmail}
             />
           )}
 
@@ -3772,6 +3979,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               pressPosts={pressPosts}
               inventory={inventory}
               heritageReports={heritageReports}
+              guidedTours={guidedTours}
               newsletterSubscribers={newsletterSubscribers}
               newsletterCampaigns={newsletterCampaigns}
               pressCampaigns={pressCampaigns}

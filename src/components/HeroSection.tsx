@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarCheck, Search } from 'lucide-react';
+import { ArrowRight, CalendarCheck, Compass, Search } from 'lucide-react';
 import { HERO_MEDIA } from '../data/collections';
 import { ArchivalImage } from './ArchivalImage';
 
@@ -8,6 +8,7 @@ interface HeroSectionProps {
   hours: string;
   onOpenSearchSubpage: () => void;
   onOpenReservationModal: () => void;
+  onOpenGuidedTourModal?: () => void;
 }
 
 export function HeroSection({
@@ -16,6 +17,7 @@ export function HeroSection({
   hours,
   onOpenSearchSubpage,
   onOpenReservationModal,
+  onOpenGuidedTourModal,
 }: HeroSectionProps) {
   return (
     <section id="inicio" className="pt-6 pb-8 sm:pt-10 sm:pb-14 lg:pt-14 lg:pb-16">
@@ -51,6 +53,17 @@ export function HeroSection({
                 <CalendarCheck className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
                 <span>Solicitar turno en sala</span>
               </button>
+
+              {onOpenGuidedTourModal && (
+                <button
+                  type="button"
+                  onClick={onOpenGuidedTourModal}
+                  className="w-full sm:w-auto justify-center inline-flex items-center gap-2 px-5 py-2.5 sm:py-3 text-sm font-medium text-[#0F2C59] bg-[#F9F9F7] border border-[#B48A3E]/60 hover:bg-[#0F2C59] hover:text-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Compass className="w-4 h-4 text-[#B48A3E]" aria-hidden="true" />
+                  <span>Agendar visita guiada</span>
+                </button>
+              )}
             </div>
 
             <div className="mt-5 sm:mt-8 pt-4 sm:pt-6 border-t border-[#E2E8F0] flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1.5 sm:gap-y-2 text-xs sm:text-sm text-[#4A5568]">

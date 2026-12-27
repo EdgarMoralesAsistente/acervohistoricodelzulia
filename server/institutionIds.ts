@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+  GuidedTourRecord,
   InventoryRecord,
   ReadingRoomLoan,
   ReadingRoomReservation,
@@ -255,6 +256,25 @@ export function generateLoanCode(
   }
   const suffix = crypto.randomInt(10000, 99999);
   return `PRE-${siglas}-${year}-${suffix}`;
+}
+
+export function generateGuidedTourCode(
+  institution: string | undefined,
+  existingTours: Pick<GuidedTourRecord, 'tourCode'>[],
+  year = new Date().getFullYear(),
+  customSiglas?: Record<string, string>
+): string {
+  const siglas = getInstitutionSiglas(institution, customSiglas);
+  const existingSet = new Set(existingTours.map((t) => t.tourCode.toLowerCase()));
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const rand = Math.floor(1000 + Math.random() * 9000);
+    const candidate = `VIS-${siglas}-${year}-${rand}`;
+    if (!existingSet.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  const suffix = crypto.randomInt(10000, 99999);
+  return `VIS-${siglas}-${year}-${suffix}`;
 }
 
 export function generateRegisteredUserId(

@@ -26,6 +26,11 @@ import type {
   EmailCampaignBlock,
   EmailCampaignBlockType,
   ExternalSheetSourceConfig,
+  GuidedTourEducationLevel,
+  GuidedTourOriginType,
+  GuidedTourRecord,
+  GuidedTourStatus,
+  GuidedTourVisitorType,
   HeritageReportRecord,
   HeritageReportSource,
   HeritageReportStatus,
@@ -63,7 +68,8 @@ export type GoogleSheetTableName =
   | 'Roles'
   | 'Configuracion'
   | 'Plantillas'
-  | 'Informes_Patrimonio';
+  | 'Informes_Patrimonio'
+  | 'Visitas_Guiadas';
 
 export interface GoogleSheetSyncPayload {
   sheetName: GoogleSheetTableName;
@@ -746,6 +752,14 @@ export function buildConfigSheet(
       systemConfig.publicReservationsEnabled ? 'Sí' : 'No',
     ],
     [
+      'Visitas_Guiadas_Habilitadas',
+      systemConfig.guidedToursEnabled !== false ? 'Sí' : 'No',
+    ],
+    [
+      'Max_Personas_Visita_Guiada',
+      Math.max(1, Math.min(300, Number(systemConfig.maxGuidedTourAttendeesPerSlot) || 40)),
+    ],
+    [
       'Dias_Habilitados_Semana',
       forceSheetTextCell(
         [...availability.enabledWeekdays]
@@ -1091,6 +1105,86 @@ export function buildHeritageReportsSheet(
   };
 }
 
+const GUIDED_TOURS_HEADERS = [
+  'ID_Visita',
+  'Codigo_Visita',
+  'Institucion',
+  'Fecha',
+  'Horario',
+  'Estado',
+  'Origen',
+  'Tipo_Visitante',
+  'Grupo_Institucion',
+  'Nivel_Educativo',
+  'Grado_Semestre',
+  'Contacto_Nombre',
+  'Cedula_Contacto',
+  'Email_Contacto',
+  'Telefono_Contacto',
+  'Ciudad_Procedencia',
+  'Pais_Procedencia',
+  'Idioma_Preferido',
+  'Cant_Estudiantes',
+  'Cant_Acompanantes',
+  'Asistentes_Esperados',
+  'Asistentes_Reales',
+  'Guia_Asignado',
+  'Hora_Inicio_Real',
+  'Hora_Cierre_Real',
+  'Interes_Motivo',
+  'Observaciones_Internas',
+  'Creado_Por',
+  'Fecha_Creacion',
+  'Ultima_Actualizacion',
+];
+
+export function buildGuidedToursSheet(
+  tours: GuidedTourRecord[],
+  replaceAll = false
+): GoogleSheetSyncPayload {
+  return {
+    sheetName: 'Visitas_Guiadas',
+    keyField: 'ID_Visita',
+    headers: GUIDED_TOURS_HEADERS,
+    rows: tours.map((t) => ({
+      ID_Visita: sanitizeSheetCell(t.id),
+      Codigo_Visita: sanitizeSheetCell(t.tourCode),
+      Institucion: sanitizeSheetCell(t.institution),
+      Fecha: sanitizeSheetCell(t.date),
+      Horario: sanitizeSheetCell(t.timeSlot),
+      Estado: sanitizeSheetCell(t.status),
+      Origen: sanitizeSheetCell(t.originType),
+      Tipo_Visitante: sanitizeSheetCell(t.visitorType),
+      Grupo_Institucion: sanitizeSheetCell(t.groupName),
+      Nivel_Educativo: sanitizeSheetCell(t.educationLevel || ''),
+      Grado_Semestre: sanitizeSheetCell(t.gradeOrSemester || ''),
+      Contacto_Nombre: sanitizeSheetCell(t.contactName),
+      Cedula_Contacto: sanitizeSheetCell(t.contactIdNumber || ''),
+      Email_Contacto: sanitizeSheetCell(t.contactEmail || ''),
+      Telefono_Contacto: sanitizeSheetCell(t.contactPhone || ''),
+      Ciudad_Procedencia: sanitizeSheetCell(t.originCity || ''),
+      Pais_Procedencia: sanitizeSheetCell(t.originCountry || ''),
+      Idioma_Preferido: sanitizeSheetCell(t.preferredLanguage || ''),
+      Cant_Estudiantes:
+        t.studentsCount !== undefined ? Number(t.studentsCount) : '',
+      Cant_Acompanantes:
+        t.companionsCount !== undefined ? Number(t.companionsCount) : '',
+      Asistentes_Esperados: Number(t.expectedAttendees) || 1,
+      Asistentes_Reales:
+        t.actualAttendees !== undefined ? Number(t.actualAttendees) : '',
+      Guia_Asignado: sanitizeSheetCell(t.assignedGuide || ''),
+      Hora_Inicio_Real: sanitizeSheetCell(t.actualStartTime || ''),
+      Hora_Cierre_Real: sanitizeSheetCell(t.actualEndTime || ''),
+      Interes_Motivo: sanitizeSheetCell(t.interestNotes || ''),
+      Observaciones_Internas: sanitizeSheetCell(t.internalNotes || ''),
+      Creado_Por: sanitizeSheetCell(t.createdBy || ''),
+      Fecha_Creacion: sanitizeSheetCell(t.createdAt),
+      Ultima_Actualizacion: sanitizeSheetCell(t.updatedAt),
+    })),
+    replaceAll,
+  };
+}
+
 export function buildAllBackendSheets(
   store: ArchiveStoreState
 ): GoogleSheetSyncPayload[] {
@@ -1109,6 +1203,7 @@ export function buildAllBackendSheets(
     buildConfigSheet(store.systemConfig, store.availability),
     buildTemplatesSheet(store.messageTemplates ?? [], true),
     buildHeritageReportsSheet(store.heritageReports ?? [], true),
+    buildGuidedToursSheet(store.guidedTours ?? [], true),
   ];
 }
 
@@ -2447,6 +2542,15 @@ export function parseSystemConfigFromConfigRows(
       'Reservas_Publicas_Habilitadas',
       current.publicReservationsEnabled
     ),
+    guidedToursEnabled: parseBool(
+      'Visitas_Guiadas_Habilitadas',
+      current.guidedToursEnabled ?? true
+    ),
+    maxGuidedTourAttendeesPerSlot: (() => {
+      const raw = Number(byKey.get('Max_Personas_Visita_Guiada'));
+      if (Number.isFinite(raw) && raw >= 1 && raw <= 300) return Math.round(raw);
+      return current.maxGuidedTourAttendeesPerSlot ?? 40;
+    })(),
     inventoryClasses: (() => {
       const defaultTypes = ['Libro', 'Revista', 'Documento', 'Foto', 'Mapa', 'Plano'];
       const rawNew = byKey.get('Tipos_Registro_Inventario');
@@ -3489,6 +3593,127 @@ export function parseHeritageReportsSheetRows(
       ...(lastSentAt ? { lastSentAt } : {}),
       ...(lastSentChannel ? { lastSentChannel } : {}),
       ...(lastSentTo ? { lastSentTo } : {}),
+    });
+  }
+
+  return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function parseGuidedToursSheetRows(
+  rows: Array<Record<string, string>>
+): GuidedTourRecord[] {
+  const result: GuidedTourRecord[] = [];
+  const seen = new Set<string>();
+
+  for (const row of rows) {
+    const id = getRowCell(row, 'ID_Visita');
+    const tourCode = getRowCell(row, 'Codigo_Visita') || id;
+    const contactName = getRowCell(row, 'Contacto_Nombre');
+    const groupName = getRowCell(row, 'Grupo_Institucion');
+    if (!id || (!contactName && !groupName) || seen.has(id)) continue;
+    seen.add(id);
+
+    const rawStatus = getRowCell(row, 'Estado');
+    const status: GuidedTourStatus =
+      rawStatus === 'Confirmada' ||
+      rawStatus === 'En recorrido' ||
+      rawStatus === 'Realizada' ||
+      rawStatus === 'Cancelada'
+        ? rawStatus
+        : 'Pendiente';
+
+    const rawOrigin = getRowCell(row, 'Origen');
+    const originType: GuidedTourOriginType =
+      rawOrigin === 'Sin cita previa' ? 'Sin cita previa' : 'Reservación previa';
+
+    const rawVisitorType = getRowCell(row, 'Tipo_Visitante');
+    const visitorType: GuidedTourVisitorType =
+      rawVisitorType === 'Institución Educativa'
+        ? 'Institución Educativa'
+        : 'Turista / Particular';
+
+    const rawLevel = getRowCell(row, 'Nivel_Educativo');
+    const educationLevel: GuidedTourEducationLevel | undefined =
+      rawLevel === 'Primaria' ||
+      rawLevel === 'Secundaria' ||
+      rawLevel === 'Universitario' ||
+      rawLevel === 'Mixto / Otro'
+        ? rawLevel
+        : undefined;
+
+    const parseOptNum = (val: string): number | undefined => {
+      if (!val.trim()) return undefined;
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined;
+    };
+
+    const studentsCount = parseOptNum(getRowCell(row, 'Cant_Estudiantes'));
+    const companionsCount = parseOptNum(getRowCell(row, 'Cant_Acompanantes'));
+    const expectedRaw = parseOptNum(getRowCell(row, 'Asistentes_Esperados'));
+    const actualAttendees = parseOptNum(getRowCell(row, 'Asistentes_Reales'));
+
+    const createdAt = getRowCell(row, 'Fecha_Creacion') || new Date().toISOString();
+    const updatedAt = getRowCell(row, 'Ultima_Actualizacion') || createdAt;
+
+    result.push({
+      id,
+      tourCode,
+      institution: getRowCell(row, 'Institucion') || DEFAULT_INSTITUTION,
+      date: getRowCell(row, 'Fecha') || createdAt.slice(0, 10),
+      timeSlot: getRowCell(row, 'Horario') || '09:00',
+      status,
+      originType,
+      visitorType,
+      groupName: groupName || contactName || 'Visitantes',
+      ...(educationLevel ? { educationLevel } : {}),
+      ...(getRowCell(row, 'Grado_Semestre')
+        ? { gradeOrSemester: getRowCell(row, 'Grado_Semestre') }
+        : {}),
+      contactName: contactName || groupName || 'Visitante',
+      ...(getRowCell(row, 'Cedula_Contacto')
+        ? { contactIdNumber: getRowCell(row, 'Cedula_Contacto') }
+        : {}),
+      ...(getRowCell(row, 'Email_Contacto')
+        ? { contactEmail: getRowCell(row, 'Email_Contacto') }
+        : {}),
+      ...(getRowCell(row, 'Telefono_Contacto')
+        ? { contactPhone: getRowCell(row, 'Telefono_Contacto') }
+        : {}),
+      ...(getRowCell(row, 'Ciudad_Procedencia')
+        ? { originCity: getRowCell(row, 'Ciudad_Procedencia') }
+        : {}),
+      ...(getRowCell(row, 'Pais_Procedencia')
+        ? { originCountry: getRowCell(row, 'Pais_Procedencia') }
+        : {}),
+      ...(getRowCell(row, 'Idioma_Preferido')
+        ? { preferredLanguage: getRowCell(row, 'Idioma_Preferido') }
+        : {}),
+      ...(studentsCount !== undefined ? { studentsCount } : {}),
+      ...(companionsCount !== undefined ? { companionsCount } : {}),
+      expectedAttendees: Math.max(1, expectedRaw ?? 1),
+      ...(actualAttendees !== undefined ? { actualAttendees } : {}),
+      ...(getRowCell(row, 'Interes_Motivo')
+        ? { interestNotes: getRowCell(row, 'Interes_Motivo') }
+        : {}),
+      ...(getRowCell(row, 'Guia_Asignado')
+        ? { assignedGuide: getRowCell(row, 'Guia_Asignado') }
+        : {}),
+      ...(getRowCell(row, 'Observaciones_Internas')
+        ? { internalNotes: getRowCell(row, 'Observaciones_Internas') }
+        : {}),
+      ...(getRowCell(row, 'Hora_Inicio_Real')
+        ? { actualStartTime: getRowCell(row, 'Hora_Inicio_Real') }
+        : {}),
+      ...(getRowCell(row, 'Hora_Cierre_Real')
+        ? { actualEndTime: getRowCell(row, 'Hora_Cierre_Real') }
+        : {}),
+      ...(getRowCell(row, 'Creado_Por')
+        ? { createdBy: getRowCell(row, 'Creado_Por') }
+        : {}),
+      createdAt,
+      updatedAt,
+      sheetsSyncStatus: 'Sincronizado',
+      sheetsSyncedAt: updatedAt,
     });
   }
 

@@ -28,6 +28,7 @@ import { HistoricalBulletinSection } from './components/HistoricalBulletinSectio
 import { InstitutionalMetrics } from './components/InstitutionalMetrics';
 import { PressEventsSection } from './components/PressEventsSection';
 import { ReservationModal } from './components/ReservationModal';
+import { GuidedTourModal } from './components/GuidedTourModal';
 import { ScientificArticleRecordModal } from './components/ScientificArticleRecordModal';
 import {
   ARCHIVAL_DOCUMENTS,
@@ -139,7 +140,11 @@ export default function App() {
     ArchiveNetworkMember[]
   >(DEFAULT_ARCHIVE_NETWORK);
   const [institutionInfo, setInstitutionInfo] = useState<
-    InstitutionInfo & { publicReservationsEnabled?: boolean }
+    InstitutionInfo & {
+      publicReservationsEnabled?: boolean;
+      guidedToursEnabled?: boolean;
+      maxGuidedTourAttendeesPerSlot?: number;
+    }
   >(INSTITUTION_INFO);
   const [externalGazetteSources, setExternalGazetteSources] = useState<
     PublicExternalGazetteSource[]
@@ -166,6 +171,7 @@ export default function App() {
   const [maxBasketItems, setMaxBasketItems] = useState<number>(5);
   const [basketWarning, setBasketWarning] = useState<string>('');
   const [reservationOpen, setReservationOpen] = useState<boolean>(false);
+  const [guidedTourOpen, setGuidedTourOpen] = useState<boolean>(false);
   const [showScrollTop, setShowScrollTop] = useState<boolean>(false);
 
   useEffect(() => {
@@ -348,7 +354,11 @@ export default function App() {
           pressAuthors?: string[];
           archiveNetwork?: ArchiveNetworkMember[];
           externalGazetteSources?: PublicExternalGazetteSource[];
-          institution?: InstitutionInfo & { publicReservationsEnabled?: boolean };
+          institution?: InstitutionInfo & {
+            publicReservationsEnabled?: boolean;
+            guidedToursEnabled?: boolean;
+            maxGuidedTourAttendeesPerSlot?: number;
+          };
         };
         if (Array.isArray(contentData.blogPosts)) {
           setPublishedBlogPosts(contentData.blogPosts);
@@ -1113,6 +1123,7 @@ export default function App() {
               hours={institutionInfo.hours}
               onOpenSearchSubpage={handleOpenSearchSubpage}
               onOpenReservationModal={() => setReservationOpen(true)}
+              onOpenGuidedTourModal={() => setGuidedTourOpen(true)}
             />
 
             <InstitutionalMetrics onSelectInstitution={handleSelectInstitutionBranch} />
@@ -1341,6 +1352,23 @@ export default function App() {
         }}
         onReservationCreated={() => void loadPublicState()}
         onClose={() => setReservationOpen(false)}
+      />
+
+      <GuidedTourModal
+        isOpen={guidedTourOpen}
+        configuredInstitutions={
+          availableInstitutions.length > 0
+            ? availableInstitutions
+            : configuredInstitutions
+        }
+        guidedToursEnabled={institutionInfo.guidedToursEnabled ?? true}
+        maxAttendeesFallback={institutionInfo.maxGuidedTourAttendeesPerSlot ?? 40}
+        institutionName={institutionInfo.name}
+        institutionCity={institutionInfo.city}
+        institutionAddress={institutionInfo.address}
+        institutionPhone={institutionInfo.phone}
+        institutionEmail={institutionInfo.email}
+        onClose={() => setGuidedTourOpen(false)}
       />
 
       {unsubscribeModal?.open && (

@@ -83,7 +83,7 @@ function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
-      'La clave GEMINI_API_KEY no está configurada en el servidor. Verifíquela en Settings > Secrets.'
+      'Falta configurar la clave GEMINI_API_KEY en el servidor (en Vercel: Settings > Environment Variables, luego hacer Redeploy).'
     );
   }
   return new GoogleGenAI({
@@ -136,10 +136,10 @@ function formatGeminiErrorMessage(err: unknown): string {
     lower.includes('permission_denied') ||
     lower.includes('403')
   ) {
-    return 'Error de autenticación con Gemini API. Verifique la clave GEMINI_API_KEY en Settings > Secrets.';
+    return 'Error de autenticación con el servicio de redacción inteligente. Verifique que la variable GEMINI_API_KEY sea válida en Vercel (Settings > Environment Variables) y vuelva a desplegar.';
   }
   if (lower.includes('resource_exhausted') || lower.includes('429')) {
-    return 'Se alcanzó temporalmente el límite de cuota de Gemini API. Intente nuevamente en unos momentos o verifique la facturación de su clave en Settings > Secrets.';
+    return 'Se alcanzó temporalmente el límite de cuota del servicio de redacción inteligente. Intente nuevamente en unos momentos o verifique el estado de su clave GEMINI_API_KEY.';
   }
   if (isTransientGeminiError(err)) {
     return 'El servicio de redacción inteligente está experimentando alta demanda temporal en este momento. Espere unos segundos y vuelva a pulsar «Redactar informe narrativo».';

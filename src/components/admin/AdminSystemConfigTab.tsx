@@ -173,7 +173,8 @@ const APPS_SCRIPT_TEMPLATE = `var ALL_SHEETS = [
   'Roles',
   'Configuracion',
   'Plantillas',
-  'Informes_Patrimonio'
+  'Informes_Patrimonio',
+  'Visitas_Guiadas'
 ];
 
 function autorizarEnvioCorreos() {
@@ -3469,6 +3470,10 @@ export function AdminSystemConfigTab({
                   label: 'Permitir nuevas reservaciones desde el portal público',
                 },
                 {
+                  key: 'guidedToursEnabled' as const,
+                  label: 'Habilitar solicitudes públicas de Visitas Guiadas',
+                },
+                {
                   key: 'autoCreateLoanOnCheckIn' as const,
                   label: 'Crear préstamo automático al pasar una reserva a «En sala»',
                 },
@@ -3495,7 +3500,11 @@ export function AdminSystemConfigTab({
                 >
                   <input
                     type="checkbox"
-                    checked={systemConfig[rule.key]}
+                    checked={
+                      rule.key === 'guidedToursEnabled'
+                        ? systemConfig.guidedToursEnabled !== false
+                        : Boolean(systemConfig[rule.key])
+                    }
                     onChange={(e) =>
                       onChangeSystemConfig({
                         ...systemConfig,
@@ -3879,6 +3888,57 @@ export function AdminSystemConfigTab({
                 }
                 className="w-28 px-3 py-2 text-sm font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A]"
               />
+
+              <div className="pt-3 border-t border-[#E2E8F0]">
+                <label
+                  htmlFor="admin-max-tour-attendees"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#4A5568]"
+                >
+                  Cupo máximo por horario (Visitas Guiadas)
+                </label>
+                <div className="mt-1.5 flex items-center gap-2.5">
+                  <input
+                    id="admin-max-tour-attendees"
+                    type="number"
+                    min={5}
+                    max={250}
+                    disabled={!canCreateEditSystem}
+                    value={systemConfig.maxGuidedTourAttendeesPerSlot ?? 40}
+                    onChange={(e) =>
+                      onChangeSystemConfig(
+                        {
+                          ...systemConfig,
+                          maxGuidedTourAttendeesPerSlot: Math.max(
+                            5,
+                            Math.min(250, Number(e.target.value) || 40)
+                          ),
+                        },
+                        true
+                      )
+                    }
+                    className="w-28 px-3 py-2 text-sm font-mono tabular-nums bg-[#F9F9F7] border border-[#E2E8F0] rounded-md text-[#1A1A1A] disabled:opacity-60"
+                  />
+                  <span className="text-xs text-[#4A5568]">personas / turno</span>
+                </div>
+                <label className="mt-2.5 flex items-center gap-2 text-xs text-[#1A1A1A] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!canCreateEditSystem}
+                    checked={systemConfig.guidedToursEnabled !== false}
+                    onChange={(e) =>
+                      onChangeSystemConfig(
+                        {
+                          ...systemConfig,
+                          guidedToursEnabled: e.target.checked,
+                        },
+                        true
+                      )
+                    }
+                    className="h-4 w-4 rounded border-[#CBD5E1] text-[#0F2C59]"
+                  />
+                  <span>Recibir solicitudes públicas de visitas guiadas</span>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -4338,7 +4398,7 @@ export function AdminSystemConfigTab({
                 Conexión con Google Sheets (Base de Datos Completa)
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-[#4A5568] leading-relaxed">
-                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 14 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles, Configuración, Plantillas e Informes Patrimoniales, además de habilitar el envío de correos del Blog y Prensa y Eventos.
+                Conecte su hoja de cálculo mediante Google Apps Script para crear y respaldar automáticamente las 15 tablas del sistema: Reservaciones, Inventario (manual y carga masiva), Préstamos, Usuarios, Blog, Prensa, Suscriptores, Campañas, Campañas Prensa, Personal, Roles, Configuración, Plantillas, Informes Patrimoniales y Visitas Guiadas, además de habilitar el envío de correos del Blog y Prensa y Eventos.
               </p>
             </div>
 
@@ -4414,7 +4474,7 @@ export function AdminSystemConfigTab({
                     >
                       {syncingSheets
                         ? 'Sincronizando todas las hojas...'
-                        : 'Enviar todo a Sheets (14 hojas)'}
+                        : 'Enviar todo a Sheets (15 hojas)'}
                     </button>
                     {onPullAllSheets && (
                       <button

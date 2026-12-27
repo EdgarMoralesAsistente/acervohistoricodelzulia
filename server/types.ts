@@ -369,6 +369,8 @@ export interface SystemGeneralConfig {
   glovesForPre1900: boolean;
   autoCreateLoanOnCheckIn: boolean;
   publicReservationsEnabled: boolean;
+  guidedToursEnabled?: boolean;
+  maxGuidedTourAttendeesPerSlot?: number;
   inventoryClasses?: string[];
   inventoryCollections?: string[];
   inventoryConservationStates?: string[];
@@ -681,9 +683,64 @@ export interface HeritageReportRecord {
   lastSentTo?: string;
 }
 
+export type GuidedTourStatus =
+  | 'Pendiente'
+  | 'Confirmada'
+  | 'En recorrido'
+  | 'Realizada'
+  | 'Cancelada';
+
+export type GuidedTourVisitorType =
+  | 'Institución Educativa'
+  | 'Turista / Particular';
+
+export type GuidedTourEducationLevel =
+  | 'Primaria'
+  | 'Secundaria'
+  | 'Universitario'
+  | 'Mixto / Otro';
+
+export type GuidedTourOriginType = 'Reservación previa' | 'Sin cita previa';
+
+export interface GuidedTourRecord {
+  id: string;
+  tourCode: string; // VIS-<SIGLAS>-YYYY-XXXX
+  institution: string;
+  date: string; // YYYY-MM-DD
+  timeSlot: string; // HH:mm
+  status: GuidedTourStatus;
+  originType: GuidedTourOriginType;
+  visitorType: GuidedTourVisitorType;
+  groupName: string;
+  educationLevel?: GuidedTourEducationLevel;
+  gradeOrSemester?: string;
+  contactName: string;
+  contactIdNumber?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  originCity?: string;
+  originCountry?: string;
+  preferredLanguage?: string;
+  studentsCount?: number;
+  companionsCount?: number;
+  expectedAttendees: number;
+  actualAttendees?: number;
+  interestNotes?: string;
+  assignedGuide?: string;
+  internalNotes?: string;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  sheetsSyncStatus: 'Pendiente' | 'Sincronizado' | 'No configurado' | 'Error';
+  sheetsSyncedAt?: string;
+}
+
 export interface ArchiveStoreState {
   reservations: ReadingRoomReservation[];
   loans: ReadingRoomLoan[];
+  guidedTours: GuidedTourRecord[];
   inventory: InventoryRecord[];
   registeredUsers: RegisteredUser[];
   availability: AvailabilityConfig;
