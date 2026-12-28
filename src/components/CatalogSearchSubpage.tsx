@@ -1318,10 +1318,9 @@ export function CatalogSearchSubpage({
                           const limitReached =
                             !isSelected && basketItems.length >= maxBasketItems;
                           const safeImageUrl =
-                            record.schemaType === 'decrees' ||
-                            record.schemaType === 'naturalizations'
-                              ? ''
-                              : getSafeExternalUrl(record.imageUrl);
+                            record.schemaType === 'scientific_articles'
+                              ? getSafeExternalUrl(record.imageUrl)
+                              : '';
 
                           return (
                             <li

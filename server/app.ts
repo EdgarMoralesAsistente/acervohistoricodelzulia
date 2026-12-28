@@ -1949,13 +1949,42 @@ export function createApiApp(): express.Express {
       }
     }
 
+    const isHiddenImageField = (key: string, value: string): boolean => {
+      const normKey = key
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (
+        normKey.includes('imagen') ||
+        normKey.includes('foto') ||
+        normKey.includes('facsimil') ||
+        normKey.includes('drive') ||
+        ((normKey.includes('url') || normKey.includes('enlace') || normKey.includes('link')) &&
+          /^https?:\/\//i.test(value.trim()))
+      ) {
+        return true;
+      }
+      if (/^https?:\/\/(drive\.google\.com|lh\d+\.googleusercontent\.com)\//i.test(value.trim())) {
+        return true;
+      }
+      return false;
+    };
+
     const publicResult = {
       ...result,
-      records: result.records.map((rec) =>
-        rec.schemaType === 'decrees' || rec.schemaType === 'naturalizations'
-          ? { ...rec, imageUrl: '' }
-          : rec
-      ),
+      records: result.records.map((rec) => {
+        if (rec.schemaType === 'scientific_articles') {
+          return rec;
+        }
+        if (rec.schemaType === 'generic') {
+          return {
+            ...rec,
+            imageUrl: '',
+            fields: rec.fields.filter((f) => !isHiddenImageField(f.key, f.value)),
+          };
+        }
+        return { ...rec, imageUrl: '' };
+      }),
     };
 
     res.json(publicResult);
