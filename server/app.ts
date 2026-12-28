@@ -355,12 +355,17 @@ const ALLOWED_LOAN_ITEM_STATUSES = new Set<LoanItemConditionStatus>([
 const PERMISSION_MODULES: PermissionModuleKey[] = [
   'dashboard',
   'reservations',
+  'guidedTours',
   'loans',
   'inventory',
+  'gazettes',
+  'scientificArticles',
   'reports',
+  'heritageReports',
   'blog',
   'press',
   'users',
+  'templates',
   'config',
 ];
 
@@ -1293,12 +1298,69 @@ function sanitizeRegisteredUserForClient(
   };
 }
 
+function clonePermissionSet(
+  candidate?: Partial<ModulePermissionSet>,
+  fallback?: ModulePermissionSet
+): ModulePermissionSet {
+  return {
+    view: typeof candidate?.view === 'boolean' ? candidate.view : Boolean(fallback?.view),
+    createEdit:
+      typeof candidate?.createEdit === 'boolean'
+        ? candidate.createEdit
+        : Boolean(fallback?.createEdit),
+    approveManage:
+      typeof candidate?.approveManage === 'boolean'
+        ? candidate.approveManage
+        : Boolean(fallback?.approveManage),
+    exportDelete:
+      typeof candidate?.exportDelete === 'boolean'
+        ? candidate.exportDelete
+        : Boolean(fallback?.exportDelete),
+  };
+}
+
+function normalizeRolePermissions(
+  raw?: Partial<RolePermissionsMatrix>
+): RolePermissionsMatrix {
+  if (!raw) return createFullAccessPermissions();
+  const reservations = clonePermissionSet(raw.reservations);
+  const inventory = clonePermissionSet(raw.inventory);
+  const reports = clonePermissionSet(raw.reports);
+  const config = clonePermissionSet(raw.config);
+  return {
+    dashboard: clonePermissionSet(raw.dashboard),
+    reservations,
+    guidedTours: raw.guidedTours
+      ? clonePermissionSet(raw.guidedTours, reservations)
+      : clonePermissionSet(reservations),
+    loans: clonePermissionSet(raw.loans),
+    inventory,
+    gazettes: raw.gazettes
+      ? clonePermissionSet(raw.gazettes, inventory)
+      : clonePermissionSet(inventory),
+    scientificArticles: raw.scientificArticles
+      ? clonePermissionSet(raw.scientificArticles, inventory)
+      : clonePermissionSet(inventory),
+    reports,
+    heritageReports: raw.heritageReports
+      ? clonePermissionSet(raw.heritageReports, reports)
+      : clonePermissionSet(reports),
+    blog: clonePermissionSet(raw.blog),
+    press: clonePermissionSet(raw.press),
+    users: clonePermissionSet(raw.users),
+    templates: raw.templates
+      ? clonePermissionSet(raw.templates, config)
+      : clonePermissionSet(config),
+    config,
+  };
+}
+
 function resolveStaffSessionProfile(store: ArchiveStoreState, staff: StaffAccount) {
   const isSuper = Boolean(staff.isProtected || staff.roleId === 'role-superadmin');
   const matchedRole = store.roles.find((r) => r.id === staff.roleId);
   const permissions: RolePermissionsMatrix = isSuper
     ? createFullAccessPermissions()
-    : matchedRole?.permissions ?? createFullAccessPermissions();
+    : normalizeRolePermissions(matchedRole?.permissions);
   const institutionScope: 'assigned' | 'all' = isSuper
     ? 'all'
     : matchedRole?.institutionScope === 'all'
@@ -1887,7 +1949,16 @@ export function createApiApp(): express.Express {
       }
     }
 
-    res.json(result);
+    const publicResult = {
+      ...result,
+      records: result.records.map((rec) =>
+        rec.schemaType === 'decrees' || rec.schemaType === 'naturalizations'
+          ? { ...rec, imageUrl: '' }
+          : rec
+      ),
+    };
+
+    res.json(publicResult);
   });
 
   // Public: Calendar availability for a specific month or single date
@@ -3099,6 +3170,22 @@ export function createApiApp(): express.Express {
           profile.permissions.dashboard?.view ||
           profile.permissions.reports?.view
       );
+    const canSeeGuidedTours =
+      !profile ||
+      isSuper ||
+      Boolean(
+        profile.permissions.guidedTours?.view ||
+          profile.permissions.dashboard?.view ||
+          profile.permissions.reports?.view
+      );
+    const canSeeHeritageReports =
+      !profile ||
+      isSuper ||
+      Boolean(
+        profile.permissions.heritageReports?.view ||
+          profile.permissions.reports?.view ||
+          profile.permissions.dashboard?.view
+      );
 
     const scopedInventory = profile
       ? filterInventoryForProfile(store.inventory, profile)
@@ -3139,15 +3226,19 @@ export function createApiApp(): express.Express {
       newsletterCampaigns: store.newsletterCampaigns,
       pressCampaigns: store.pressCampaigns,
       messageTemplates: store.messageTemplates ?? [],
-      heritageReports: store.heritageReports ?? [],
-      guidedTours: !canSeeReservations
+      heritageReports: !canSeeHeritageReports ? [] : (store.heritageReports ?? []),
+      guidedTours: !canSeeGuidedTours
         ? []
         : (store.guidedTours ?? []).filter((t) =>
             !profile || profile.hasGlobalInstitutionAccess
               ? true
               : matchesStaffInstitution(t.institution, profile.institution, false)
           ),
-      roles: store.roles,
+      roles: store.roles.map((r) =>
+        r.id === 'role-superadmin'
+          ? { ...r, permissions: createFullAccessPermissions() }
+          : { ...r, permissions: normalizeRolePermissions(r.permissions) }
+      ),
       staffAccounts: scopedStaff,
       mailTransport: getDirectMailConfigStatus(),
     });
@@ -4472,16 +4563,21 @@ export function createApiApp(): express.Express {
   );
 
   // Admin: List message templates (Email & WhatsApp)
-  app.get('/api/admin/templates', requireAdminAuth, async (_req, res) => {
-    const { store } = await ensureStoreHydratedFromSheets();
-    res.json({ messageTemplates: store.messageTemplates ?? [] });
-  });
+  app.get(
+    '/api/admin/templates',
+    requireAdminAuth,
+    requireAnyPermission(['templates', 'reservations', 'guidedTours', 'config'], 'view'),
+    async (_req, res) => {
+      const { store } = await ensureStoreHydratedFromSheets();
+      res.json({ messageTemplates: store.messageTemplates ?? [] });
+    }
+  );
 
   // Admin: Create message template (auto-syncs Plantillas sheet in Google Sheets)
   app.post(
     '/api/admin/templates',
     requireAdminAuth,
-    requirePermission('config', 'createEdit'),
+    requirePermission('templates', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const body = req.body as Record<string, unknown>;
@@ -4544,7 +4640,7 @@ export function createApiApp(): express.Express {
   app.patch(
     '/api/admin/templates/:id',
     requireAdminAuth,
-    requirePermission('config', 'createEdit'),
+    requirePermission('templates', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const templates = store.messageTemplates ?? [];
@@ -4628,7 +4724,7 @@ export function createApiApp(): express.Express {
   app.delete(
     '/api/admin/templates/:id',
     requireAdminAuth,
-    requirePermission('config', 'exportDelete'),
+    requirePermission('templates', 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const templates = store.messageTemplates ?? [];
@@ -4726,7 +4822,7 @@ export function createApiApp(): express.Express {
   app.get(
     '/api/admin/heritage-reports',
     requireAdminAuth,
-    requirePermission('reports', 'view'),
+    requirePermission('heritageReports', 'view'),
     async (_req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       res.json({ heritageReports: store.heritageReports ?? [] });
@@ -4737,7 +4833,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/admin/heritage-reports/generate',
     requireAdminAuth,
-    requirePermission('reports', 'createEdit'),
+    requirePermission('heritageReports', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const body = req.body as Record<string, unknown>;
@@ -4865,7 +4961,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/admin/heritage-reports',
     requireAdminAuth,
-    requirePermission('reports', 'createEdit'),
+    requirePermission('heritageReports', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
@@ -4957,7 +5053,7 @@ export function createApiApp(): express.Express {
   app.patch(
     '/api/admin/heritage-reports/:id',
     requireAdminAuth,
-    requirePermission('reports', 'createEdit'),
+    requirePermission('heritageReports', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const reports = store.heritageReports ?? [];
@@ -5062,7 +5158,7 @@ export function createApiApp(): express.Express {
   app.delete(
     '/api/admin/heritage-reports/:id',
     requireAdminAuth,
-    requirePermission('reports', 'exportDelete'),
+    requirePermission('heritageReports', 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const reports = store.heritageReports ?? [];
@@ -5100,7 +5196,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/admin/heritage-reports/:id/send-email',
     requireAdminAuth,
-    requirePermission('reports', 'approveManage'),
+    requirePermission('heritageReports', 'approveManage'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const reports = store.heritageReports ?? [];
@@ -5754,7 +5850,7 @@ export function createApiApp(): express.Express {
   app.get(
     '/api/admin/guided-tours',
     requireAdminAuth,
-    requirePermission('reservations', 'view'),
+    requirePermission('guidedTours', 'view'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
@@ -5770,7 +5866,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/admin/guided-tours',
     requireAdminAuth,
-    requirePermission('reservations', 'createEdit'),
+    requirePermission('guidedTours', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
@@ -5923,7 +6019,7 @@ export function createApiApp(): express.Express {
   app.patch(
     '/api/admin/guided-tours/:id',
     requireAdminAuth,
-    requireAnyPermission(['reservations'], 'createEdit'),
+    requirePermission('guidedTours', 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
@@ -5945,7 +6041,7 @@ export function createApiApp(): express.Express {
       if (
         body.status !== undefined &&
         body.status !== existing.status &&
-        !profile.permissions.reservations.approveManage
+        !profile.permissions.guidedTours.approveManage
       ) {
         res.status(403).json({
           error: 'Su rol no tiene permisos para cambiar el estado de visitas guiadas.',
@@ -6027,7 +6123,7 @@ export function createApiApp(): express.Express {
   app.delete(
     '/api/admin/guided-tours/:id',
     requireAdminAuth,
-    requirePermission('reservations', 'exportDelete'),
+    requirePermission('guidedTours', 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
@@ -6073,7 +6169,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/admin/guided-tours/:id/send-email',
     requireAdminAuth,
-    requirePermission('reservations', 'approveManage'),
+    requirePermission('guidedTours', 'approveManage'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const authReq = req as AuthenticatedRequest;
@@ -6629,7 +6725,7 @@ export function createApiApp(): express.Express {
   app.get(
     '/api/admin/external-sheets/search',
     requireAdminAuth,
-    requirePermission('inventory', 'view'),
+    requireAnyPermission(['inventory', 'gazettes', 'scientificArticles'], 'view'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const sources = getConfiguredExternalGazetteSources(store);
@@ -6714,7 +6810,7 @@ export function createApiApp(): express.Express {
   app.get(
     '/api/admin/external-sheets/headers',
     requireAdminAuth,
-    requirePermission('inventory', 'view'),
+    requireAnyPermission(['inventory', 'gazettes', 'scientificArticles'], 'view'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const sourceId = sanitizeText(req.query.sourceId, 80);
@@ -6746,7 +6842,10 @@ export function createApiApp(): express.Express {
   app.get(
     '/api/admin/external-sheets/analytics',
     requireAdminAuth,
-    requireAnyPermission(['dashboard', 'inventory', 'reports'], 'view'),
+    requireAnyPermission(
+      ['dashboard', 'inventory', 'gazettes', 'scientificArticles', 'reports'],
+      'view'
+    ),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const sources = getConfiguredExternalGazetteSources(store);
@@ -6807,7 +6906,7 @@ export function createApiApp(): express.Express {
   app.post(
     '/api/admin/external-sheets/append',
     requireAdminAuth,
-    requirePermission('inventory', 'createEdit'),
+    requireAnyPermission(['inventory', 'gazettes', 'scientificArticles'], 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const body = req.body as Record<string, unknown>;
@@ -6906,7 +7005,7 @@ export function createApiApp(): express.Express {
   app.put(
     '/api/admin/external-sheets/row',
     requireAdminAuth,
-    requirePermission('inventory', 'createEdit'),
+    requireAnyPermission(['inventory', 'gazettes', 'scientificArticles'], 'createEdit'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const body = req.body as Record<string, unknown>;
@@ -6974,7 +7073,7 @@ export function createApiApp(): express.Express {
   app.delete(
     '/api/admin/external-sheets/row',
     requireAdminAuth,
-    requirePermission('inventory', 'exportDelete'),
+    requireAnyPermission(['inventory', 'gazettes', 'scientificArticles'], 'exportDelete'),
     async (req, res) => {
       const { store } = await ensureStoreHydratedFromSheets();
       const body = (req.body || {}) as Record<string, unknown>;

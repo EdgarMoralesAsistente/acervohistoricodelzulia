@@ -39,11 +39,16 @@ interface AdminReservationsCrmTabProps {
   currentUserInstitution?: string;
   hasGlobalInstitutionAccess?: boolean;
   configuredInstitutions?: string[];
+  canViewReservations?: boolean;
   canViewLoans?: boolean;
   canCreateLoan?: boolean;
   canCreateEdit?: boolean;
   canApproveManage?: boolean;
   canDeleteExport?: boolean;
+  canViewGuidedTours?: boolean;
+  canCreateEditGuidedTours?: boolean;
+  canApproveManageGuidedTours?: boolean;
+  canDeleteExportGuidedTours?: boolean;
   onUpdateReservation: (
     id: string,
     payload: {
@@ -164,11 +169,16 @@ export function AdminReservationsCrmTab({
   currentUserInstitution = DEFAULT_FALLBACK_INSTITUTION,
   hasGlobalInstitutionAccess = true,
   configuredInstitutions = [],
+  canViewReservations = true,
   canViewLoans = true,
   canCreateLoan = true,
   canCreateEdit = true,
   canApproveManage = true,
   canDeleteExport = true,
+  canViewGuidedTours = true,
+  canCreateEditGuidedTours,
+  canApproveManageGuidedTours,
+  canDeleteExportGuidedTours,
   onUpdateReservation,
   onDeleteReservation,
   onCreateLoanFromReservation,
@@ -186,7 +196,21 @@ export function AdminReservationsCrmTab({
   onDeleteGuidedTour,
   onSendGuidedTourEmail,
 }: AdminReservationsCrmTabProps) {
-  const [crmSection, setCrmSection] = useState<'books' | 'tours'>('books');
+  const effectiveCanCreateEditTours = canCreateEditGuidedTours ?? canCreateEdit;
+  const effectiveCanApproveManageTours = canApproveManageGuidedTours ?? canApproveManage;
+  const effectiveCanDeleteExportTours = canDeleteExportGuidedTours ?? canDeleteExport;
+
+  const [crmSection, setCrmSection] = useState<'books' | 'tours'>(() =>
+    canViewReservations ? 'books' : canViewGuidedTours ? 'tours' : 'books'
+  );
+
+  useEffect(() => {
+    if (crmSection === 'books' && !canViewReservations && canViewGuidedTours) {
+      setCrmSection('tours');
+    } else if (crmSection === 'tours' && !canViewGuidedTours && canViewReservations) {
+      setCrmSection('books');
+    }
+  }, [crmSection, canViewReservations, canViewGuidedTours]);
   const [viewMode, setViewMode] = useState<CrmViewMode>('table');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'Todas' | ReservationStatus>('Todas');
@@ -457,62 +481,66 @@ export function AdminReservationsCrmTab({
         aria-label="Secciones del CRM de Reservaciones"
         className="flex flex-wrap items-center gap-2 bg-white border border-[#E2E8F0] rounded-lg p-1.5 w-fit"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={crmSection === 'books'}
-          onClick={() => setCrmSection('books')}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-            crmSection === 'books'
-              ? 'bg-[#0F2C59] text-white'
-              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-          }`}
-        >
-          <span>Libros y Documentos en Sala</span>
-          <span
-            className={`px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded ${
+        {canViewReservations && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={crmSection === 'books'}
+            onClick={() => setCrmSection('books')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               crmSection === 'books'
-                ? 'bg-white/15 text-[#E6C98F]'
-                : 'bg-[#F1F5F9] text-[#4A5568]'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
             }`}
           >
-            {reservations.length}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={crmSection === 'tours'}
-          onClick={() => setCrmSection('tours')}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-            crmSection === 'tours'
-              ? 'bg-[#0F2C59] text-white'
-              : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-          }`}
-        >
-          <span>Visitas Guiadas</span>
-          <span
-            className={`px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded ${
+            <span>Libros y Documentos en Sala</span>
+            <span
+              className={`px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded ${
+                crmSection === 'books'
+                  ? 'bg-white/15 text-[#E6C98F]'
+                  : 'bg-[#F1F5F9] text-[#4A5568]'
+              }`}
+            >
+              {reservations.length}
+            </span>
+          </button>
+        )}
+        {canViewGuidedTours && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={crmSection === 'tours'}
+            onClick={() => setCrmSection('tours')}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               crmSection === 'tours'
-                ? 'bg-white/15 text-[#E6C98F]'
-                : 'bg-[#F1F5F9] text-[#4A5568]'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
             }`}
           >
-            {guidedTours.length}
-          </span>
-        </button>
+            <span>Visitas Guiadas</span>
+            <span
+              className={`px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded ${
+                crmSection === 'tours'
+                  ? 'bg-white/15 text-[#E6C98F]'
+                  : 'bg-[#F1F5F9] text-[#4A5568]'
+              }`}
+            >
+              {guidedTours.length}
+            </span>
+          </button>
+        )}
       </div>
 
-      {crmSection === 'tours' ? (
+      {crmSection === 'tours' && canViewGuidedTours ? (
         <AdminGuidedToursPanel
           guidedTours={guidedTours}
           staffAccounts={staffAccounts}
           configuredInstitutions={configuredInstitutions}
           currentUserInstitution={currentUserInstitution}
           hasGlobalInstitutionAccess={hasGlobalInstitutionAccess}
-          canCreateEdit={canCreateEdit}
-          canApproveManage={canApproveManage}
-          canDeleteExport={canDeleteExport}
+          canCreateEdit={effectiveCanCreateEditTours}
+          canApproveManage={effectiveCanApproveManageTours}
+          canDeleteExport={effectiveCanDeleteExportTours}
           messageTemplates={messageTemplates}
           institutionName={institutionName}
           institutionCity={institutionCity}

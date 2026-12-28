@@ -56,6 +56,9 @@ interface AdminSystemConfigTabProps {
   canCreateEditUsers?: boolean;
   canApproveManageUsers?: boolean;
   canDeleteExportUsers?: boolean;
+  canViewTemplates?: boolean;
+  canCreateEditTemplates?: boolean;
+  canDeleteExportTemplates?: boolean;
   requestedSubTab?: ConfigSection | null;
   onClearRequestedSubTab?: () => void;
   savingSystem: boolean;
@@ -2985,6 +2988,9 @@ export function AdminSystemConfigTab({
   canCreateEditUsers = true,
   canApproveManageUsers = true,
   canDeleteExportUsers = true,
+  canViewTemplates,
+  canCreateEditTemplates,
+  canDeleteExportTemplates,
   requestedSubTab = null,
   onClearRequestedSubTab,
   savingSystem,
@@ -3020,9 +3026,19 @@ export function AdminSystemConfigTab({
   onCreateVisitorUser,
   onUpdateVisitorUser,
 }: AdminSystemConfigTabProps) {
+  const effectiveCanViewTemplates = canViewTemplates ?? canViewSystemSections;
+  const effectiveCanCreateEditTemplates = canCreateEditTemplates ?? canCreateEditSystem;
+  const effectiveCanDeleteExportTemplates = canDeleteExportTemplates ?? canDeleteExportSystem;
+
   const [subTab, setSubTab] = useState<ConfigSection>(() => {
     if (requestedSubTab === 'users' && canViewUsersSection) return 'users';
-    if (canViewSystemSections) return requestedSubTab && requestedSubTab !== 'users' ? requestedSubTab : 'general';
+    if (requestedSubTab === 'templates' && effectiveCanViewTemplates) return 'templates';
+    if (canViewSystemSections) {
+      return requestedSubTab && requestedSubTab !== 'users' && requestedSubTab !== 'templates'
+        ? requestedSubTab
+        : 'general';
+    }
+    if (effectiveCanViewTemplates) return 'templates';
     return canViewUsersSection ? 'users' : 'general';
   });
   const [newSlotTime, setNewSlotTime] = useState<string>('15:00');
@@ -3150,19 +3166,41 @@ export function AdminSystemConfigTab({
     if (!requestedSubTab) return;
     if (requestedSubTab === 'users' && canViewUsersSection) {
       setSubTab('users');
-    } else if (requestedSubTab !== 'users' && canViewSystemSections) {
+    } else if (requestedSubTab === 'templates' && effectiveCanViewTemplates) {
+      setSubTab('templates');
+    } else if (
+      requestedSubTab !== 'users' &&
+      requestedSubTab !== 'templates' &&
+      canViewSystemSections
+    ) {
       setSubTab(requestedSubTab);
     }
     onClearRequestedSubTab?.();
-  }, [requestedSubTab, canViewSystemSections, canViewUsersSection, onClearRequestedSubTab]);
+  }, [
+    requestedSubTab,
+    canViewSystemSections,
+    effectiveCanViewTemplates,
+    canViewUsersSection,
+    onClearRequestedSubTab,
+  ]);
 
   useEffect(() => {
-    if (subTab === 'users' && !canViewUsersSection && canViewSystemSections) {
-      setSubTab('general');
-    } else if (subTab !== 'users' && !canViewSystemSections && canViewUsersSection) {
-      setSubTab('users');
+    if (subTab === 'users' && !canViewUsersSection) {
+      setSubTab(
+        canViewSystemSections ? 'general' : effectiveCanViewTemplates ? 'templates' : 'general'
+      );
+    } else if (subTab === 'templates' && !effectiveCanViewTemplates) {
+      setSubTab(canViewSystemSections ? 'general' : canViewUsersSection ? 'users' : 'general');
+    } else if (
+      subTab !== 'users' &&
+      subTab !== 'templates' &&
+      !canViewSystemSections
+    ) {
+      setSubTab(
+        effectiveCanViewTemplates ? 'templates' : canViewUsersSection ? 'users' : 'general'
+      );
     }
-  }, [subTab, canViewSystemSections, canViewUsersSection]);
+  }, [subTab, canViewSystemSections, effectiveCanViewTemplates, canViewUsersSection]);
 
   const enabledSlots = availability.timeSlots
     .filter((s) => s.enabled)
@@ -3259,19 +3297,21 @@ export function AdminSystemConfigTab({
             >
               Integración Google Sheets
             </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('templates')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subTab === 'templates'
-                  ? 'bg-[#0F2C59] text-white'
-                  : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
-              }`}
-            >
-              <Mail className="w-4 h-4" aria-hidden="true" />
-              <span>Plantillas de Mensajes</span>
-            </button>
           </>
+        )}
+        {effectiveCanViewTemplates && (
+          <button
+            type="button"
+            onClick={() => setSubTab('templates')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              subTab === 'templates'
+                ? 'bg-[#0F2C59] text-white'
+                : 'text-[#4A5568] hover:text-[#1A1A1A] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <Mail className="w-4 h-4" aria-hidden="true" />
+            <span>Plantillas de Mensajes</span>
+          </button>
         )}
         {canViewUsersSection && (
           <button
@@ -5097,11 +5137,11 @@ export function AdminSystemConfigTab({
       )}
 
       {/* SUB-TAB 4: PLANTILLAS DE MENSAJES (EMAIL Y WHATSAPP) */}
-      {subTab === 'templates' && canViewSystemSections && (
+      {subTab === 'templates' && effectiveCanViewTemplates && (
         <AdminMessageTemplatesPanel
           templates={messageTemplates}
-          canCreateEdit={canCreateEditSystem}
-          canDelete={canDeleteExportSystem}
+          canCreateEdit={effectiveCanCreateEditTemplates}
+          canDelete={effectiveCanDeleteExportTemplates}
           onCreateTemplate={onCreateTemplate ?? (async () => false)}
           onUpdateTemplate={onUpdateTemplate ?? (async () => false)}
           onDeleteTemplate={onDeleteTemplate ?? (async () => false)}

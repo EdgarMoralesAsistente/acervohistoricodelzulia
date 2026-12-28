@@ -89,12 +89,20 @@ const MODULE_LABELS: Array<{
   label: string;
   hint?: string;
   isSubModule?: boolean;
+  subModuleOf?: string;
 }> = [
   { key: 'dashboard', label: 'Dashboard e Indicadores' },
   {
     key: 'reservations',
-    label: 'CRM de Reservaciones',
-    hint: 'Acotado a la institución asignada · Crear/Editar: notas y archivólogo · Aprobar/Gestionar: estados · Exportar/Eliminar: CSV y anulación',
+    label: 'CRM de Reservaciones (Libros en Sala)',
+    hint: 'Acotado a la institución asignada · Crear/Editar: notas y archivólogo · Aprobar/Gestionar: estados y envío de mensajes · Exportar/Eliminar: CSV y anulación',
+  },
+  {
+    key: 'guidedTours',
+    label: 'Visitas Guiadas (Escuelas y Turistas)',
+    isSubModule: true,
+    subModuleOf: 'CRM de Reservaciones',
+    hint: 'Acotado a la institución asignada · Crear/Editar: registrar visitas sin cita y notas · Aprobar/Gestionar: estados, confirmación y correo · Exportar/Eliminar: CSV y anulación',
   },
   {
     key: 'loans',
@@ -107,11 +115,30 @@ const MODULE_LABELS: Array<{
     hint: 'Acotado a la institución asignada al funcionario',
   },
   {
-    key: 'reports',
-    label: 'Reportes de Gestión',
-    hint: 'Consulta 1, varias o todas las instituciones según alcance · Exportar/Eliminar: descarga CSV, JSON, PDF y actas QR',
+    key: 'gazettes',
+    label: 'Gacetas Oficiales (Hojas Externas)',
+    hint: 'Consulta y registro de decretos y Gacetas Oficiales conectadas en Google Sheets externos',
   },
-  { key: 'blog', label: 'Blog' },
+  {
+    key: 'scientificArticles',
+    label: 'Artículos Científicos y Publicaciones Seriadas',
+    hint: 'Consulta, catalogación y edición de artículos científicos y publicaciones periódicas externas',
+  },
+  {
+    key: 'reports',
+    label: 'Reportes de Gestión (Incluye Informe General)',
+    hint: 'Consulta 1, varias o todas las instituciones según alcance · Métricas consolidadas e Informe General · Exportar/Eliminar: descarga CSV, JSON, PDF y actas QR',
+  },
+  {
+    key: 'heritageReports',
+    label: 'Informes Patrimoniales (Dossier Histórico)',
+    hint: 'Redacción y dossier histórico con fuentes documentales · Crear/Editar: generar y guardar informes · Aprobar/Gestionar: envío por correo · Exportar/Eliminar: borrar historial',
+  },
+  {
+    key: 'blog',
+    label: 'Blog y Boletines Culturales',
+    hint: 'Redacción, publicación de artículos, suscriptores y campañas de boletines por correo',
+  },
   {
     key: 'press',
     label: 'Prensa y Eventos',
@@ -123,12 +150,46 @@ const MODULE_LABELS: Array<{
     hint: 'Módulo contenedor · Ver: acceder a Datos Institucionales, Agenda y Sheets · Crear/Editar: parámetros, catálogos, horarios y webhook · Aprobar/Gestionar: sincronizar todo y recuperar desde Sheets',
   },
   {
+    key: 'templates',
+    label: 'Plantillas de Mensajes (Email y WhatsApp)',
+    isSubModule: true,
+    subModuleOf: 'Configuración General',
+    hint: 'Reubicado dentro de Configuración General · Crear/Editar: crear y modificar plantillas reutilizables · Exportar/Eliminar: eliminar plantillas',
+  },
+  {
     key: 'users',
     label: 'Usuarios y Permisos',
     isSubModule: true,
+    subModuleOf: 'Configuración General',
     hint: 'Reubicado dentro de Configuración General · Personal acotado por institución · Crear/Editar: registrar personal e investigadores · Aprobar/Gestionar: roles, estados y matriz global · Exportar/Eliminar: CSV y baja de personal',
   },
 ];
+
+const EMPTY_PERM = {
+  view: false,
+  createEdit: false,
+  approveManage: false,
+  exportDelete: false,
+};
+
+const PARENT_PERMISSION_FALLBACK: Partial<Record<PermissionModuleKey, PermissionModuleKey>> = {
+  guidedTours: 'reservations',
+  gazettes: 'inventory',
+  scientificArticles: 'inventory',
+  heritageReports: 'reports',
+  templates: 'config',
+};
+
+function resolveDisplayPermission(
+  permissions: AdminRoleDefinition['permissions'],
+  moduleKey: PermissionModuleKey
+) {
+  const direct = permissions[moduleKey];
+  if (direct) return direct;
+  const parentKey = PARENT_PERMISSION_FALLBACK[moduleKey];
+  if (parentKey && permissions[parentKey]) return permissions[parentKey];
+  return EMPTY_PERM;
+}
 
 const USER_PROFILES: UserProfileType[] = [
   'Estudiante de primaria',
@@ -297,12 +358,7 @@ export function AdminUsersTab({
     onChangeRoles(
       roles.map((r) => {
         if (r.id !== activeRole.id) return r;
-        const currentMod = r.permissions[moduleKey] ?? {
-          view: false,
-          createEdit: false,
-          approveManage: false,
-          exportDelete: false,
-        };
+        const currentMod = resolveDisplayPermission(r.permissions, moduleKey);
         return {
           ...r,
           permissions: {
@@ -572,12 +628,7 @@ export function AdminUsersTab({
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0] text-xs sm:text-sm">
                       {MODULE_LABELS.map((mod) => {
-                        const perm = activeRole.permissions[mod.key] ?? {
-                          view: false,
-                          createEdit: false,
-                          approveManage: false,
-                          exportDelete: false,
-                        };
+                        const perm = resolveDisplayPermission(activeRole.permissions, mod.key);
                         const lockedRole = Boolean(
                           activeRole.isProtected ||
                             activeRole.id === 'role-superadmin' ||
@@ -603,7 +654,7 @@ export function AdminUsersTab({
                                 </span>
                                 {mod.isSubModule && (
                                   <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#0F2C59] bg-[#EFF6FF] border border-[#BFDBFE] rounded">
-                                    Submódulo de Configuración General
+                                    Submódulo de {mod.subModuleOf || 'Configuración General'}
                                   </span>
                                 )}
                               </div>

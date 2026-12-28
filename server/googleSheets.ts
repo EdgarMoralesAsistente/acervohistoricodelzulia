@@ -2896,7 +2896,55 @@ export function parseRolesSheetRows(
       try {
         const obj = JSON.parse(permJson);
         if (obj && typeof obj === 'object') {
-          permissions = obj as AdminRoleDefinition['permissions'];
+          const rawPerms = obj as Partial<AdminRoleDefinition['permissions']>;
+          const cloneSet = (
+            candidate?: Partial<AdminRoleDefinition['permissions']['dashboard']>,
+            fallback?: AdminRoleDefinition['permissions']['dashboard']
+          ): AdminRoleDefinition['permissions']['dashboard'] => ({
+            view: typeof candidate?.view === 'boolean' ? candidate.view : Boolean(fallback?.view),
+            createEdit:
+              typeof candidate?.createEdit === 'boolean'
+                ? candidate.createEdit
+                : Boolean(fallback?.createEdit),
+            approveManage:
+              typeof candidate?.approveManage === 'boolean'
+                ? candidate.approveManage
+                : Boolean(fallback?.approveManage),
+            exportDelete:
+              typeof candidate?.exportDelete === 'boolean'
+                ? candidate.exportDelete
+                : Boolean(fallback?.exportDelete),
+          });
+          const reservations = cloneSet(rawPerms.reservations, existing?.permissions.reservations);
+          const inventory = cloneSet(rawPerms.inventory, existing?.permissions.inventory);
+          const reports = cloneSet(rawPerms.reports, existing?.permissions.reports);
+          const config = cloneSet(rawPerms.config, existing?.permissions.config);
+          permissions = {
+            dashboard: cloneSet(rawPerms.dashboard, existing?.permissions.dashboard),
+            reservations,
+            guidedTours: rawPerms.guidedTours
+              ? cloneSet(rawPerms.guidedTours, reservations)
+              : cloneSet(reservations),
+            loans: cloneSet(rawPerms.loans, existing?.permissions.loans),
+            inventory,
+            gazettes: rawPerms.gazettes
+              ? cloneSet(rawPerms.gazettes, inventory)
+              : cloneSet(inventory),
+            scientificArticles: rawPerms.scientificArticles
+              ? cloneSet(rawPerms.scientificArticles, inventory)
+              : cloneSet(inventory),
+            reports,
+            heritageReports: rawPerms.heritageReports
+              ? cloneSet(rawPerms.heritageReports, reports)
+              : cloneSet(reports),
+            blog: cloneSet(rawPerms.blog, existing?.permissions.blog),
+            press: cloneSet(rawPerms.press, existing?.permissions.press),
+            users: cloneSet(rawPerms.users, existing?.permissions.users),
+            templates: rawPerms.templates
+              ? cloneSet(rawPerms.templates, config)
+              : cloneSet(config),
+            config,
+          };
         }
       } catch {
         // Keep existing permissions

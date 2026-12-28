@@ -186,42 +186,52 @@ export function GazetteRecordModal({
 
         {/* Body */}
         <div className="p-6 space-y-6">
-          {/* Image / Google Drive Preview */}
-          {safeImageUrl && (
-            <div className="bg-[#F1F0EC] border border-[#E2E8F0] rounded-md overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-[#E2E8F0] bg-white flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#4A5568] inline-flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
-                  <span>Imagen digitalizada de la Gaceta Oficial</span>
-                </span>
-                <a
-                  href={safeImageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>Abrir imagen en Google Drive</span>
-                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                </a>
-              </div>
-
-              {!driveImgFailed && previewSrc ? (
-                <div className="p-3 flex items-center justify-center bg-[#F1F0EC]">
-                  <img
-                    src={previewSrc}
-                    alt={headerTitle}
-                    loading="lazy"
-                    onError={() => setDriveImgFailed(true)}
-                    className="max-h-72 w-auto object-contain rounded border border-[#E2E8F0] bg-white"
-                  />
-                </div>
-              ) : (
-                <div className="px-4 py-5 text-center text-xs text-[#4A5568]">
-                  La vista previa directa no está disponible en este navegador. Use el botón{' '}
-                  <strong className="text-[#0F2C59]">Abrir imagen en Google Drive</strong> para visualizar o descargar el facsímil completo.
-                </div>
-              )}
+          {/* Image / Google Drive Preview (hidden for Official Gazettes: Decrees & Naturalizations) */}
+          {record.schemaType === 'decrees' || record.schemaType === 'naturalizations' ? (
+            <div className="px-4 py-3.5 bg-[#F9F9F7] border border-[#E2E8F0] border-l-4 border-l-[#B48A3E] rounded-md flex items-start gap-2.5">
+              <FileText className="w-4 h-4 text-[#B48A3E] shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="text-xs sm:text-sm text-[#4A5568] leading-relaxed">
+                La imagen digitalizada de esta Gaceta Oficial no está disponible para visualización directa en línea. Para consultarla, añádala a su carpeta y{' '}
+                <strong className="text-[#0F2C59]">solicítela en Sala de Lectura</strong> o asista presencialmente al Acervo Histórico del Estado Zulia.
+              </p>
             </div>
+          ) : (
+            safeImageUrl && (
+              <div className="bg-[#F1F0EC] border border-[#E2E8F0] rounded-md overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[#E2E8F0] bg-white flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#4A5568] inline-flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#B48A3E]" aria-hidden="true" />
+                    <span>Imagen digitalizada</span>
+                  </span>
+                  <a
+                    href={safeImageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#0F2C59] hover:bg-[#0B2246] rounded transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Abrir imagen en Google Drive</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+
+                {!driveImgFailed && previewSrc ? (
+                  <div className="p-3 flex items-center justify-center bg-[#F1F0EC]">
+                    <img
+                      src={previewSrc}
+                      alt={headerTitle}
+                      loading="lazy"
+                      onError={() => setDriveImgFailed(true)}
+                      className="max-h-72 w-auto object-contain rounded border border-[#E2E8F0] bg-white"
+                    />
+                  </div>
+                ) : (
+                  <div className="px-4 py-5 text-center text-xs text-[#4A5568]">
+                    La vista previa directa no está disponible en este navegador. Use el botón{' '}
+                    <strong className="text-[#0F2C59]">Abrir imagen en Google Drive</strong> para visualizar o descargar el facsímil completo.
+                  </div>
+                )}
+              </div>
+            )
           )}
 
           {/* Structured 2-Column Metadata */}

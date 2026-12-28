@@ -497,12 +497,17 @@ export interface InventoryRecord {
 export type PermissionModuleKey =
   | 'dashboard'
   | 'reservations'
+  | 'guidedTours'
   | 'loans'
   | 'inventory'
+  | 'gazettes'
+  | 'scientificArticles'
   | 'reports'
+  | 'heritageReports'
   | 'blog'
   | 'press'
   | 'users'
+  | 'templates'
   | 'config';
 
 export interface ModulePermissionSet {

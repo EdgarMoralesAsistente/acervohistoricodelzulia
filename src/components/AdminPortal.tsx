@@ -516,13 +516,21 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               tab === 'config'
                 ? Boolean(
                     data.currentUser?.permissions?.config?.view ||
+                      data.currentUser?.permissions?.templates?.view ||
                       data.currentUser?.permissions?.users?.view
                   )
-                : tab === 'gazettes' || tab === 'scientific-articles'
-                  ? Boolean(data.currentUser?.permissions?.inventory?.view)
-                  : tab === 'heritage-reports'
-                    ? Boolean(data.currentUser?.permissions?.reports?.view)
-                    : Boolean(data.currentUser?.permissions?.[tab]?.view);
+                : tab === 'reservations'
+                  ? Boolean(
+                      data.currentUser?.permissions?.reservations?.view ||
+                        data.currentUser?.permissions?.guidedTours?.view
+                    )
+                  : tab === 'gazettes'
+                    ? Boolean(data.currentUser?.permissions?.gazettes?.view)
+                    : tab === 'scientific-articles'
+                      ? Boolean(data.currentUser?.permissions?.scientificArticles?.view)
+                      : tab === 'heritage-reports'
+                        ? Boolean(data.currentUser?.permissions?.heritageReports?.view)
+                        : Boolean(data.currentUser?.permissions?.[tab]?.view);
             if (!canViewWithPerms(activeTabRef.current)) {
               const firstAllowed = tabOrder.find(canViewWithPerms);
               if (firstAllowed) {
@@ -3356,13 +3364,26 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
 
   const canViewModule = (mod: AdminTab): boolean => {
     if (mod === 'config') {
-      return hasModulePermission('config', 'view') || hasModulePermission('users', 'view');
+      return (
+        hasModulePermission('config', 'view') ||
+        hasModulePermission('templates', 'view') ||
+        hasModulePermission('users', 'view')
+      );
     }
-    if (mod === 'gazettes' || mod === 'scientific-articles') {
-      return hasModulePermission('inventory', 'view');
+    if (mod === 'reservations') {
+      return (
+        hasModulePermission('reservations', 'view') ||
+        hasModulePermission('guidedTours', 'view')
+      );
+    }
+    if (mod === 'gazettes') {
+      return hasModulePermission('gazettes', 'view');
+    }
+    if (mod === 'scientific-articles') {
+      return hasModulePermission('scientificArticles', 'view');
     }
     if (mod === 'heritage-reports') {
-      return hasModulePermission('reports', 'view');
+      return hasModulePermission('heritageReports', 'view');
     }
     return hasModulePermission(mod, 'view');
   };
@@ -3851,11 +3872,16 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                   ? systemConfig.inventoryInstitutions
                   : DEFAULT_SYSTEM_CONFIG_FALLBACK.inventoryInstitutions!
               }
+              canViewReservations={hasModulePermission('reservations', 'view')}
               canViewLoans={hasModulePermission('loans', 'view')}
               canCreateLoan={hasModulePermission('loans', 'createEdit')}
               canCreateEdit={hasModulePermission('reservations', 'createEdit')}
               canApproveManage={hasModulePermission('reservations', 'approveManage')}
               canDeleteExport={hasModulePermission('reservations', 'exportDelete')}
+              canViewGuidedTours={hasModulePermission('guidedTours', 'view')}
+              canCreateEditGuidedTours={hasModulePermission('guidedTours', 'createEdit')}
+              canApproveManageGuidedTours={hasModulePermission('guidedTours', 'approveManage')}
+              canDeleteExportGuidedTours={hasModulePermission('guidedTours', 'exportDelete')}
               onUpdateReservation={handleUpdateReservation}
               onDeleteReservation={handleDeleteReservation}
               onCreateLoanFromReservation={handleCreateLoanFromReservation}
@@ -3932,7 +3958,7 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               authToken={authToken}
               systemConfig={systemConfig}
               currentStaffName={currentUser?.fullName || ''}
-              canCreateEdit={hasModulePermission('inventory', 'createEdit')}
+              canCreateEdit={hasModulePermission('gazettes', 'createEdit')}
               canOpenConfig={hasModulePermission('config', 'view')}
               onOpenSheetsConfig={() => {
                 setConfigSubTabRequest('sheets');
@@ -3953,8 +3979,8 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
                 authToken={authToken}
                 systemConfig={systemConfig}
                 currentStaffName={currentUser?.fullName || ''}
-                canCreateEdit={hasModulePermission('inventory', 'createEdit')}
-                canDeleteExport={hasModulePermission('inventory', 'exportDelete')}
+                canCreateEdit={hasModulePermission('scientificArticles', 'createEdit')}
+                canDeleteExport={hasModulePermission('scientificArticles', 'exportDelete')}
                 canOpenConfig={hasModulePermission('config', 'view')}
                 onOpenSheetsConfig={() => {
                   setConfigSubTabRequest('sheets');
@@ -4000,9 +4026,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               inventory={inventory}
               systemConfig={systemConfig}
               heritageReports={heritageReports}
-              canCreateEdit={hasModulePermission('reports', 'createEdit')}
-              canApproveManage={hasModulePermission('reports', 'approveManage')}
-              canExportDelete={hasModulePermission('reports', 'exportDelete')}
+              canCreateEdit={hasModulePermission('heritageReports', 'createEdit')}
+              canApproveManage={hasModulePermission('heritageReports', 'approveManage')}
+              canExportDelete={hasModulePermission('heritageReports', 'exportDelete')}
               onGenerateNarrative={handleGenerateHeritageNarrative}
               onSaveReport={handleSaveHeritageReport}
               onDeleteReport={handleDeleteHeritageReport}
@@ -4100,6 +4126,9 @@ export function AdminPortal({ onExitAdmin }: AdminPortalProps) {
               canCreateEditUsers={hasModulePermission('users', 'createEdit')}
               canApproveManageUsers={hasModulePermission('users', 'approveManage')}
               canDeleteExportUsers={hasModulePermission('users', 'exportDelete')}
+              canViewTemplates={hasModulePermission('templates', 'view')}
+              canCreateEditTemplates={hasModulePermission('templates', 'createEdit')}
+              canDeleteExportTemplates={hasModulePermission('templates', 'exportDelete')}
               requestedSubTab={configSubTabRequest}
               onClearRequestedSubTab={() => setConfigSubTabRequest(null)}
               savingSystem={savingSystem}

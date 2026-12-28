@@ -1317,7 +1317,11 @@ export function CatalogSearchSubpage({
                           );
                           const limitReached =
                             !isSelected && basketItems.length >= maxBasketItems;
-                          const safeImageUrl = getSafeExternalUrl(record.imageUrl);
+                          const safeImageUrl =
+                            record.schemaType === 'decrees' ||
+                            record.schemaType === 'naturalizations'
+                              ? ''
+                              : getSafeExternalUrl(record.imageUrl);
 
                           return (
                             <li
